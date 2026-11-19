@@ -54,7 +54,13 @@ export function BoardsDrawer() {
     if (catalogLayoutId(pathname) === null) setOpen(false)
   }, [pathname, entryKey])
 
-  if (addedBoards.length === 0) return null
+  // PROTOTYPE — the Home prototype's "new visitor" state has no board in the header.
+  const protoNew = useRouterState({
+    select: (s) =>
+      s.location.pathname === '/prototype/home' &&
+      (s.location.search as { state?: string }).state !== 'board',
+  })
+  if (addedBoards.length === 0 || protoNew) return null
 
   return (
     <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>

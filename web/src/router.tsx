@@ -40,6 +40,7 @@ import { ListsScreen } from './lists/ListsScreen'
 import { ListDetailScreen } from './lists/ListDetailScreen'
 import { CatalogScreen } from './catalog/CatalogScreen'
 import { JoinSession } from './sessions/JoinSession'
+import { HomePrototype, validateHomePrototypeSearch } from './prototype/HomePrototype'
 import { boardByLayoutId } from './board/boards'
 import { getActiveBoardId, getAddedBoardIds } from './board/boardStore'
 import { catalogNavTarget } from './catalog/catalogNav'
@@ -177,7 +178,16 @@ function buildRouteTree() {
     component: JoinSession,
   })
 
+  // PROTOTYPE — the Home tab design step. Never merge.
+  const homePrototypeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/prototype/home',
+    validateSearch: validateHomePrototypeSearch,
+    component: HomePrototype,
+  })
+
   return rootRoute.addChildren([
+    homePrototypeRoute,
     indexRoute,
     boardsRoute,
     addBoardRoute,

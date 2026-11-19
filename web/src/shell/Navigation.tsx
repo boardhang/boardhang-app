@@ -16,12 +16,12 @@
 // "Detail" is a sub-view of the catalog and keeps the same bar. Fully prop-driven: the
 // search query and its writes are owned by the router-aware AppLayout, not this bar.
 
-import { BookOpen, Bookmark, Search, Settings, X } from 'lucide-react'
+import { BookOpen, Bookmark, House, Search, Settings, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 /** A place the bar can go. */
-export type NavTarget = 'catalog' | 'logbook' | 'lists' | 'settings'
+export type NavTarget = 'catalog' | 'logbook' | 'lists' | 'settings' | 'home'
 /** The current screen: a target, or `none` for a screen that belongs to no tab. */
 export type NavView = NavTarget | 'none'
 /** A tab the catalog's collapsed bar can show. */
@@ -72,6 +72,13 @@ export function Navigation({
         ) : (
           // Other screens: the tabs left-clustered, the compact Search tab pinned right.
           <>
+            {/* PROTOTYPE — the Home tab. */}
+            <TabButton
+              label="Home"
+              active={view === 'home'}
+              onClick={() => onNavigate('home')}
+              icon={<House className={cn('size-5', view === 'home' && 'stroke-[2.5]')} />}
+            />
             <LogbookTab active={view === 'logbook'} onClick={() => onNavigate('logbook')} />
             <ListsTab active={view === 'lists'} onClick={() => onNavigate('lists')} />
             <SettingsTab active={view === 'settings'} onClick={() => onNavigate('settings')} />
