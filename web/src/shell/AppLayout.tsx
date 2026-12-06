@@ -172,7 +172,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   }
 
   const go = (next: NavTarget) => {
-    if (next === 'home') void navigate({ to: '/prototype/home', search: { variant: 'A', state: 'new' } })
+    if (next === 'home') void navigate({ to: '/prototype/home', search: { variant: 'A', state: 'board' } })
     else if (next === 'logbook') void navigate({ to: '/logbook' })
     else if (next === 'settings') void navigate({ to: '/settings' })
     else if (next === 'lists') void navigate({ to: '/lists' })

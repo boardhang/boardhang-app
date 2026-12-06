@@ -29,6 +29,7 @@ import { BOARDS, boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { HomeNewVisitor, HomeWithBoard } from './HomeReal'
 
 export type HomeVariant = 'A' | 'B' | 'C'
 export type HomeState = 'new' | 'board'
@@ -59,7 +60,7 @@ export function HomePrototype() {
   const { variant, state } = useSearch({ strict: false }) as HomePrototypeSearch
   return (
     <div className="flex flex-1 flex-col pb-16">
-      {variant === 'A' && (state === 'new' ? <TonightNew /> : <TonightBoard />)}
+      {variant === 'A' && (state === 'new' ? <HomeNewVisitor /> : <HomeWithBoard />)}
       {variant === 'B' && (state === 'new' ? <WallNew /> : <WallBoard />)}
       {variant === 'C' && (state === 'new' ? <ShortcutsNew /> : <ShortcutsBoard />)}
       <Switcher variant={variant} state={state} />
@@ -100,81 +101,6 @@ function useAddBoard() {
 }
 
 // ── A — Tonight: Home is about the session ───────────────────────────────────
-
-function TonightNew() {
-  const addBoard = useAddBoard()
-  return (
-    <div className="flex flex-1 flex-col gap-4">
-      <div className="px-1 pt-4">
-        <h1 className="text-2xl leading-tight font-semibold">The MoonBoard app we wished we had</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Find problems, light them up on your board, and keep a logbook. Free, and it works without
-          an account.
-        </p>
-      </div>
-      <Button size="lg" className="h-12 text-base" onClick={addBoard}>
-        Add your board
-      </Button>
-      <JoinRow />
-      <div className={cn(card, 'flex items-center gap-3 px-4 py-3')}>
-        <UserRound className="size-5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">Already have an account?</div>
-          <div className="text-xs text-muted-foreground">Sign in to get your boards and logbook back</div>
-        </div>
-        <Button variant="outline" size="sm">
-          Sign in
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function TonightBoard() {
-  return (
-    <div className="flex flex-1 flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2">
-        <Button size="lg" className="h-14 text-base">
-          <Play /> Start session
-        </Button>
-        <Button size="lg" variant="outline" className="h-14 text-base">
-          <ScanQrCode /> Join
-        </Button>
-      </div>
-
-      <section className="space-y-2">
-        <h2 className={sectionTitle}>Last session · Tue 10 Nov</h2>
-        <div className={cn(card, 'grid grid-cols-3 gap-2 px-3 py-4 text-center')}>
-          {[
-            ['6', 'sends'],
-            ['7A', 'hardest'],
-            ['2', 'benchmarks'],
-          ].map(([n, label]) => (
-            <div key={label}>
-              <div className="text-xl font-semibold tabular-nums">{n}</div>
-              <div className="text-xs text-muted-foreground">{label}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="space-y-1">
-        <h2 className={sectionTitle}>Still to send</h2>
-        <div>
-          <ProblemRow name="Left Hand Path" grade="7A" note="4 tries last session" />
-          <ProblemRow name="North Rail" grade="7A+" note="2 tries last session" />
-          <ProblemRow name="Tuesday Project" grade="7B" note="On your Projects list" />
-        </div>
-      </section>
-
-      <button type="button" className={cn(card, 'flex items-center gap-3 px-4 py-3 text-left')}>
-        <Sparkles className="size-5 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1 text-sm font-medium">3 new benchmarks on {board.name}</div>
-        <ChevronRight className="size-4 text-muted-foreground" />
-      </button>
-    </div>
-  )
-}
 
 // ── B — Your wall: Home is the board itself ──────────────────────────────────
 
