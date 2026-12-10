@@ -1084,6 +1084,150 @@
       "field": "grade",
       "value": "6C+",
       "note": "CAULK BLOCK: user grade in the official app; boardsesh carries the setter grade 7A, and the user grade wins (official MoonBoard app, 2026-11-27)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f6e9d016-97e9-526d-beaf-efa0bd77a967",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "FIRE CLIMB: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f6e9d016-97e9-526d-beaf-efa0bd77a967",
+      "field": "grade",
+      "value": "7B+",
+      "note": "FIRE CLIMB: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "90c4329b-02e6-58de-b1cd-109024cca38a",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "SHORT AND STOUT: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "90c4329b-02e6-58de-b1cd-109024cca38a",
+      "field": "grade",
+      "value": "7B",
+      "note": "SHORT AND STOUT: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c139e8d2-656e-519f-8b9e-ad554976d784",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "COLLEGE DROPOUT: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c139e8d2-656e-519f-8b9e-ad554976d784",
+      "field": "grade",
+      "value": "7A+",
+      "note": "COLLEGE DROPOUT: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b8d6fcf4-7a96-535d-9eb4-1cae093e525f",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "BAD MOONWALKING: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b8d6fcf4-7a96-535d-9eb4-1cae093e525f",
+      "field": "grade",
+      "value": "7A+",
+      "note": "BAD MOONWALKING: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f6e9d016-97e9-526d-beaf-efa0bd77a967",
+      "field": "repeats",
+      "value": 309,
+      "note": "FIRE CLIMB: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f6e9d016-97e9-526d-beaf-efa0bd77a967",
+      "field": "stars",
+      "value": 5,
+      "note": "FIRE CLIMB: held with the repeat count (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "90c4329b-02e6-58de-b1cd-109024cca38a",
+      "field": "repeats",
+      "value": 309,
+      "note": "SHORT AND STOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "90c4329b-02e6-58de-b1cd-109024cca38a",
+      "field": "stars",
+      "value": 5,
+      "note": "SHORT AND STOUT: held with the repeat count (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c139e8d2-656e-519f-8b9e-ad554976d784",
+      "field": "repeats",
+      "value": 256,
+      "note": "COLLEGE DROPOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c139e8d2-656e-519f-8b9e-ad554976d784",
+      "field": "stars",
+      "value": 4,
+      "note": "COLLEGE DROPOUT: held with the repeat count (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b8d6fcf4-7a96-535d-9eb4-1cae093e525f",
+      "field": "repeats",
+      "value": 372,
+      "note": "BAD MOONWALKING: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b8d6fcf4-7a96-535d-9eb4-1cae093e525f",
+      "field": "stars",
+      "value": 5,
+      "note": "BAD MOONWALKING: held with the repeat count (official MoonBoard app, 2026-12-10)"
     }
   ]
 }
