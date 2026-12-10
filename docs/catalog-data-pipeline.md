@@ -266,6 +266,10 @@ and FINITO (hand ids). Flag, grade and counts pinned on all nineteen.
 Also that day, MoonBoard 2024: FUNYUN at 40° (hand id); DUQUE DE AHUMADA added at 40° as the 25° row's
 second-angle twin (derived id, boardsesh's uuid; flag, grade and counts pinned) and its 25° count refreshed.
 
+Entered this way on 2026-12-10, MoonBoard 2024 at 40°: FIRE CLIMB, SHORT AND STOUT and COLLEGE
+DROPOUT (boardsesh's uuid, copied from a fresh fetch that already flags them) and BAD MOONWALKING
+(existing row). Flag, grade, repeats and stars pinned on all four (counts from the official app).
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
