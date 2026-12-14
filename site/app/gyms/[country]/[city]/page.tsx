@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, Legend, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapRegionUrl, confirmedCount, directory, plural } from '@/lib/gyms'
+import { appMapRegionUrl, boardKnownCount, directory, plural } from '@/lib/gyms'
 
 type Params = { country: string; city: string }
 
@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     { kind: 'city', listedGyms: n },
     city.path,
     `MoonBoards in ${city.name}`,
-    `${plural(n, 'climbing gym', 'climbing gyms')} with a MoonBoard in ${city.name}, ${city.country}: where they are, and which board each has where that is confirmed.`,
+    `${plural(n, 'climbing gym', 'climbing gyms')} with a MoonBoard in ${city.name}, ${city.country}: where they are, and which board each has where that is known.`,
   )
 }
 
@@ -33,7 +33,7 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
   const city = directory.city(p.country, p.city)
   if (!city) notFound()
   const n = city.listed.length
-  const confirmed = confirmedCount(city.listed)
+  const known = boardKnownCount(city.listed)
   return (
     <>
       <Crumbs
@@ -52,9 +52,9 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
         <>
           <p className="mt-4 text-[var(--muted)]">
             {plural(n, 'gym', 'gyms')} in {city.name}, {city.country} {n === 1 ? 'has' : 'have'} a MoonBoard.{' '}
-            {confirmed === 0
-              ? `${n === 1 ? 'It is not' : 'None is'} confirmed yet: if you climb here, tell us which board it is.`
-              : `${confirmed} confirmed so far.`}
+            {known === 0
+              ? `${n === 1 ? 'Its board is not' : 'No board is'} known yet: if you climb here, tell us which board it is.`
+              : `Board known for ${known} so far.`}
           </p>
           <Legend />
           <GymMap className="mt-6 h-72" pins={pinsFor(city.listed)} />

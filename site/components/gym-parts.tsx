@@ -5,7 +5,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { robotsFor, type DirectoryPage } from '@/lib/gym-indexing'
-import { directory, type Gym } from '@/lib/gyms'
+import { boardKnown, directory, type Gym } from '@/lib/gyms'
 import { og } from '@/lib/og'
 import type { MapPin } from './gym-map'
 
@@ -52,10 +52,11 @@ export function Dot({ filled }: { filled: boolean }) {
 
 /** The gym's state in words, with the pin it has on the map. */
 export function Status({ gym }: { gym: Gym }) {
-  return gym.state === 'confirmed' ? (
-    <span className="inline-flex items-center gap-1.5">
+  return boardKnown(gym) ? (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5">
       <Dot filled />
       {gym.boardName} · {gym.angle}°
+      {gym.state === 'reported' && <span className="text-[var(--muted)]">· Reported by a climber</span>}
     </span>
   ) : (
     <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
@@ -90,7 +91,7 @@ export function Legend() {
   return (
     <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-[var(--muted)]">
       <span className="inline-flex items-center gap-1.5">
-        <Dot filled /> Confirmed: we know which board it has
+        <Dot filled /> Board known: confirmed by us, or reported by a climber
       </span>
       <span className="inline-flex items-center gap-1.5">
         <Dot filled={false} /> Not confirmed: from a public list, nobody has checked it
@@ -130,7 +131,7 @@ export function pinsFor(gyms: Gym[], link = true): MapPin[] {
     .map((gym) => ({
       lat: gym.lat,
       lng: gym.lng,
-      filled: gym.state === 'confirmed',
+      filled: boardKnown(gym),
       href: link ? directory.gymPath(gym) : undefined,
     }))
 }

@@ -11,7 +11,7 @@ import { useEffect, useRef } from 'react'
 export interface MapPin {
   lat: number
   lng: number
-  /** Filled for a confirmed gym, hollow for one that is not confirmed. */
+  /** Filled for a gym whose board is known (reported or confirmed), hollow otherwise. */
   filled: boolean
   /** Where a tap on the pin goes: the gym's page. */
   href?: string

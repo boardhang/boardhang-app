@@ -26,7 +26,8 @@ export type DirectoryPage =
 
 /**
  * May search engines index this page? The front page, and a country or city that lists at
- * least one gym: yes. A gym's own page: only once it is confirmed. Switch off: nothing.
+ * least one gym: yes. A gym's own page: only once it is confirmed, so a gym whose board a
+ * climber reported stays out until the owner has checked it. Switch off: nothing.
  */
 export function isIndexable(page: DirectoryPage, indexable: boolean = GYM_PAGES_INDEXABLE): boolean {
   if (!indexable) return false

@@ -7,7 +7,9 @@ import raw from './gyms.generated.json'
 import { APP_MAP_LIVE } from './gym-indexing'
 import { APP_URL, CONTACT_EMAIL } from './urls'
 
-export type GymState = 'unconfirmed' | 'confirmed' | 'closed'
+/** `reported`: a climber said which board the gym has and the owner has not checked it.
+ *  It reads like a confirmed gym everywhere except in search engines (gym-indexing.ts). */
+export type GymState = 'unconfirmed' | 'reported' | 'confirmed' | 'closed'
 
 export interface Gym {
   id: string
@@ -27,6 +29,10 @@ export interface Gym {
   layoutId: number | null
   angle: number | null
   boardName: string | null
+  /** The hold sets on the board, as their ids, sorted. Null when nobody has said. */
+  holdSets: number[] | null
+  /** The names of `holdSets`, in the same order. */
+  holdSetNames: string[] | null
 }
 
 export interface City {
@@ -120,8 +126,19 @@ export function createDirectory(all: Gym[]): GymDirectory {
 
 export const directory = createDirectory(raw as Gym[])
 
-export function confirmedCount(gyms: Gym[]): number {
-  return gyms.filter((g) => g.state === 'confirmed').length
+/** Whether we can say which board the gym has: a climber reported it, or it is confirmed. */
+export function boardKnown(gym: Gym): boolean {
+  return gym.state === 'reported' || gym.state === 'confirmed'
+}
+
+export function boardKnownCount(gyms: Gym[]): number {
+  return gyms.filter(boardKnown).length
+}
+
+/** The hold sets as one line of text, or null when none is known. */
+export function holdSetLine(gym: Gym): string | null {
+  if (!boardKnown(gym) || !gym.holdSetNames || gym.holdSetNames.length === 0) return null
+  return gym.holdSetNames.join(', ')
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -130,7 +147,8 @@ export function plural(n: number, one: string, many: string): string {
 
 // ── "Tell us" ───────────────────────────────────────────────────────────────────────────
 
-/** The link text: a lead on an unconfirmed gym, a correction on any other. */
+/** The link text: a lead on an unconfirmed gym, a correction on any other (a reported gym
+ *  included: its board is shown, so what a visitor can add is that it is wrong). */
 export function tellUsLabel(gym: Gym): string {
   return gym.state === 'unconfirmed' ? 'Been here? Tell us which board it has' : 'Something wrong? Tell us'
 }
@@ -157,10 +175,10 @@ const APP_MAP = `${APP_URL}/boards/find`
  *  `web/src/gyms/gymData.test.ts` fails if that stops being true. */
 export const DEFAULT_BOARD_ANGLE = 40
 
-/** A confirmed gym's board in the app, in the canonical form of docs/content-site.md:
- *  `angle` only when it is not the board's default. */
+/** A reported or confirmed gym's board in the app, in the canonical form of
+ *  docs/content-site.md: `angle` only when it is not the board's default. */
 export function boardUrl(gym: Gym): string | null {
-  if (gym.state !== 'confirmed' || gym.layoutId === null || gym.angle === null) return null
+  if (!boardKnown(gym) || gym.layoutId === null || gym.angle === null) return null
   const query = gym.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${gym.angle}`
   return `${APP_URL}/board/${gym.layoutId}/catalog${query}`
 }

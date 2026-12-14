@@ -20,12 +20,16 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     layoutId: null,
     angle: null,
     boardName: null,
+    holdSets: null,
+    holdSetNames: null,
     ...over,
   }
 }
 
 const confirmed = (n: number, over: Partial<Gym> = {}) =>
   gym(n, { state: 'confirmed', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+const reported = (n: number, over: Partial<Gym> = {}) =>
+  gym(n, { state: 'reported', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
 const closed = (n: number, over: Partial<Gym> = {}) => gym(n, { state: 'closed', ...over })
 
 describe('isIndexable, switch on', () => {
@@ -39,6 +43,19 @@ describe('isIndexable, switch on', () => {
     expect(isIndexable({ kind: 'gym', state: 'confirmed' }, true)).toBe(true)
     expect(isIndexable({ kind: 'gym', state: 'unconfirmed' }, true)).toBe(false)
     expect(isIndexable({ kind: 'gym', state: 'closed' }, true)).toBe(false)
+  })
+
+  it('does not index a reported gym: a climber said it, the owner has not checked it', () => {
+    expect(isIndexable({ kind: 'gym', state: 'reported' }, true)).toBe(false)
+    expect(isIndexable({ kind: 'gym', state: 'reported' }, false)).toBe(false)
+  })
+
+  it('indexes a city and a country whose only listed gym is reported', () => {
+    const dir = createDirectory([reported(1)])
+    const city = dir.city('sweden', 'stockholm')
+    expect(city?.listed.map((g) => g.state)).toEqual(['reported'])
+    expect(isIndexable({ kind: 'city', listedGyms: city?.listed.length ?? 0 }, true)).toBe(true)
+    expect(isIndexable({ kind: 'country', listedGyms: dir.country('sweden')?.listed.length ?? 0 }, true)).toBe(true)
   })
 
   it('does not index a city or a country whose gyms are all closed', () => {
@@ -59,6 +76,7 @@ describe('isIndexable, switch off', () => {
 describe('robotsFor', () => {
   it('is noindex for a page that must stay out, and nothing for one that may be indexed', () => {
     expect(robotsFor({ kind: 'gym', state: 'unconfirmed' }, true)).toEqual({ index: false, follow: true })
+    expect(robotsFor({ kind: 'gym', state: 'reported' }, true)).toEqual({ index: false, follow: true })
     expect(robotsFor({ kind: 'gym', state: 'confirmed' }, true)).toBeUndefined()
     expect(robotsFor({ kind: 'front' }, false)).toEqual({ index: false, follow: true })
   })
@@ -73,6 +91,8 @@ describe('gymSitemapPaths', () => {
     closed(5, { citySlug: 'kiruna', city: 'Kiruna' }),
     closed(6, { countrySlug: 'norway', country: 'Norway', citySlug: 'oslo', city: 'Oslo' }),
     confirmed(7, { countrySlug: 'denmark', country: 'Denmark', citySlug: 'aarhus', city: 'Aarhus' }),
+    reported(8),
+    reported(9, { countrySlug: 'finland', country: 'Finland', citySlug: 'oulu', city: 'Oulu' }),
   ])
 
   it('lists the front page, every country and city with a listed gym, and every confirmed gym', () => {
@@ -81,6 +101,8 @@ describe('gymSitemapPaths', () => {
       '/gyms/denmark',
       '/gyms/denmark/aarhus',
       '/gyms/denmark/aarhus/gym-7',
+      '/gyms/finland',
+      '/gyms/finland/oulu',
       '/gyms/sweden',
       '/gyms/sweden/stockholm',
       '/gyms/sweden/stockholm/gym-2',
@@ -95,6 +117,20 @@ describe('gymSitemapPaths', () => {
     expect(paths).not.toContain('/gyms/sweden/kiruna')
     expect(paths).not.toContain('/gyms/norway')
     expect(paths).not.toContain('/gyms/norway/oslo')
+  })
+
+  it('has no reported gym, but keeps the city and country whose only listed gym is reported', () => {
+    const paths = gymSitemapPaths(directory, true)
+    expect(paths).not.toContain('/gyms/sweden/stockholm/gym-8')
+    expect(paths).not.toContain('/gyms/finland/oulu/gym-9')
+    expect(paths).toContain('/gyms/finland/oulu')
+    expect(paths).toContain('/gyms/finland')
+  })
+
+  it('lists a gym page only for a confirmed gym, whatever states the data holds', () => {
+    const gymPaths = gymSitemapPaths(directory, true).filter((path) => path.split('/').length === 5)
+    const confirmedPaths = directory.gyms.filter((g) => g.state === 'confirmed').map((g) => directory.gymPath(g))
+    expect(gymPaths).toEqual(confirmedPaths.sort())
   })
 
   it('has no directory entry at all with the switch off', () => {
