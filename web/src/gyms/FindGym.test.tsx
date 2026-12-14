@@ -271,11 +271,15 @@ describe('the map', () => {
     const { map } = await open()
     const before = cardNames()
     const strip = card(KLATTER).parentElement!
-    fireEvent.pointerDown(strip)
+    fireEvent.touchStart(strip)
     moveTo(map, -33.9, 151.2)
     expect(cardNames()).toEqual(before)
-    fireEvent.pointerUp(strip)
+    // A swipe that turns into a scroll cancels the pointer, not the touch: still held.
+    fireEvent.pointerCancel(strip)
     moveTo(map, -33.9, 151.2)
+    expect(cardNames()).toEqual(before)
+    // Letting go applies the centre that arrived meanwhile.
+    fireEvent.touchEnd(strip)
     expect(cardNames()[0]).toMatch(/^Sydney Wall/)
   })
 
@@ -355,6 +359,34 @@ describe('the gym sheet', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(cards()).toHaveLength(20)
     expect(router.state.location.pathname).toBe('/boards/find')
+  })
+
+  it('goes back over its own entry when reopened by Forward, leaving no duplicate map entry', async () => {
+    const { router } = renderWithRouter('/logbook')
+    await act(() => router.navigate({ to: '/boards/find' }))
+    await waitFor(() => expect(cards().length).toBeGreaterThan(0))
+    fireEvent.click(card(KLATTER))
+    await screen.findByRole('dialog', { name: 'Klättercentret' })
+    act(() => router.history.back())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    act(() => router.history.forward())
+    await screen.findByRole('dialog', { name: 'Klättercentret' })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(router.state.location.pathname).toBe('/boards/find')
+    // One Back now leaves the map page: there is a single plain entry, not two.
+    act(() => router.history.back())
+    await waitFor(() => expect(router.state.location.pathname).toBe('/logbook'))
+  })
+
+  it('moves focus to the search box when the closed gym’s card is no longer in the strip', async () => {
+    const { map } = await open()
+    // A pin far outside the 20 nearest cards.
+    act(() => map.fire('click:gym-pins-hollow', { features: [{ properties: { id: FILLER[24].id } }] }))
+    await screen.findByRole('dialog', { name: FILLER[24].name })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(searchBox()).toHaveFocus())
   })
 
   it('returns focus to the gym’s card when the sheet closes', async () => {

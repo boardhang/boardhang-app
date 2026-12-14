@@ -6,7 +6,7 @@
 // canvas), and they keep working when the map cannot load.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useRouter, useSearch } from '@tanstack/react-router'
+import { useNavigate, useRouter, useRouterState, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, LocateFixed, Search, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -68,7 +68,22 @@ export function FindGym() {
   const [mapFailed, setMapFailed] = useState(false)
   const mapRef = useRef<GymMapHandle>(null)
   const strip = useRef<HTMLDivElement>(null)
-  const touchingStrip = useRef(false)
+  const searchBox = useRef<HTMLInputElement>(null)
+  // The strip is "in use" while a finger or the mouse button is down on it. Touch events,
+  // not pointer events: the browser cancels a pointer the moment a swipe becomes a scroll,
+  // with the finger still down. A map centre that arrives meanwhile waits in `heldCenter`.
+  const stripInUse = useRef(false)
+  const heldCenter = useRef<LatLng | null>(null)
+  const holdStrip = () => {
+    stripInUse.current = true
+  }
+  const releaseStrip = () => {
+    stripInUse.current = false
+    if (heldCenter.current) {
+      setCenter(heldCenter.current)
+      heldCenter.current = null
+    }
+  }
 
   // An unknown id opens the plain map: no sheet, no error.
   const selected = useMemo(
@@ -108,39 +123,47 @@ export function FindGym() {
   }, [query, loaded])
 
   // ── The sheet, held in the URL ──────────────────────────────────────────────
-  // Whether the open sheet's history entry is one this page pushed. If so, closing goes
-  // back to the entry under it; a sheet opened by a link has none, so its `?gym` is
-  // replaced away instead and Back still leaves the page as before.
-  const pushed = useRef(false)
-  const lastOpened = useRef<string | null>(null)
-  useEffect(() => {
-    if (!search.gym) pushed.current = false
-  }, [search.gym])
+  // Whether the open sheet's history entry is one this page pushed over the plain map. The
+  // mark lives in the entry's own state, so it is still right after Back, Forward or a
+  // return from another screen. If it is ours, closing goes back to the entry under it; a
+  // sheet opened by a link has none, so its `?gym` is replaced away instead.
+  const pushedByPage = useRouterState({
+    select: (s) => (s.location.state as { gymSheet?: boolean } | undefined)?.gymSheet === true,
+  })
 
   const openSheet = (gym: Gym) => {
-    lastOpened.current = gym.id
     if (search.gym === gym.id) return
-    pushed.current = true
-    void navigate({ to: '/boards/find', search: (prev) => ({ ...prev, gym: gym.id }) })
-  }
-
-  const closeSheet = () => {
-    if (pushed.current) router.history.back()
-    else void navigate({ to: '/boards/find', search: (prev) => ({ ...prev, gym: '' }), replace: true })
-    // Hand focus back to the card the sheet came from.
-    const id = lastOpened.current ?? search.gym
-    requestAnimationFrame(() => {
-      strip.current?.querySelector<HTMLElement>(`[data-gym="${id}"]`)?.focus()
+    void navigate({
+      to: '/boards/find',
+      search: (prev) => ({ ...prev, gym: gym.id }),
+      state: (prev) => ({ ...prev, gymSheet: true }),
     })
   }
 
-  // A gym picked on the map: bring its card into view.
+  const closeSheet = () => {
+    if (pushedByPage) router.history.back()
+    else void navigate({ to: '/boards/find', search: (prev) => ({ ...prev, gym: '' }), replace: true })
+  }
+
+  // A gym's sheet opened: bring its card into view. It closed (its own UI, or Back): hand
+  // focus back to that gym's card, or to the search box when the card is no longer shown.
+  const lastSelected = useRef<string | null>(null)
   useEffect(() => {
-    if (!selected) return
-    lastOpened.current = selected.id
-    strip.current
-      ?.querySelector(`[data-gym="${selected.id}"]`)
-      ?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    if (selected) {
+      lastSelected.current = selected.id
+      strip.current
+        ?.querySelector(`[data-gym="${selected.id}"]`)
+        ?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+      return
+    }
+    const id = lastSelected.current
+    if (id === null) return
+    lastSelected.current = null
+    // After the sheet has let go of focus.
+    requestAnimationFrame(() => {
+      const card = strip.current?.querySelector<HTMLElement>(`[data-gym="${id}"]`)
+      ;(card ?? searchBox.current)?.focus()
+    })
   }, [selected])
 
   const pickCard = (gym: Gym) => {
@@ -155,10 +178,11 @@ export function FindGym() {
   }
 
   const onMoveEnd = (at: LatLng, byUser: boolean) => {
-    // Re-sorting under a finger that is scrolling the strip would move the cards away.
-    if (touchingStrip.current) return
     if (byUser) setPinnedId(null)
-    setCenter(at)
+    // Re-sorting under a finger that is scrolling the strip would move the cards away, so
+    // the new centre waits until the strip is let go.
+    if (stripInUse.current) heldCenter.current = at
+    else setCenter(at)
   }
 
   // ── Near me ─────────────────────────────────────────────────────────────────
@@ -200,6 +224,7 @@ export function FindGym() {
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
+              ref={searchBox}
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -257,10 +282,12 @@ export function FindGym() {
       {/* The gym cards: a strip over the map, or a plain list when there is no map. */}
       <div
         ref={strip}
-        onPointerDown={() => (touchingStrip.current = true)}
-        onPointerUp={() => (touchingStrip.current = false)}
-        onPointerCancel={() => (touchingStrip.current = false)}
-        onPointerLeave={() => (touchingStrip.current = false)}
+        onTouchStart={holdStrip}
+        onTouchEnd={releaseStrip}
+        onTouchCancel={releaseStrip}
+        onMouseDown={holdStrip}
+        onMouseUp={releaseStrip}
+        onMouseLeave={releaseStrip}
         className={cn(
           'z-10 flex gap-2',
           showMap ? 'absolute inset-x-0 bottom-0 snap-x overflow-x-auto p-3' : 'flex-col',
