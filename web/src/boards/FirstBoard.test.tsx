@@ -34,6 +34,12 @@ describe('FirstBoard', () => {
     expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add' })
   })
 
+  it('opens the gym map from the "Find a gym" link', () => {
+    render(<FirstBoard />)
+    fireEvent.click(screen.getByRole('button', { name: 'Find a gym with a MoonBoard' }))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/find' })
+  })
+
   it('shows the scan row below the card', () => {
     render(<FirstBoard />)
     const scan = screen.getByRole('button', { name: /Scan a QR code/ })

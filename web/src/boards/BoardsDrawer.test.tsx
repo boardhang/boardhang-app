@@ -196,6 +196,16 @@ describe('BoardsDrawer — tiles', () => {
     await drawerClosed()
   })
 
+  it('the "Find a gym" row opens the gym map and closes the drawer', async () => {
+    addBoard(3)
+    await openDrawer()
+    const row = drawer().getByRole('button', { name: /Find a gym/ })
+    expect(row).toHaveTextContent('Gyms with a MoonBoard, on a map')
+    fireEvent.click(row)
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/find' })
+    await drawerClosed()
+  })
+
   it('has no add tile once every registry board is added', async () => {
     for (const b of BOARDS) addBoard(b.layoutId)
     await openDrawer()

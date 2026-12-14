@@ -35,8 +35,22 @@ export default defineConfig({
         // never precached — it would bloat every install for a feature most users
         // rarely touch. A CacheFirst runtime route keeps repeat scans decodable
         // (and offline-warm) without paying the download on every open.
-        globIgnores: ['**/*.wasm'],
+        //
+        // The map library (MapLibre GL, src/gyms/mapLibre.ts) is the same: its chunk,
+        // stylesheet and worker are named `maplibre-gl-*` by the build and stay out of
+        // the precache. Unlike the decoder it gets no runtime cache rule either, so
+        // offline the gym map shows its "needs a connection" message. Map tiles are
+        // never cached here: the tile host's terms forbid it.
+        globIgnores: ['**/*.wasm', '**/maplibre-gl*'],
         runtimeCaching: [
+          {
+            // The gym list (public/gyms.json): serve the copy at once, refresh it in the
+            // background. The gym map works offline after one visit, and a newly
+            // confirmed gym shows up on the second open without an app update.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname === '/gyms.json',
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'gym-list' },
+          },
           {
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
             handler: 'CacheFirst',

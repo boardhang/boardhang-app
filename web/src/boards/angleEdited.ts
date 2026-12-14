@@ -12,7 +12,9 @@
 // it. That is safe because no link inside the app carries an angle other than the
 // stored one, so within a page load a differing `?angle` on a marked board can only be
 // a stale history entry. A pasted or shared link is a fresh page load with no marks,
-// so its `?angle` still wins.
+// so its `?angle` still wins. The one in-app link that names its own angle, "Open this
+// board" on a gym (gyms/gymLinks.ts), writes that angle to the store before it
+// navigates, so the stored angle and its `?angle` agree.
 //
 // Module state on purpose: it is about this page load's history entries, so it must
 // not outlive them in localStorage.

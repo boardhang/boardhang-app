@@ -10,6 +10,7 @@
 //   /boards/add              → AddBoardPick  (add a board, step 1: which board)
 //   /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
 //   /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
+//   /boards/find             → FindGym       (map of gyms; search params: see findGymSearch.ts)
 //   /logbook                 → LogbookScreen
 //   /logbook/import          → ImportFromMoonBoardScreen (guided GDPR data request)
 //   /lists                   → ListsScreen  (Saved Lists index; requires sign-in)
@@ -46,6 +47,8 @@ import { catalogNavTarget } from './catalog/catalogNav'
 import { CATALOG_SEARCH_DEFAULTS, validateCatalogSearch } from './catalog/catalogSearch'
 import { LOGBOOK_SEARCH_DEFAULTS, validateLogbookSearch } from './logbook/logbookSearch'
 import { IMPORT_SEARCH_DEFAULTS, validateImportSearch } from './logbook/importSearch'
+import { FindGym } from './gyms/FindGym'
+import { FIND_GYM_SEARCH_DEFAULTS, validateFindGymSearch } from './gyms/findGymSearch'
 
 function buildRouteTree() {
   const rootRoute = createRootRoute({
@@ -112,6 +115,16 @@ function buildRouteTree() {
       }
     },
     component: EditBoardRoute,
+  })
+
+  // The gym map. A static route with no `beforeLoad`: it must render with no board added
+  // and signed out, so neither the `/` nor the `/boards` redirect may run for it.
+  const findGymRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/boards/find',
+    validateSearch: validateFindGymSearch,
+    search: { middlewares: [stripSearchParams(FIND_GYM_SEARCH_DEFAULTS)] },
+    component: FindGym,
   })
 
   const logbookRoute = createRoute({
@@ -183,6 +196,7 @@ function buildRouteTree() {
     addBoardRoute,
     addBoardSetupRoute,
     editBoardRoute,
+    findGymRoute,
     logbookRoute,
     logbookImportRoute,
     settingsRoute,

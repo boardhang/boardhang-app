@@ -104,6 +104,31 @@ describe('/boards', () => {
   })
 })
 
+describe('the gym map route', () => {
+  it('renders at /boards/find with no board added, with the header and bottom bar', async () => {
+    const { router } = renderWithRouter('/boards/find')
+    expect(await screen.findByRole('heading', { name: 'Find a gym' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/find')
+    expect(screen.queryByText('Add your first board')).toBeNull()
+    // The shell's bottom bar stays; with no board its Search tab is disabled, as elsewhere.
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+  })
+
+  it('stays put with a board added too: the /boards redirect does not run for it', async () => {
+    addBoard(7)
+    const { router } = renderWithRouter('/boards/find')
+    expect(await screen.findByRole('heading', { name: 'Find a gym' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/find')
+  })
+
+  it('opens from the first-run page\'s link', async () => {
+    const { router } = renderWithRouter('/boards')
+    fireEvent.click(await screen.findByRole('button', { name: 'Find a gym with a MoonBoard' }))
+    expect(await screen.findByRole('heading', { name: 'Find a gym' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/find')
+  })
+})
+
 describe('bottom bar', () => {
   it('has no Boards tab, on the catalog or off it', async () => {
     addBoard(7)
@@ -648,6 +673,22 @@ describe('editing and removing a board', () => {
     await openBoardsDrawer()
     fireEvent.click(boardsDrawer().getByRole('button', { name: 'Add a board' }))
     await screen.findByRole('heading', { name: 'Which board?' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull())
+
+    act(() => router.history.back())
+
+    expect(await screen.findByRole('dialog', { name: 'Boards' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/logbook')
+  })
+
+  it('the drawer\'s "Find a gym" row opens the gym map, and Back reopens the drawer', async () => {
+    addBoard(3)
+    const { router } = renderWithRouter('/logbook')
+    await waitFor(() => expect(router.state.status).toBe('idle'))
+    await openBoardsDrawer()
+    fireEvent.click(boardsDrawer().getByRole('button', { name: /Find a gym/ }))
+    expect(await screen.findByRole('heading', { name: 'Find a gym' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/find')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull())
 
     act(() => router.history.back())

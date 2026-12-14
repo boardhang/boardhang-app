@@ -1,5 +1,6 @@
 // The first-run page, shown at /boards while no board is added: one card with one
-// "Add a board" button, and the scan row for joining a friend's session. The header
+// "Add a board" button and a "Find a gym" link, and the scan row for joining a friend's
+// session. The header
 // shows no board name here, because there is no board yet.
 
 import { useNavigate } from '@tanstack/react-router'
@@ -26,6 +27,9 @@ export function FirstBoard() {
         </div>
         <Button size="lg" onClick={() => void navigate({ to: '/boards/add' })}>
           Add a board
+        </Button>
+        <Button variant="link" onClick={() => void navigate({ to: '/boards/find' })}>
+          Find a gym with a MoonBoard
         </Button>
       </div>
       {!activeSession && <ScanQrRow />}

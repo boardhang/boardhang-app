@@ -3,11 +3,11 @@
 // without changing the URL.
 //
 // Top to bottom: the "That session has ended." notice, sessions to resume, the added
-// boards as picture tiles with an add tile.
+// boards as picture tiles with an add tile, and the "Find a gym" row.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { ChevronsUpDown, Pencil, Plus } from 'lucide-react'
+import { ChevronRight, ChevronsUpDown, MapPin, Pencil, Plus } from 'lucide-react'
 import { BOARDS, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
 import { holdSetContext } from '../board/holdSetMembership'
@@ -85,7 +85,8 @@ function BoardsDrawerBody({
   onOpenPage,
 }: {
   onClose: () => void
-  /** Called just before the drawer sends the user to the add flow or an edit page. */
+  /** Called just before the drawer sends the user to the add flow, an edit page or the
+   *  gym map. */
   onOpenPage: () => void
 }) {
   const navigate = useNavigate()
@@ -229,6 +230,22 @@ function BoardsDrawerBody({
           )}
         </div>
       </section>
+      <button
+        type="button"
+        className="flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={() => {
+          onOpenPage()
+          onClose()
+          void navigate({ to: '/boards/find' })
+        }}
+      >
+        <MapPin className="size-5 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium">Find a gym</span>
+          <span className="block text-xs text-muted-foreground">Gyms with a MoonBoard, on a map</span>
+        </span>
+        <ChevronRight className="size-4 text-muted-foreground" />
+      </button>
     </div>
   )
 }

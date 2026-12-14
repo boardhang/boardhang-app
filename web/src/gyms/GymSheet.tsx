@@ -1,0 +1,88 @@
+// The sheet over the map for one gym: its name and place, what we know about its board,
+// the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
+// this component only renders it; FindGym owns opening and closing.
+
+import { useNavigate } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
+import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
+import { isConfirmed, type Gym } from './gymsStore'
+
+export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => void }) {
+  return (
+    <Drawer
+      open={gym !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      showSwipeHandle
+    >
+      <DrawerContent>{gym && <GymSheetBody gym={gym} />}</DrawerContent>
+    </Drawer>
+  )
+}
+
+function GymSheetBody({ gym }: { gym: Gym }) {
+  const navigate = useNavigate()
+  const confirmed = isConfirmed(gym)
+
+  return (
+    <div className="space-y-4 overflow-y-auto px-4 pt-2 pb-6">
+      <div>
+        <DrawerTitle className="text-xl font-semibold">{gym.name}</DrawerTitle>
+        <DrawerDescription>
+          {gym.city}, {gym.country}
+        </DrawerDescription>
+      </div>
+
+      {confirmed ? (
+        <div className="space-y-3">
+          <div className="rounded-xl border p-3">
+            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Board</p>
+            <p className="mt-1 font-medium">{gym.boardName}</p>
+            <p className="text-sm text-muted-foreground">Set at {gym.angle}°</p>
+          </div>
+          <Button
+            className="w-full"
+            size="lg"
+            onClick={() => {
+              // Built on the tap, not on render: it writes the gym's angle to the store.
+              const target = openBoardTarget(gym)
+              if (target) void navigate(target)
+            }}
+          >
+            Open this board
+          </Button>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed p-3">
+          <p className="font-medium">Not confirmed</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            This gym comes from a public list of MoonBoard locations from May 2026. Nobody has checked
+            which board it has, or that it is still there.
+          </p>
+        </div>
+      )}
+
+      <p className="text-sm">
+        <a href={tellUsHref(gym)} className="font-medium text-primary underline underline-offset-4">
+          {tellUsLabel(gym)}
+        </a>
+        <span className="text-muted-foreground"> or write to {CONTACT_EMAIL}</span>
+      </p>
+
+      {gym.website && (
+        <a
+          href={gym.website}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1.5 text-sm text-muted-foreground"
+        >
+          <ExternalLink className="size-3.5" />
+          {displayUrl(gym.website)}
+        </a>
+      )}
+    </div>
+  )
+}
