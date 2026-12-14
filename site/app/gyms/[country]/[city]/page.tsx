@@ -53,8 +53,8 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
           <p className="mt-4 text-[var(--muted)]">
             {plural(n, 'gym', 'gyms')} in {city.name}, {city.country} {n === 1 ? 'has' : 'have'} a MoonBoard.{' '}
             {confirmed === 0
-              ? `${n === 1 ? 'It is not' : 'None is'} confirmed yet: if you climb here, tell us which board it is.`
-              : `${confirmed} confirmed so far.`}
+              ? `We do not know yet which board ${n === 1 ? 'it has' : 'any of them has'}: if you climb here, tell us.`
+              : `We know the board of ${confirmed}.`}
           </p>
           <Legend />
           <GymMap className="mt-6 h-72" pins={pinsFor(city.listed)} />

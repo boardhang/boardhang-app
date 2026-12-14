@@ -20,7 +20,7 @@ function describe(gym: Gym): string {
     return `${gym.name} in ${place} has a ${gym.boardName} set at ${gym.angle}°. Open the board in Boardhang to browse its problems and light them.`
   }
   if (gym.state === 'closed') return `${gym.name} in ${place} is closed, or its MoonBoard is gone.`
-  return `${gym.name} in ${place} is on a public list of MoonBoard locations from May 2026. Nobody has confirmed which board it has.`
+  return `${gym.name} in ${place} has a MoonBoard. Which board it is has not been confirmed yet.`
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
@@ -85,10 +85,10 @@ function BoardBlock({ gym }: { gym: Gym }) {
   }
   return (
     <section className="mt-6 rounded-xl border border-dashed border-[var(--border)] p-5">
-      <p className="text-xl font-semibold">Not confirmed</p>
+      <p className="text-xl font-semibold">Board not known yet</p>
       <p className="mt-1 text-[var(--muted)]">
-        This gym comes from a public list of MoonBoard locations from May 2026. Nobody has checked which
-        board it has, or that it is still there.
+        We have checked that this gym has a MoonBoard. We do not know yet which board it is, or what angle
+        it is set at.
       </p>
       <TellUs gym={gym} />
       <p className="mt-4">

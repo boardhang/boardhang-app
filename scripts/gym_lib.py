@@ -1,10 +1,15 @@
-"""Shared helpers for the gym directory scripts: the record shape, slug making, id minting,
-validation and the canonical one-gym-per-line writer.
+"""Shared helpers for the gym directory scripts: the record shapes, slug making, id minting,
+validation and the canonical one-gym-per-line writers.
 
-`gym-data/gyms.json` is the canonical list (docs/gym-directory.md). It follows the catalog's
-rules (docs/catalog-data-pipeline.md): git is canonical, we own identity, nothing is deleted.
-`id`, `slug`, `citySlug` and `countrySlug` are frozen once committed: a rename or a corrected
-city changes the text on a page, never its address.
+Two files (docs/gym-directory.md):
+
+- `gym-data/gyms.json` is the published list: gyms the app admin has checked. It follows the
+  catalog's rules (docs/catalog-data-pipeline.md): git is canonical, we own identity, nothing
+  is deleted. `id`, `slug`, `citySlug` and `countrySlug` are frozen once committed: a rename
+  or a corrected city changes the text on a page, never its address.
+- `gym-data/unchecked.json` is the waiting room: leads nobody has checked. Nothing reads it
+  but the review scripts. A lead has an id and no slugs; it gets its slugs when it is checked
+  and moves to gyms.json.
 """
 import json
 import os
@@ -13,10 +18,15 @@ import unicodedata
 
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
+UNCHECKED_PATH = os.path.join(REPO_ROOT, "gym-data", "unchecked.json")
 
 # Key order of every record in gyms.json.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
             "address", "website", "state", "layoutId", "angle", "boardName")
+
+# Key order of every record in unchecked.json. `review` is null until the admin has looked
+# at the lead and turned it down; then it says why ("not a gym", "duplicate of gym-0001").
+UNCHECKED_KEYS = ("id", "name", "country", "city", "lat", "lng", "review")
 
 UNCONFIRMED = "unconfirmed"
 CONFIRMED = "confirmed"
@@ -67,8 +77,8 @@ def id_number(gym):
 
 
 def next_id(gyms):
-    """The next unused id. Ids are never reused, so it is one past the highest ever minted,
-    closed gyms included."""
+    """The next unused id. Ids are never reused, so pass every record of both files: it is one
+    past the highest ever minted, closed gyms and turned-down leads included."""
     highest = 0
     for g in gyms:
         m = _ID_RE.match(str(g.get("id", "")))
@@ -80,6 +90,12 @@ def next_id(gyms):
 def address_path(gym):
     """The gym's page address on the content site, from its frozen slugs."""
     return f"/gyms/{gym.get('countrySlug')}/{gym.get('citySlug')}/{gym.get('slug')}"
+
+
+def new_lead(gym_id, name, lat, lng, country, city):
+    """A record for unchecked.json."""
+    return {"id": gym_id, "name": name, "country": country, "city": city, "lat": lat, "lng": lng,
+            "review": None}
 
 
 def new_gym(gym_id, name, lat, lng, country, city):
@@ -150,11 +166,7 @@ def validate(gyms):
             if not isinstance(value, str) or not value.strip() or value == UNKNOWN_PLACE:
                 errors.append(f"{who}: unknown {key}")
 
-        lat, lng = g["lat"], g["lng"]
-        if not (_is_number(lat) and _is_number(lng) and -90 <= lat <= 90 and -180 <= lng <= 180):
-            errors.append(f"{who}: coordinates out of range ({lat}, {lng})")
-        elif lat == 0 and lng == 0:
-            errors.append(f"{who}: coordinates are 0, 0 (no real position)")
+        _check_position(g, who, errors)
 
         for key in ("address", "website"):
             value = g[key]
@@ -177,6 +189,50 @@ def validate(gyms):
             errors.append(f"{who}: {g['state']} gym still has a board (layoutId, angle and "
                           "boardName must be null)")
     return errors
+
+
+def _check_position(g, who, errors):
+    lat, lng = g["lat"], g["lng"]
+    if not (_is_number(lat) and _is_number(lng) and -90 <= lat <= 90 and -180 <= lng <= 180):
+        errors.append(f"{who}: coordinates out of range ({lat}, {lng})")
+    elif lat == 0 and lng == 0:
+        errors.append(f"{who}: coordinates are 0, 0 (no real position)")
+
+
+def validate_unchecked(leads):
+    """Every problem in the unchecked list as a sentence naming the lead. A lead must be ready
+    to become a gym: a name, a real position, and a city and country a slug can be made from."""
+    errors = []
+    seen_ids = set()
+    for g in leads:
+        who = _label(g)
+        missing = [k for k in UNCHECKED_KEYS if k not in g]
+        extra = [k for k in g if k not in UNCHECKED_KEYS]
+        if missing or extra:
+            errors.append(f"{who}: wrong keys (missing {missing}, unknown {extra})")
+            continue
+        if not _ID_RE.match(str(g["id"])):
+            errors.append(f"{who}: id is not of the form gym-0001")
+        if g["id"] in seen_ids:
+            errors.append(f"{who}: duplicate id")
+        seen_ids.add(g["id"])
+        if not isinstance(g["name"], str) or not g["name"].strip():
+            errors.append(f"{who}: empty name")
+        for key in ("country", "city"):
+            value = g[key]
+            if not isinstance(value, str) or not value.strip() or value == UNKNOWN_PLACE:
+                errors.append(f"{who}: unknown {key}")
+            elif not slugify(value):
+                errors.append(f"{who}: {key} {value!r} has no Latin letters to make a slug from")
+        _check_position(g, who, errors)
+        if g["review"] is not None and (not isinstance(g["review"], str) or not g["review"].strip()):
+            errors.append(f"{who}: review must be null or text")
+    return errors
+
+
+def shared_ids(gyms, leads):
+    """Ids that are in both files. A gym is in exactly one."""
+    return sorted({g.get("id") for g in gyms} & {g.get("id") for g in leads})
 
 
 class InvalidGyms(ValueError):
@@ -225,5 +281,24 @@ def write_gyms(path, gyms):
 
 
 def load_gyms(path=GYMS_PATH):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def render_unchecked(leads):
+    """The canonical text of the unchecked list: sorted by id, one lead per line."""
+    errors = validate_unchecked(leads)
+    if errors:
+        raise InvalidGyms(errors)
+    return render_lines(sorted(({k: g[k] for k in UNCHECKED_KEYS} for g in leads), key=id_number))
+
+
+def write_unchecked(path, leads):
+    text = render_unchecked(leads)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_text_atomic(path, text)
+
+
+def load_unchecked(path=UNCHECKED_PATH):
     with open(path, encoding="utf-8") as f:
         return json.load(f)

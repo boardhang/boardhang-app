@@ -44,6 +44,14 @@ class CommittedCopiesTests(unittest.TestCase):
         self.assertEqual(committed, lib.render_gyms(gyms),
                          "gym-data/gyms.json is not in canonical form (sorted by id, one gym per line)")
 
+    def test_unchecked_list_is_valid_canonical_and_shares_no_id_with_the_published_list(self):
+        leads = lib.load_unchecked()
+        self.assertEqual(lib.validate_unchecked(leads), [])
+        committed = pathlib.Path(lib.UNCHECKED_PATH).read_text(encoding="utf-8")
+        self.assertEqual(committed, lib.render_unchecked(leads),
+                         "gym-data/unchecked.json is not in canonical form")
+        self.assertEqual(lib.shared_ids(lib.load_gyms(), leads), [])
+
     def test_committed_copies_match_a_fresh_build(self):
         stale = pub.stale_copies(pub.build_outputs(lib.load_gyms()))
         self.assertEqual(stale, [], f"stale: {', '.join(stale)}. Run python3 scripts/publish_gym_data.py")

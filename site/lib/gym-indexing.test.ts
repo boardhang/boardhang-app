@@ -29,7 +29,7 @@ const closed = (n: number, over: Partial<Gym> = {}) => gym(n, { state: 'closed',
 
 describe('isIndexable, switch on', () => {
   it('indexes the front page, and a country and a city that list a gym', () => {
-    expect(isIndexable({ kind: 'front' }, true)).toBe(true)
+    expect(isIndexable({ kind: 'front', listedGyms: 1 }, true)).toBe(true)
     expect(isIndexable({ kind: 'country', listedGyms: 1 }, true)).toBe(true)
     expect(isIndexable({ kind: 'city', listedGyms: 1 }, true)).toBe(true)
   })
@@ -40,6 +40,10 @@ describe('isIndexable, switch on', () => {
     expect(isIndexable({ kind: 'gym', state: 'closed' }, true)).toBe(false)
   })
 
+  it('does not index the front page while no gym is listed', () => {
+    expect(isIndexable({ kind: 'front', listedGyms: 0 }, true)).toBe(false)
+  })
+
   it('does not index a city or a country whose gyms are all closed', () => {
     expect(isIndexable({ kind: 'city', listedGyms: 0 }, true)).toBe(false)
     expect(isIndexable({ kind: 'country', listedGyms: 0 }, true)).toBe(false)
@@ -48,7 +52,7 @@ describe('isIndexable, switch on', () => {
 
 describe('isIndexable, switch off', () => {
   it('indexes nothing', () => {
-    expect(isIndexable({ kind: 'front' }, false)).toBe(false)
+    expect(isIndexable({ kind: 'front', listedGyms: 5 }, false)).toBe(false)
     expect(isIndexable({ kind: 'country', listedGyms: 5 }, false)).toBe(false)
     expect(isIndexable({ kind: 'city', listedGyms: 5 }, false)).toBe(false)
     expect(isIndexable({ kind: 'gym', state: 'confirmed' }, false)).toBe(false)
@@ -59,7 +63,7 @@ describe('robotsFor', () => {
   it('is noindex for a page that must stay out, and nothing for one that may be indexed', () => {
     expect(robotsFor({ kind: 'gym', state: 'unconfirmed' }, true)).toEqual({ index: false, follow: true })
     expect(robotsFor({ kind: 'gym', state: 'confirmed' }, true)).toBeUndefined()
-    expect(robotsFor({ kind: 'front' }, false)).toEqual({ index: false, follow: true })
+    expect(robotsFor({ kind: 'front', listedGyms: 5 }, false)).toEqual({ index: false, follow: true })
   })
 })
 
@@ -94,6 +98,11 @@ describe('gymSitemapPaths', () => {
     expect(paths).not.toContain('/gyms/sweden/kiruna')
     expect(paths).not.toContain('/gyms/norway')
     expect(paths).not.toContain('/gyms/norway/oslo')
+  })
+
+  it('has no directory entry while the list is empty or every gym is closed', () => {
+    expect(gymSitemapPaths(createDirectory([]), true)).toEqual([])
+    expect(gymSitemapPaths(createDirectory([closed(1)]), true)).toEqual([])
   })
 
   it('has no directory entry at all with the switch off', () => {

@@ -20,6 +20,17 @@ execution: code
 - **Stop and ask when:** a requirement can only be met with a database, an account, or a change to how a board link sets the angle; or the place lookup cannot give a usable city for a large share of the list.
 - **Tail:** the implementer opens each PR. Merging to `main` deploys the app. The content site deploys by hand (`site/CLAUDE.md`), so the owner runs that deploy after Part 1 merges, after Part 2 merges (it switches the map links on), and after every confirmed gym.
 
+### Amendment, 2026-12-14 (owner decision, recorded on issue 197)
+
+Decided after Part 1 was first built. Where this block and the text below disagree, this block wins.
+
+- **Only gyms the app admin has checked are published.** The directory does not start with the whole list shown as unconfirmed. It starts empty and grows country by country, Sweden first. This replaces R1's "about 770 gyms" as the starting content and the Summary's first sentences.
+- **The unchecked gyms stay in the repository, unpublished.** `gym-data/unchecked.json` holds the 757 leads with their ids and looked-up places. Nothing reads it but the review script. `gym-data/gyms.json` holds only checked gyms. Slugs are made when a gym is checked, not at import (changes KTD1 and KTD3 for leads).
+- **Checking is done on a review sheet per country.** `scripts/gym_review.py sheet <country>` writes a CSV; the admin marks each row valid, not valid or a duplicate, and may fill in the board and angle; `scripts/gym_review.py apply` loads it. A lead turned down stays in `unchecked.json` with the reason.
+- **"Not confirmed" now means "checked, board not known yet".** A gym the admin has checked but whose board is unknown is published with a hollow pin and the note "Board not known yet". R7's sentence about a public list that nobody has checked is dropped. The indexing rule is unchanged: such a gym's own page is not indexed.
+- **The front page is not indexed while no gym is listed.**
+- **Nothing reaches production until the owner says so.** PR 219 stays a draft; merging and the site deploy are the owner's steps.
+
 ---
 
 ## Product Contract

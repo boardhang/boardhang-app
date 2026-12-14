@@ -45,7 +45,9 @@ export default async function CountryPage({ params }: { params: Promise<Params> 
           <p className="mt-4 text-[var(--muted)]">
             {plural(n, 'gym', 'gyms')} in {country.name} {n === 1 ? 'has' : 'have'} a MoonBoard, in{' '}
             {plural(cities.length, 'town', 'towns and cities')}.{' '}
-            {confirmed === 0 ? 'None is confirmed yet.' : `${confirmed} confirmed so far.`}
+            {confirmed === 0
+              ? `We do not know ${n === 1 ? 'its board' : 'any of their boards'} yet.`
+              : `We know the board of ${confirmed}.`}
           </p>
           <Legend />
           <GymMap className="mt-6 h-80" pins={pinsFor(country.listed)} />

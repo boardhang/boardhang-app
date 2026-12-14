@@ -18,20 +18,18 @@ export const GYM_PAGES_INDEXABLE = true
 export const APP_MAP_LIVE = false
 
 export type DirectoryPage =
-  | { kind: 'front' }
   /** `listedGyms` counts the gyms that are not closed. */
-  | { kind: 'country' | 'city'; listedGyms: number }
+  | { kind: 'front' | 'country' | 'city'; listedGyms: number }
   | { kind: 'gym'; state: GymState }
 
 /**
- * May search engines index this page? The front page, and a country or city that lists at
- * least one gym: yes. A gym's own page: only once it is confirmed. Switch off: nothing.
+ * May search engines index this page? The front page, a country or a city that lists at
+ * least one gym: yes. A gym's own page: only once its board is confirmed. Switch off: nothing.
  */
 export function isIndexable(page: DirectoryPage, indexable: boolean = GYM_PAGES_INDEXABLE): boolean {
   if (!indexable) return false
   switch (page.kind) {
     case 'front':
-      return true
     case 'country':
     case 'city':
       return page.listedGyms > 0
@@ -51,7 +49,7 @@ export function robotsFor(
 /** The directory paths the sitemap lists, sorted. Exactly the pages `isIndexable` allows. */
 export function gymSitemapPaths(directory: GymDirectory, indexable: boolean = GYM_PAGES_INDEXABLE): string[] {
   const paths: string[] = []
-  if (isIndexable({ kind: 'front' }, indexable)) paths.push('/gyms')
+  if (isIndexable({ kind: 'front', listedGyms: directory.listed.length }, indexable)) paths.push('/gyms')
   for (const country of directory.countries) {
     if (isIndexable({ kind: 'country', listedGyms: country.listed.length }, indexable)) paths.push(country.path)
     for (const city of country.cities) {

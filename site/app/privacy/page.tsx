@@ -51,9 +51,10 @@ export default function Privacy() {
         entry and to reply to you, and for nothing else.
       </p>
       <p className="mt-3 text-[var(--muted)]">
-        The gyms themselves come from a public list of MoonBoard locations as it stood in May
-        2026: a gym’s name and its position on the map. If an entry about your gym is wrong, or
-        you want it changed or marked as closed, email{' '}
+        The gyms themselves start from a public list of MoonBoard locations as it stood in May
+        2026, a gym’s name and its position on the map, and each one is checked by us before it
+        is shown. If an entry about your gym is wrong, or you want it changed or marked as
+        closed, email{' '}
         <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
       </p>
 

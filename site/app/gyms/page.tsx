@@ -5,21 +5,29 @@ import { appMapUrl, confirmedCount, directory, plural } from '@/lib/gyms'
 
 const countries = directory.countries.filter((country) => country.listed.length > 0)
 
+const total = directory.listed.length
 const title = 'Gyms with a MoonBoard'
-const description = `${directory.listed.length} climbing gyms with a MoonBoard in ${countries.length} countries, on a map and by country and city. Find the nearest one and, where its board is confirmed, open it in Boardhang.`
+const description = `${plural(total, 'climbing gym', 'climbing gyms')} with a MoonBoard in ${plural(countries.length, 'country', 'countries')}, on a map and by country and city. Find the nearest one and, where its board is confirmed, open it in Boardhang.`
 
-export const metadata = gymMetadata({ kind: 'front' }, '/gyms', title, description)
+export const metadata = gymMetadata({ kind: 'front', listedGyms: total }, '/gyms', title, description)
 
 export default function GymsIndex() {
   return (
     <>
       <h1 className="text-3xl font-semibold">{title}</h1>
-      <p className="mt-4 text-[var(--muted)]">
-        {plural(directory.listed.length, 'climbing gym', 'climbing gyms')} with a MoonBoard, in{' '}
-        {plural(countries.length, 'country', 'countries')}. Find the nearest one. Where a gym’s board is confirmed,
-        you can open it in Boardhang to browse and light problems.
-      </p>
-      <Legend />
+      {total === 0 ? (
+        <p className="mt-4 text-[var(--muted)]">No gym is listed yet.</p>
+      ) : (
+        <>
+          <p className="mt-4 text-[var(--muted)]">
+            {plural(total, 'climbing gym', 'climbing gyms')} with a MoonBoard, in{' '}
+            {plural(countries.length, 'country', 'countries')}. Every gym here has been checked by us. Find the
+            nearest one. Where a gym’s board is confirmed, you can open it in Boardhang to browse and light
+            problems.
+          </p>
+          <Legend />
+        </>
+      )}
       <GymMap className="mt-6 h-80" pins={pinsFor(directory.listed)} />
       <ul className="mt-6 divide-y divide-[var(--border)] border-y border-[var(--border)]">
         {countries.map((country) => (
@@ -28,7 +36,7 @@ export default function GymsIndex() {
               {country.name}
             </Link>
             <span className="shrink-0 text-sm text-[var(--muted)]">
-              {plural(country.listed.length, 'gym', 'gyms')} · {confirmedCount(country.listed)} confirmed
+              {plural(country.listed.length, 'gym', 'gyms')} · board known for {confirmedCount(country.listed)}
             </span>
           </li>
         ))}

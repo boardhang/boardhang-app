@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-One-off import of the gym directory's starting list into gym-data/gyms.json.
+One-off import of the gym directory's leads into gym-data/unchecked.json.
 
-Run once, before the list exists. It refuses to run when gym-data/gyms.json is already there:
-from the first commit on, the committed file is canonical and is edited by hand
+Run once, before that file exists; it refuses to run when it is already there. The leads are
+not published. The app admin checks them country by country (scripts/gym_review_sheet.py,
+scripts/apply_gym_review.py), and only a checked gym moves to gym-data/gyms.json
 (docs/gym-directory.md).
 
     python3 scripts/import_gyms.py PATH_TO_LIST.json --cache PLACE_CACHE.json \
@@ -30,8 +31,8 @@ REVIEW
 Some lookups return a district, a non-Latin name or nothing. Write the fixes in a local
 --corrections file and run again (delete the uncommitted output first):
     {"<lat>,<lng>": {"city": "Stockholm", "country": "Sweden"}, ...}
-keyed exactly as in --report. Slugs are made from the corrected names. A gym whose place is
-still unknown stops the write. {"skip": true} leaves an entry out: for a pin that is not a
+keyed exactly as in --report. A lead whose place is still unknown, or has no Latin letters to
+make a page address from, stops the write. {"skip": true} leaves an entry out: for a pin that is not a
 real position (a country's midpoint, say) with nothing to say where the gym is.
 """
 import argparse
@@ -154,8 +155,8 @@ def lookup_places(entries, cache, delay, fetch=fetch_place, sleep=time.sleep, lo
     return answers
 
 
-def build_gyms(entries, answers, corrections=None):
-    """Records for the kept entries, ids minted in list order, plus a review row per gym."""
+def build_leads(entries, answers, corrections=None):
+    """Leads for the kept entries, ids minted in list order, plus a review row per lead."""
     corrections = corrections or {}
     gyms, report = [], []
     for entry in entries:
@@ -171,17 +172,17 @@ def build_gyms(entries, answers, corrections=None):
             city, via = fix["city"], "corrected"
         if fix.get("country"):
             country = fix["country"]
-        gym = lib.new_gym(lib.format_id(len(gyms) + 1), clean_name(entry["Name"]), lat, lng, country, city)
+        gym = lib.new_lead(lib.format_id(len(gyms) + 1), clean_name(entry["Name"]), lat, lng, country, city)
         gyms.append(gym)
         report.append((gym["id"], key, country, city, via, gym["name"]))
-    return lib.assign_slugs(gyms), report
+    return gyms, report
 
 
 def run(source, out_path, cache_path, corrections_path=None, delay=1.0, report_path=None,
         fetch=fetch_place, sleep=time.sleep, log=print):
     if os.path.exists(out_path):
-        raise SystemExit(f"{out_path} already exists. The import runs once; edit the file by "
-                         "hand from now on (docs/gym-directory.md).")
+        raise SystemExit(f"{out_path} already exists. The import runs once "
+                         "(docs/gym-directory.md).")
     entries = read_entries(source)
     kept = [e for e in entries if keep_entry(e)]
     log(f"{len(entries)} entries, {len(kept)} kept")
@@ -190,27 +191,27 @@ def run(source, out_path, cache_path, corrections_path=None, delay=1.0, report_p
         with open(corrections_path, encoding="utf-8") as f:
             corrections = json.load(f)
     answers = lookup_places(kept, PlaceCache(cache_path), delay, fetch=fetch, sleep=sleep, log=log)
-    gyms, report = build_gyms(kept, answers, corrections)
+    gyms, report = build_leads(kept, answers, corrections)
     if report_path:
         rows = ["\t".join(("id", "key", "country", "city", "via", "name"))]
         rows += ["\t".join(row) for row in report]
         lib.write_text_atomic(report_path, "\n".join(rows) + "\n")
     try:
-        lib.write_gyms(out_path, gyms)
+        lib.write_unchecked(out_path, gyms)
     except lib.InvalidGyms as err:
         raise SystemExit(f"Nothing written. {err}")
-    log(f"wrote {len(gyms)} gyms to {out_path}")
+    log(f"wrote {len(gyms)} leads to {out_path}")
     return gyms
 
 
 def main():
-    ap = argparse.ArgumentParser(description="One-off import of the gym directory's starting list")
+    ap = argparse.ArgumentParser(description="One-off import of the gym directory's leads")
     ap.add_argument("source", help="local copy of the public list (JSON)")
     ap.add_argument("--cache", required=True, help="local file that keeps every place lookup answer")
     ap.add_argument("--corrections", help="local JSON of reviewed place names, by pin")
     ap.add_argument("--delay", type=float, default=1.0, help="seconds between place lookups (at least 1)")
     ap.add_argument("--report", help="write a tab-separated review sheet here")
-    ap.add_argument("--out", default=lib.GYMS_PATH, help=argparse.SUPPRESS)
+    ap.add_argument("--out", default=lib.UNCHECKED_PATH, help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.delay < 1.0:
         raise SystemExit("--delay must be at least 1 second: one place lookup per second at most")
