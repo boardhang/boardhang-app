@@ -6,6 +6,7 @@ rules (docs/catalog-data-pipeline.md): git is canonical, we own identity, nothin
 `id`, `slug`, `citySlug` and `countrySlug` are frozen once committed: a rename or a corrected
 city changes the text on a page, never its address.
 """
+import collections
 import json
 import os
 import re
@@ -16,12 +17,44 @@ GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 
 # Key order of every record in gyms.json.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
-            "address", "website", "led", "state", "layoutId", "angle", "boardName")
+            "address", "website", "led", "state", "layoutId", "angle", "boardName", "holdSets")
 
+# `confirmed` is a setup the owner checked; `reported` is one a climber sent in from the app.
+# Both carry a board (layoutId, angle, boardName) and may carry hold sets.
 UNCONFIRMED = "unconfirmed"
+REPORTED = "reported"
 CONFIRMED = "confirmed"
 CLOSED = "closed"
-STATES = (UNCONFIRMED, CONFIRMED, CLOSED)
+STATES = (UNCONFIRMED, REPORTED, CONFIRMED, CLOSED)
+# The states in which a gym has a board.
+BOARD_STATES = (REPORTED, CONFIRMED)
+
+# The boards the app has, by layout id, as web/src/board/boards.ts has them: the name, the
+# angles with a catalog, and the hold sets a climber can switch on and off, as (id, name) in
+# id order. A set that owns no grid hold (Screw-on Feet) is not a choice in the app and is
+# left out. web/src/gyms/gymData.test.ts compares this table with that registry through
+# gym-data/boards.generated.json, so a slip here cannot ship.
+Board = collections.namedtuple("Board", "layout_id name angles hold_sets")
+
+BOARDS = {b.layout_id: b for b in (
+    Board(2, "MoonBoard 2016", (40, 25),
+          ((2, "Hold Set A"), (3, "Hold Set B"), (4, "Original School Holds"))),
+    Board(4, "MoonBoard Masters 2017", (40, 25),
+          ((11, "Hold Set A"), (12, "Hold Set B"), (13, "Hold Set C"), (14, "Original School Holds"),
+           (16, "Wooden Holds"))),
+    Board(5, "MoonBoard Masters 2019", (40, 25),
+          ((17, "Hold Set A"), (18, "Hold Set B"), (19, "Original School Holds"), (21, "Wooden Holds"),
+           (22, "Wooden Holds B"), (23, "Wooden Holds C"))),
+    Board(3, "MoonBoard 2024", (40, 25),
+          ((5, "Hold Set D"), (6, "Hold Set E"), (7, "Hold Set F"), (8, "Wooden Holds"),
+           (9, "Wooden Holds B"), (10, "Wooden Holds C"))),
+    Board(6, "Mini MoonBoard 2020", (40,),
+          ((24, "Original School Holds"), (25, "Wooden Holds"), (26, "Wooden Holds B"),
+           (27, "Wooden Holds C"))),
+    Board(7, "Mini MoonBoard 2025", (40,),
+          ((28, "Hold Set F"), (29, "Original School Holds"), (30, "Wooden Holds B"),
+           (31, "Wooden Holds C"))),
+)}
 
 # What a failed place lookup leaves in `city` / `country`. Validation refuses it.
 UNKNOWN_PLACE = "?"
@@ -34,6 +67,70 @@ _TRANSLITERATE = str.maketrans({
     "ß": "ss", "æ": "ae", "Æ": "ae", "ø": "o", "Ø": "o", "œ": "oe", "Œ": "oe", "đ": "d", "Đ": "d",
     "ð": "d", "Ð": "d", "þ": "th", "Þ": "th", "ł": "l", "Ł": "l", "ı": "i", "ħ": "h", "Ħ": "h",
 })
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def board_by_layout_id(layout_id):
+    """The board with this layout id, or None when the app has no such board."""
+    return BOARDS.get(layout_id) if _is_int(layout_id) else None
+
+
+def board_name(layout_id):
+    """The board's name as the app has it, or None when the app has no such board."""
+    board = board_by_layout_id(layout_id)
+    return board.name if board else None
+
+
+def hold_set_ids(layout_id):
+    """The ids of the board's hold sets, in order. Empty when the app has no such board."""
+    board = board_by_layout_id(layout_id)
+    return tuple(i for i, _ in board.hold_sets) if board else ()
+
+
+def is_hold_set_list(value):
+    """Whether `value` has the shape of a `holdSets` list: a list of distinct positive
+    integers in rising order. Says nothing about which board they belong to."""
+    return (isinstance(value, list) and all(_is_int(i) and i > 0 for i in value)
+            and all(a < b for a, b in zip(value, value[1:])))
+
+
+def is_valid_setup(layout_id, angle, hold_sets=None):
+    """Whether the app has this board at this angle and, when hold sets are given, whether
+    they are a well-formed list of that board's own."""
+    board = board_by_layout_id(layout_id)
+    if board is None or not _is_int(angle) or angle not in board.angles:
+        return False
+    if hold_sets is None:
+        return True
+    return is_hold_set_list(hold_sets) and set(hold_sets) <= set(hold_set_ids(layout_id))
+
+
+def known_hold_sets(layout_id, ids):
+    """`ids` as a `holdSets` value for this board: sorted, without duplicates, and without
+    any id the board does not have. None (not known) stays None."""
+    if ids is None:
+        return None
+    return sorted(set(ids) & set(hold_set_ids(layout_id)))
+
+
+def hold_set_names(layout_id, ids):
+    """The names of the board's hold sets `ids`, in the same order; None for None. An id the
+    board does not have is a KeyError: validate first, or pass the ids through
+    `known_hold_sets`."""
+    if ids is None:
+        return None
+    board = board_by_layout_id(layout_id)
+    names = dict(board.hold_sets) if board else {}
+    return [names[i] for i in ids]
+
+
+def boards_table():
+    """The board table as plain records, for gym-data/boards.generated.json."""
+    return [{"layoutId": b.layout_id, "name": b.name, "angles": list(b.angles),
+             "holdSets": [{"id": i, "name": n} for i, n in b.hold_sets]} for b in BOARDS.values()]
 
 
 def slugify(text):
@@ -87,7 +184,7 @@ def new_gym(gym_id, name, lat, lng, country, city):
     return {"id": gym_id, "slug": "", "countrySlug": "", "citySlug": "", "name": name,
             "country": country, "city": city, "lat": lat, "lng": lng, "address": None,
             "website": None, "led": None, "state": UNCONFIRMED, "layoutId": None, "angle": None,
-            "boardName": None}
+            "boardName": None, "holdSets": None}
 
 
 def assign_slugs(gyms):
@@ -114,6 +211,37 @@ def _label(gym):
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _board_errors(g):
+    """What is wrong with the board of a gym that must have one (reported or confirmed)."""
+    state, layout_id, angle, name, hold_sets = g["state"], g["layoutId"], g["angle"], g["boardName"], g["holdSets"]
+    errors = []
+    if not _is_int(layout_id):
+        errors.append(f"{state} gym with no layoutId")
+    if not _is_int(angle):
+        errors.append(f"{state} gym with no angle")
+    if not isinstance(name, str) or not name.strip():
+        errors.append(f"{state} gym with no boardName")
+    shaped = hold_sets is None or is_hold_set_list(hold_sets)
+    if not shaped:
+        errors.append("holdSets must be null or a sorted list of distinct positive integers")
+    if not _is_int(layout_id):
+        return errors
+
+    board = board_by_layout_id(layout_id)
+    if board is None:
+        return errors + [f"layoutId {layout_id} is not a board the app has "
+                         f"(it has {', '.join(map(str, sorted(BOARDS)))})"]
+    if _is_int(angle) and angle not in board.angles:
+        errors.append(f"{board.name} has no {angle}° catalog in the app (it has {', '.join(map(str, board.angles))})")
+    if isinstance(name, str) and name.strip() and name != board.name:
+        errors.append(f"boardName {name!r} is not {board.name!r}, the name of layoutId {layout_id}")
+    if shaped and hold_sets:
+        own = hold_set_ids(layout_id)
+        errors += [f"hold set {i} is not one of {board.name}'s ({', '.join(map(str, own))})"
+                   for i in hold_sets if i not in own]
+    return errors
 
 
 def validate(gyms):
@@ -168,19 +296,14 @@ def validate(gyms):
         if g["led"] is not None and not isinstance(g["led"], bool):
             errors.append(f"{who}: led must be true, false or null")
 
-        board = (g["layoutId"], g["angle"], g["boardName"])
+        board = (g["layoutId"], g["angle"], g["boardName"], g["holdSets"])
         if g["state"] not in STATES:
             errors.append(f"{who}: state {g['state']!r} is not one of {', '.join(STATES)}")
-        elif g["state"] == CONFIRMED:
-            if not isinstance(g["layoutId"], int) or isinstance(g["layoutId"], bool):
-                errors.append(f"{who}: confirmed gym with no layoutId")
-            if not isinstance(g["angle"], int) or isinstance(g["angle"], bool):
-                errors.append(f"{who}: confirmed gym with no angle")
-            if not isinstance(g["boardName"], str) or not g["boardName"].strip():
-                errors.append(f"{who}: confirmed gym with no boardName")
+        elif g["state"] in BOARD_STATES:
+            errors += [f"{who}: {e}" for e in _board_errors(g)]
         elif any(v is not None for v in board):
-            errors.append(f"{who}: {g['state']} gym still has a board (layoutId, angle and "
-                          "boardName must be null)")
+            errors.append(f"{who}: {g['state']} gym still has a board (layoutId, angle, "
+                          "boardName and holdSets must be null)")
     return errors
 
 

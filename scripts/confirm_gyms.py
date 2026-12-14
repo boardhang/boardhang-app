@@ -27,17 +27,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gym_lib as lib  # noqa: E402
 
-# What the sheet's board column may say -> (layoutId, the board's name, its angles), as
-# web/src/board/boards.ts has them. web/src/gyms/gymData.test.ts checks every published
-# board against that registry, so a slip here cannot ship.
-BOARDS = {
-    "2016": (2, "MoonBoard 2016", (40, 25)),
-    "masters 2017": (4, "MoonBoard Masters 2017", (40, 25)),
-    "masters 2019": (5, "MoonBoard Masters 2019", (40, 25)),
-    "2024": (3, "MoonBoard 2024", (40, 25)),
-    "mini 2020": (6, "Mini MoonBoard 2020", (40,)),
-    "mini 2025": (7, "Mini MoonBoard 2025", (40,)),
-}
+
+def _sheet_key(text):
+    """A board as the sheet may name it: lower case, without the word MoonBoard."""
+    return re.sub(r"\s+", " ", text.lower().replace("moonboard", "")).strip()
+
+
+# What the sheet's board column may say -> (layoutId, the board's name, its angles), from
+# the one board table in gym_lib.
+BOARDS = {_sheet_key(b.name): (b.layout_id, b.name, b.angles) for b in lib.BOARDS.values()}
 
 
 def read_sheet(path):
@@ -58,7 +56,7 @@ def parse_board(board, angle):
     """(layoutId, angle, boardName), or a ValueError that says what is wrong."""
     if not board or not angle:
         raise ValueError("needs both a board and an angle")
-    key = re.sub(r"\s+", " ", board.lower().replace("moonboard", "")).strip()
+    key = _sheet_key(board)
     if key not in BOARDS:
         raise ValueError(f"unknown board {board!r} (use one of: {', '.join(b.title() for b in BOARDS)})")
     digits = angle.replace("°", "").strip()

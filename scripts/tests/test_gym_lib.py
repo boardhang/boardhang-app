@@ -34,7 +34,11 @@ def gym(n=1, **over):
 
 
 def confirmed(n=1, **over):
-    return gym(n, **{"state": lib.CONFIRMED, "layoutId": 7, "angle": 40, "boardName": "MoonBoard 2024", **over})
+    return gym(n, **{"state": lib.CONFIRMED, "layoutId": 7, "angle": 40, "boardName": "Mini MoonBoard 2025", **over})
+
+
+def reported(n=1, **over):
+    return confirmed(n, **{"state": lib.REPORTED, **over})
 
 
 def entry(name="Klätterhallen", lat=59.3, lng=18.0, commercial=True):
@@ -115,6 +119,40 @@ class ValidationTests(unittest.TestCase):
         self.assertRejects([confirmed(1, angle=None)], "confirmed gym with no angle")
         self.assertRejects([confirmed(1, boardName="")], "confirmed gym with no boardName")
 
+    def test_reported_gym_is_valid_with_a_setup_and_needs_its_board(self):
+        self.assertEqual(lib.validate([reported(1), reported(2, holdSets=[28, 30])]), [])
+        self.assertRejects([reported(1, layoutId=None)], "reported gym with no layoutId")
+        self.assertRejects([reported(1, angle=None)], "reported gym with no angle")
+        self.assertRejects([reported(1, boardName=None)], "reported gym with no boardName")
+
+    def test_hold_sets_are_null_or_a_sorted_list_of_distinct_positive_integers(self):
+        for good in (None, [], [28], [28, 29, 30, 31]):
+            self.assertEqual(lib.validate([confirmed(1, holdSets=good)]), [], good)
+        for bad in ([29, 28], [28, 28], [0, 28], [-1], [28.0], ["28"], [True], (28, 29), "28", 28, {}):
+            self.assertRejects([confirmed(1, holdSets=bad)], "holdSets must be null or a sorted list")
+
+    def test_hold_sets_must_belong_to_the_gym_s_board(self):
+        self.assertRejects([confirmed(1, holdSets=[5, 28])], "hold set 5 is not one of Mini MoonBoard 2025's")
+        # Screw-on Feet own no grid hold, so the app never offers them as a choice.
+        self.assertRejects([confirmed(1, layoutId=5, boardName="MoonBoard Masters 2019", holdSets=[20])],
+                           "hold set 20 is not one of MoonBoard Masters 2019's")
+
+    def test_a_gym_without_a_board_has_no_hold_sets(self):
+        self.assertRejects([gym(1, holdSets=[28])], "unconfirmed gym still has a board")
+        self.assertRejects([gym(1, state=lib.CLOSED, holdSets=[])], "closed gym still has a board")
+
+    def test_board_and_angle_must_be_a_pair_the_app_has(self):
+        self.assertRejects([confirmed(1, layoutId=6, angle=25, boardName="Mini MoonBoard 2020")],
+                           "Mini MoonBoard 2020 has no 25° catalog")
+        self.assertRejects([reported(1, layoutId=3, angle=30, boardName="MoonBoard 2024")],
+                           "MoonBoard 2024 has no 30° catalog")
+        self.assertRejects([confirmed(1, layoutId=1, boardName="MoonBoard 2010")], "layoutId 1 is not a board the app has")
+        self.assertEqual(lib.validate([confirmed(1, layoutId=3, angle=25, boardName="MoonBoard 2024")]), [])
+
+    def test_board_name_must_be_the_table_s_name_for_the_layout(self):
+        self.assertRejects([confirmed(1, boardName="MoonBoard 2024")],
+                           "boardName 'MoonBoard 2024' is not 'Mini MoonBoard 2025'")
+
     def test_closed_gym_must_not_keep_a_board(self):
         self.assertRejects([confirmed(1, state=lib.CLOSED)], "closed gym still has a board")
 
@@ -147,6 +185,49 @@ class ValidationTests(unittest.TestCase):
     def test_website_must_be_a_web_address(self):
         self.assertRejects([gym(1, website="example.com")], "website must start with")
         self.assertEqual(lib.validate([gym(1, website="https://example.com/")]), [])
+
+
+class BoardTableTests(unittest.TestCase):
+    def test_the_six_boards_and_their_angles(self):
+        self.assertEqual(sorted(lib.BOARDS), [2, 3, 4, 5, 6, 7])
+        for layout_id, board in lib.BOARDS.items():
+            self.assertEqual(board.layout_id, layout_id)
+            self.assertEqual(board.angles, (40,) if layout_id in (6, 7) else (40, 25), board.name)
+            ids = [i for i, _ in board.hold_sets]
+            self.assertEqual(ids, sorted(set(ids)), board.name)
+            self.assertTrue(all(1 <= i <= 99 for i in ids) and len(ids) <= 12, board.name)
+
+    def test_lookups_by_layout_id(self):
+        self.assertEqual(lib.board_by_layout_id(7).name, "Mini MoonBoard 2025")
+        self.assertIsNone(lib.board_by_layout_id(1))
+        self.assertIsNone(lib.board_by_layout_id(None))
+        self.assertEqual(lib.board_name(4), "MoonBoard Masters 2017")
+        self.assertIsNone(lib.board_name(99))
+        self.assertEqual(lib.hold_set_ids(2), (2, 3, 4))
+        self.assertEqual(lib.hold_set_ids(99), ())
+
+    def test_is_valid_setup(self):
+        self.assertTrue(lib.is_valid_setup(3, 25))
+        self.assertTrue(lib.is_valid_setup(6, 40, None))
+        self.assertTrue(lib.is_valid_setup(7, 40, [28, 31]))
+        self.assertFalse(lib.is_valid_setup(6, 25))
+        self.assertFalse(lib.is_valid_setup(1, 40))
+        self.assertFalse(lib.is_valid_setup(True, 40))
+        self.assertFalse(lib.is_valid_setup(7, "40"))
+        self.assertFalse(lib.is_valid_setup(7, 40, [31, 28]))
+        self.assertFalse(lib.is_valid_setup(7, 40, [5]))
+
+    def test_hold_set_names_keep_the_order_of_the_ids(self):
+        self.assertEqual(lib.hold_set_names(7, [28, 30]), ["Hold Set F", "Wooden Holds B"])
+        self.assertEqual(lib.hold_set_names(7, []), [])
+        self.assertIsNone(lib.hold_set_names(7, None))
+        with self.assertRaises(KeyError):
+            lib.hold_set_names(7, [5])
+
+    def test_known_hold_sets_drops_ids_the_board_lacks(self):
+        self.assertEqual(lib.known_hold_sets(7, [31, 5, 28, 28]), [28, 31])
+        self.assertIsNone(lib.known_hold_sets(7, None))
+        self.assertEqual(lib.known_hold_sets(99, [28]), [])
 
 
 class WriterTests(unittest.TestCase):
@@ -225,6 +306,7 @@ class ImportTests(unittest.TestCase):
             "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
             "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
             "led": True, "state": "unconfirmed", "layoutId": None, "angle": None, "boardName": None,
+            "holdSets": None,
         })
 
     def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):

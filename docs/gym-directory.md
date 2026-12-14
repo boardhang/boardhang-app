@@ -28,7 +28,8 @@ app admin edits by hand ──────────────► gym-data/g
                                     ┌──────────────┴──────────────┐
                                     ▼                             ▼
                   site/lib/gyms.generated.json            web/public/gyms.json
-                  every gym, closed included              not closed, null fields dropped
+                  every gym, closed included,             not closed, null fields dropped,
+                  plus holdSetNames                       state only when "reported"
                                     │                             │
                                     ▼                             ▼
                   site pages, sitemap, robots             served at www.boardhang.app/gyms.json
@@ -40,6 +41,17 @@ app admin edits by hand ──────────────► gym-data/g
 The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
 script automatically; a script test fails when a committed copy is stale.
+
+The site copy is the whole record plus `holdSetNames` (the names of `holdSets` in the same
+order, or `null`), since the site has no board registry. The app copy drops `null` fields,
+carries `state` only when it is `reported` (a gym with a `layoutId` and no `state` is a
+confirmed one) and has no names: the app takes them from its registry.
+
+The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
+name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
+Screw-on Feet, is left out). The publish script also writes it to
+`gym-data/boards.generated.json`, which nothing ships: `web/src/gyms/gymData.test.ts` reads
+it and fails when the table and `web/src/board/boards.ts` differ.
 
 ## The record
 
@@ -53,8 +65,9 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A page shows it only when `true`, worded as the list's claim. |
-| `state` | `unconfirmed`, `confirmed` or `closed`. |
-| `layoutId`, `angle`, `boardName` | The board, for a confirmed gym only; `null` otherwise. |
+| `state` | `unconfirmed`, `reported` (a climber sent the board in from the app), `confirmed` or `closed`. |
+| `layoutId`, `angle`, `boardName` | The board, for a reported or confirmed gym only; `null` otherwise. Validation rejects a board or angle the app lacks and a name that is not that board's. |
+| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. `null` for a gym without a board. |
 
 Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
 text on its page and not its address. A gym moved to another city keeps its old `citySlug`
@@ -76,12 +89,12 @@ is listed there now. That page is noindex and out of the sitemap.
 Every change is the same four steps: edit `gym-data/gyms.json`, publish, test, ship.
 
 ```bash
-python3 scripts/publish_gym_data.py                               # writes both copies
+python3 scripts/publish_gym_data.py                               # writes the copies
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, copies fresh
 (cd web && npm run test -- src/gyms)                               # board exists in the app
 ```
 
-Commit the list and both copies together and open a PR. **Merging ships the app copy**
+Commit the list and the copies together and open a PR. **Merging ships the app copy**
 (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the manual
 deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep the old
 data.
@@ -96,8 +109,8 @@ data.
   `Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`. One bad row stops the whole load.
 - **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address` or
   `website`. Leave `id` and the three slugs alone.
-- **Close a gym.** Set `"state": "closed"` and set `layoutId`, `angle` and `boardName` to
-  `null`. Never delete the line.
+- **Close a gym.** Set `"state": "closed"` and set `layoutId`, `angle`, `boardName` and
+  `holdSets` to `null`. Never delete the line.
 - **Add a gym.** Append a line with the next unused id (one past the highest in the file,
   closed gyms included) and slugs made from its names: lower case, ASCII, hyphens. The
   address path must be unique. Validation rejects a duplicate id or path.

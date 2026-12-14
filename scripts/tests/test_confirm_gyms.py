@@ -89,5 +89,16 @@ class ConfirmTests(unittest.TestCase):
         self.assertEqual(sorted(layout for layout, _, _ in confirm.BOARDS.values()), [2, 3, 4, 5, 6, 7])
 
 
+    def test_the_sheet_s_boards_come_from_the_shared_table(self):
+        self.assertEqual(set(confirm.BOARDS), {"2016", "masters 2017", "masters 2019", "2024", "mini 2020", "mini 2025"})
+        for layout_id, name, angles in confirm.BOARDS.values():
+            board = lib.BOARDS[layout_id]
+            self.assertEqual((name, angles), (board.name, board.angles))
+
+    def test_a_confirmed_gym_has_hold_sets_not_known(self):
+        gyms, _, problems = confirm.confirm_rows([row(1)], self.gyms)
+        self.assertEqual((problems, gyms[0]["holdSets"]), ([], None))
+
+
 if __name__ == "__main__":
     unittest.main()
