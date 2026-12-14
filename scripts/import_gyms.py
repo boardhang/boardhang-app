@@ -13,7 +13,8 @@ INPUT
 -----
 A local copy of the public list of MoonBoard locations, as it stood in May 2026: a JSON file
 holding an array (bare, or under one key) of entries shaped
-    {"Name": ..., "Latitude": ..., "Longitude": ..., "IsCommercial": true|false, ...}
+    {"Name": ..., "Latitude": ..., "Longitude": ..., "IsCommercial": true|false,
+     "IsLed": true|false, ...}
 The file itself is not committed. Kept: commercial MoonBoard entries with a real position.
 Left out: home boards (IsCommercial false), entries of another shape (another board maker's),
 and entries pinned at 0, 0.
@@ -172,6 +173,8 @@ def build_gyms(entries, answers, corrections=None):
         if fix.get("country"):
             country = fix["country"]
         gym = lib.new_gym(lib.format_id(len(gyms) + 1), clean_name(entry["Name"]), lat, lng, country, city)
+        if isinstance(entry.get("IsLed"), bool):
+            gym["led"] = entry["IsLed"]
         gyms.append(gym)
         report.append((gym["id"], key, country, city, via, gym["name"]))
     return lib.assign_slugs(gyms), report

@@ -135,6 +135,10 @@ class ValidationTests(unittest.TestCase):
         self.assertRejects([gym(1, state="open")], "state 'open'")
         self.assertRejects([gym(1, city=lib.UNKNOWN_PLACE)], "unknown city")
 
+    def test_led_is_true_false_or_null(self):
+        self.assertEqual(lib.validate([gym(1, led=True), gym(2, led=False), gym(3, led=None)]), [])
+        self.assertRejects([gym(1, led="yes")], "led must be true, false or null")
+
     def test_wrong_keys(self):
         g = gym(1)
         g["phone"] = "1"
@@ -220,7 +224,7 @@ class ImportTests(unittest.TestCase):
             "id": "gym-0001", "slug": "klattercentret-telefonplan", "countrySlug": "sweden",
             "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
             "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
-            "state": "unconfirmed", "layoutId": None, "angle": None, "boardName": None,
+            "led": True, "state": "unconfirmed", "layoutId": None, "angle": None, "boardName": None,
         })
 
     def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):

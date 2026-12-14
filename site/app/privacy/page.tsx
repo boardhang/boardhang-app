@@ -52,7 +52,7 @@ export default function Privacy() {
       </p>
       <p className="mt-3 text-[var(--muted)]">
         The gyms themselves come from a public list of MoonBoard locations as it stood in May
-        2026: a gym’s name and its position on the map. If an entry about your gym is wrong, or
+        2026: a gym’s name, its position on the map and whether its board has LED lights. If an entry about your gym is wrong, or
         you want it changed or marked as closed, email{' '}
         <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
       </p>

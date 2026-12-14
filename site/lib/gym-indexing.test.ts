@@ -15,6 +15,7 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     lng: 18,
     address: null,
     website: null,
+    led: null,
     state: 'unconfirmed',
     layoutId: null,
     angle: null,

@@ -8,10 +8,10 @@ and the app admin edits the list.
 **Key files:** `gym-data/gyms.json` (the canonical list) + `gym-data/README.md` (data
 credit) · `scripts/gym_lib.py` (record shape, slugs, ids, validation, writer) ·
 `scripts/import_gyms.py` (the one-off import) · `scripts/publish_gym_data.py` (copies the
-list into both apps) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
+list into both apps) · `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
 (the two switches and the indexing rule) · `site/app/gyms/**` (the four page kinds) ·
 `site/components/gym-parts.tsx`, `gym-map.tsx`, `gym-map-canvas.ts` (shared pieces, the map).
-Tests: `scripts/tests/test_gym_lib.py`, `scripts/tests/test_publish_gym_data.py`,
+Tests: `scripts/tests/test_gym_lib.py`, `scripts/tests/test_publish_gym_data.py`, `test_confirm_gyms.py`,
 `site/lib/*.test.ts`, `web/src/gyms/gymData.test.ts`.
 
 ## Data flow
@@ -48,6 +48,7 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `name`, `country`, `city` | What the pages show. Free to correct. |
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A page shows it only when `true`, worded as the list's claim. |
 | `state` | `unconfirmed`, `confirmed` or `closed`. |
 | `layoutId`, `angle`, `boardName` | The board, for a confirmed gym only; `null` otherwise. |
 
@@ -85,6 +86,10 @@ data.
   `boardName` exactly as the board is written in `web/src/board/boards.ts` (for example
   `"layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"`). The web test rejects a
   layout the app does not have, an angle that board does not offer, or a name that differs.
+- **Confirm many at once.** `python3 scripts/confirm_gyms.py SHEET.csv` reads a CSV with the
+  columns `id`, `CONFIRM?`, `board` and `angle`, and confirms every row marked `yes` (dry
+  run by default, `--apply` to write). The board is one of `2016`, `Masters 2017`,
+  `Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`. One bad row stops the whole load.
 - **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address` or
   `website`. Leave `id` and the three slugs alone.
 - **Close a gym.** Set `"state": "closed"` and set `layoutId`, `angle` and `boardName` to
@@ -119,8 +124,9 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 statically generated from the data file (`generateStaticParams`, `dynamicParams = false`),
 so an address that is not in the file is a 404.
 
-- A gym page has three renderings, one per state. An unconfirmed gym says nothing about a
-  board. No page suggests that a gym or Moon Climbing endorses Boardhang.
+- A gym page has three renderings, one per state. An unconfirmed gym says nothing about
+  which board it has. The one board fact shown without our checking is "LED lights: yes,
+  according to the public list", on gyms whose `led` is `true`. No page suggests that a gym or Moon Climbing endorses Boardhang.
 - "Open this board" on a confirmed gym is the app's canonical board link,
   `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
   [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the
