@@ -15,6 +15,8 @@ export interface Gym {
   lat: number
   lng: number
   website?: string
+  /** Whether the board has LED lights, as the public list had it. Not checked by us. */
+  led?: boolean
   layoutId?: number
   angle?: number
   boardName?: string

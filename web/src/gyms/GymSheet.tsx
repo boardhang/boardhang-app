@@ -65,6 +65,11 @@ function GymSheetBody({ gym }: { gym: Gym }) {
         </div>
       )}
 
+      {/* The list's word, not ours, and only a yes: a "no" from May 2026 may be out of date. */}
+      {gym.led === true && (
+        <p className="text-sm text-muted-foreground">LED lights: yes, according to the public list.</p>
+      )}
+
       <p className="text-sm">
         <a href={tellUsHref(gym)} className="font-medium text-primary underline underline-offset-4">
           {tellUsLabel(gym)}

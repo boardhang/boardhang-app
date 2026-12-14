@@ -15,6 +15,7 @@ interface PublishedGym {
   lat: number
   lng: number
   website?: string
+  led?: boolean
   layoutId?: number
   angle?: number
   boardName?: string

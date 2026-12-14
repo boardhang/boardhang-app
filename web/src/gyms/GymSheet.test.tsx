@@ -56,6 +56,14 @@ describe('GymSheet', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
+  it('passes on the list’s LED flag only when it says yes', async () => {
+    const { unmount } = render(<GymSheet gym={{ ...UNCONFIRMED, led: true }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('LED lights: yes, according to the public list.')
+    unmount()
+    render(<GymSheet gym={{ ...UNCONFIRMED, led: false }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED lights')
+  })
+
   it('writes a mail draft that carries the gym id and survives an & in the name', async () => {
     render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
     const link = await screen.findByRole('link', { name: /Tell us/ })
