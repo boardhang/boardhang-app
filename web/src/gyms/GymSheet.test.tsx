@@ -1,16 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { addBoard, getAngle, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { markAngleEdited, resetAngleEdited } from '../boards/angleEdited'
 import type { Gym } from './gymsStore'
 
-const h = vi.hoisted(() => ({ navigate: vi.fn() }))
+const h = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  flag: vi.fn(async (): Promise<{ result: string }> => ({ result: 'sent' })),
+}))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
 }))
+vi.mock('./gymReports', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  flagGymSetup: h.flag,
+}))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
+}))
 
+import { toast } from 'sonner'
+import { resetFlaggedGyms } from './gymReports'
 import { GymSheet } from './GymSheet'
 
 const UNCONFIRMED: Gym = { id: 'gym-0007', name: 'Rock & Klätter', city: 'Umeå', country: 'Sweden', lat: 63.8, lng: 20.3 }
@@ -34,7 +48,44 @@ beforeEach(() => {
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
   resetAngleEdited()
+  resetFlaggedGyms()
+  h.flag.mockReset()
+  h.flag.mockResolvedValue({ result: 'sent' })
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.info).mockClear()
+  // history.back() is mocked: jsdom's real traversal is async and would fire stray
+  // popstates into later tests (see useHistoryBackClose.test.ts).
+  vi.spyOn(window.history, 'back').mockImplementation(() => {})
 })
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.history.replaceState({}, '')
+})
+
+const FLAG_TITLE = 'What is not correct?'
+const flagAction = () => screen.getByRole('button', { name: 'This is not correct', hidden: true })
+const flagDialog = () => screen.queryByRole('dialog', { name: FLAG_TITLE })
+const gymDialog = (name: string) => screen.queryByRole('dialog', { name, hidden: true })
+
+async function openFlagSheet() {
+  fireEvent.click(await screen.findByRole('button', { name: 'This is not correct' }))
+  return screen.findByRole('dialog', { name: FLAG_TITLE })
+}
+
+/** Go back one history entry, as the browser would: the entry under the top one lacks `key`. */
+function back(key: string) {
+  act(() => {
+    window.history.replaceState({ ...window.history.state, [key]: undefined }, '')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+}
+
+/** The gym sheet over a page that holds it in one history entry, as the map page does. */
+function Page({ gym }: { gym: Gym }) {
+  const [open, setOpen] = useState(true)
+  useHistoryBackClose(open, () => setOpen(false), 'gymSheet')
+  return <GymSheet gym={open ? gym : null} onClose={() => setOpen(false)} />
+}
 
 const target = () => h.navigate.mock.calls.at(-1)![0] as { to: string; params: unknown; search: { angle: number } }
 
@@ -171,6 +222,119 @@ describe('GymSheet', () => {
     render(<GymSheet gym={AT_25} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Karbin' })
     expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+  })
+
+  it('has "This is not correct" on a reported and a confirmed gym, and not on an unconfirmed one', async () => {
+    const { unmount } = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(flagAction()).toBeEnabled()
+    unmount()
+    const confirmed = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(flagAction()).toBeEnabled()
+    confirmed.unmount()
+    render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Rock & Klätter' })
+    expect(screen.queryByRole('button', { name: 'This is not correct' })).toBeNull()
+  })
+
+  it('opens the flag sheet over the gym sheet and sends nothing until "Send"', async () => {
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await openFlagSheet()
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(h.flag).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(h.flag).toHaveBeenCalledTimes(1))
+    expect(h.flag).toHaveBeenCalledWith('gym-0002', { suggestion: { layoutId: null, angle: null }, note: '' })
+  })
+
+  it.each([
+    ['sent', 'success', 'Thanks. We will check the setup listed for Karbin.'],
+    ['already-sent', 'info', 'You have already told us about Karbin.'],
+  ] as const)('after %s the flag sheet closes, a message shows and the action reads "Sent"', async (result, kind, line) => {
+    h.flag.mockResolvedValue({ result })
+    const onClose = vi.fn()
+    render(<GymSheet gym={AT_25} onClose={onClose} />)
+    await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(toast[kind]).toHaveBeenCalledWith(line)
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    const sent = await screen.findByRole('button', { name: 'Sent' })
+    expect(sent).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: 'This is not correct' })).toBeNull()
+    await waitFor(() => expect(sent).toHaveFocus())
+    fireEvent.click(sent)
+    expect(flagDialog()).toBeNull()
+    expect(h.flag).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reads "Sent" when the same gym is opened again, and not for another gym', async () => {
+    const { unmount } = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('button', { name: 'Sent' })
+    unmount()
+    const again = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'Sent' })).toHaveAttribute('aria-disabled', 'true')
+    again.rerender(<GymSheet gym={AT_40} onClose={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'This is not correct' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+  })
+
+  it('leaves the flag sheet open and the action as it was when the limit is reached', async () => {
+    h.flag.mockResolvedValue({ result: 'limit' })
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    const flag = await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(flag).toHaveTextContent('Not sent. Too many have been sent today. Try again tomorrow.'),
+    )
+    expect(flagDialog()).not.toBeNull()
+    fireEvent.keyDown(flag, { key: 'Escape' })
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(flagAction()).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+  })
+
+  it('does not change the gym’s shown setup after a flag that suggests another one', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Mini MoonBoard 2025' }))
+    fireEvent.click(screen.getByRole('button', { name: '40°' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(h.flag).toHaveBeenCalledWith('gym-0006', { suggestion: { layoutId: 7, angle: 40 }, note: '' })
+    const sheet = screen.getByRole('dialog', { name: 'Klatreverket' })
+    expect(sheet).toHaveTextContent('MoonBoard 2024')
+    expect(sheet).toHaveTextContent('Set at 25°')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Mini MoonBoard 2025')
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('Escape in the flag sheet closes it and leaves the gym sheet open', async () => {
+    const onClose = vi.fn()
+    render(<GymSheet gym={AT_25} onClose={onClose} />)
+    const flag = await openFlagSheet()
+    fireEvent.keyDown(flag, { key: 'Escape' })
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+    expect(gymDialog('Karbin')).not.toBeNull()
+    await waitFor(() => expect(flagAction()).toHaveFocus())
+  })
+
+  it('Back closes the flag sheet and leaves the gym sheet open; a second Back closes the gym sheet', async () => {
+    render(<Page gym={AT_25} />)
+    await openFlagSheet()
+    expect(window.history.state).toMatchObject({ gymSheet: true, gymFlag: true })
+    back('gymFlag')
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(flagAction()).toBeEnabled()
+    back('gymSheet')
+    await waitFor(() => expect(gymDialog('Karbin')).toBeNull())
   })
 
   it('asks to close when the sheet is dismissed', async () => {

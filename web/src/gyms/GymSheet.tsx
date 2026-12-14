@@ -1,12 +1,16 @@
 // The sheet over the map for one gym: its name and place, what we know about its board,
-// "I climb here" for a gym with no known board, the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
+// "I climb here" for a gym with no known board, "This is not correct" for a gym with one,
+// the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
 // this component only renders it; FindGym owns opening and closing.
 
+import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
+import { GymFlagSheet } from './GymFlagSheet'
 import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
+import { hasFlaggedGym } from './gymReports'
 import { gymHoldSetNames, hasSetup, isReported, type Gym } from './gymsStore'
 
 export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => void }) {
@@ -18,7 +22,7 @@ export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => voi
       }}
       showSwipeHandle
     >
-      <DrawerContent>{gym && <GymSheetBody gym={gym} />}</DrawerContent>
+      <DrawerContent>{gym && <GymSheetBody key={gym.id} gym={gym} />}</DrawerContent>
     </Drawer>
   )
 }
@@ -26,6 +30,12 @@ export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => voi
 function GymSheetBody({ gym }: { gym: Gym }) {
   const navigate = useNavigate()
   const holdSets = gymHoldSetNames(gym)
+  const [flagOpen, setFlagOpen] = useState(false)
+  // Read from the module's memory on every render, so a gym flagged earlier in this
+  // page load still says "Sent"; the state only makes this sheet render again.
+  const [, setSentTick] = useState(0)
+  const flagSent = hasFlaggedGym(gym.id)
+  const flagAction = useRef<HTMLButtonElement>(null)
 
   return (
     <div className="space-y-4 overflow-y-auto px-4 pt-2 pb-6">
@@ -58,6 +68,26 @@ function GymSheetBody({ gym }: { gym: Gym }) {
           >
             Open this board
           </Button>
+          {/* After a flag the action stays focusable (aria-disabled, not disabled), so focus
+              has somewhere to return to when the flag sheet closes. */}
+          <Button
+            ref={flagAction}
+            variant="outline"
+            className="w-full aria-disabled:opacity-50"
+            aria-disabled={flagSent || undefined}
+            onClick={() => {
+              if (!flagSent) setFlagOpen(true)
+            }}
+          >
+            {flagSent ? 'Sent' : 'This is not correct'}
+          </Button>
+          <GymFlagSheet
+            gym={gym}
+            open={flagOpen}
+            onOpenChange={setFlagOpen}
+            onSent={() => setSentTick((n) => n + 1)}
+            returnFocusTo={flagAction}
+          />
         </div>
       ) : (
         <div className="space-y-3">

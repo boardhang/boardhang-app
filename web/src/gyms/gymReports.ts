@@ -276,6 +276,27 @@ export async function flagGymSetupOrReport(gymId: string, draft: SetupDraft): Pr
   return { sent: 'report', outcome: await reportGymSetup(gymId, draft) }
 }
 
+// ─── Flags sent since the page loaded ────────────────────────────────────────────────────
+// Kept in this module, not in a component, so a gym's sheet still says "Sent" when it is
+// opened again. It is gone on the next page load; the database still refuses a second flag.
+
+const flaggedGyms = new Set<string>()
+
+/** Remember that this device's flag for the gym is in: sent now, or sent before. */
+export function markGymFlagged(gymId: string): void {
+  flaggedGyms.add(gymId)
+}
+
+/** Whether a flag for this gym was sent, or found already sent, during this page load. */
+export function hasFlaggedGym(gymId: string): boolean {
+  return flaggedGyms.has(gymId)
+}
+
+/** Forget the flagged gyms. For tests. */
+export function resetFlaggedGyms(): void {
+  flaggedGyms.clear()
+}
+
 // ─── Messages ────────────────────────────────────────────────────────────────────────────
 // Raised here, not by the page that sent the report: the add flow has navigated to the
 // catalog by the time the answer arrives.
