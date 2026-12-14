@@ -169,9 +169,9 @@ describe('GymFlagSheet', () => {
     await openSheet()
     fireEvent.click(board('MoonBoard 2016'))
     fireEvent.click(angles().getByRole('button', { name: '25°' }))
+    // A Mini has one angle, so it is taken: the server refuses a board without an angle.
     fireEvent.click(board('Mini MoonBoard 2020'))
-    expect(angles().getByRole('button', { name: '40°' })).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(angles().getByRole('button', { name: '40°' }))
+    expect(angles().getByRole('button', { name: '40°' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(board('Mini MoonBoard 2020')) // unchoose
     for (const a of angles().getAllByRole('button')) {
       expect(a).toBeDisabled()
@@ -180,6 +180,20 @@ describe('GymFlagSheet', () => {
     fireEvent.click(send())
     await waitFor(() => expect(h.rpc).toHaveLength(1))
     expect(sentArgs()).toMatchObject({ p_layout_id: null, p_angle: null })
+  })
+
+  it('asks for the angle of a board that has two, and does not send without it', async () => {
+    const sheet = await openSheet()
+    fireEvent.click(board('MoonBoard 2016'))
+    expect(sheet.getByText('Choose its angle too.')).toBeInTheDocument()
+    expect(send()).toBeDisabled()
+    fireEvent.click(send())
+    expect(h.rpc).toHaveLength(0)
+    fireEvent.click(angles().getByRole('button', { name: '25°' }))
+    expect(sheet.queryByText('Choose its angle too.')).toBeNull()
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_layout_id: 2, p_angle: 25 })
   })
 
   it('disables "Send" and shows progress while the call runs, and sends once', async () => {
@@ -257,6 +271,7 @@ describe('GymFlagSheet', () => {
     h.answer = { result: 'limit' }
     const sheet = await openSheet()
     fireEvent.click(board('MoonBoard 2016'))
+    fireEvent.click(angles().getByRole('button', { name: '40°' }))
     fireEvent.change(note(), { target: { value: 'Wrong board' } })
     fireEvent.click(send())
     await sheet.findByRole('alert')

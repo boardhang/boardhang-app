@@ -301,8 +301,8 @@ describe('GymSheet', () => {
   it('does not change the gym’s shown setup after a flag that suggests another one', async () => {
     render(<GymSheet gym={REPORTED} onClose={() => {}} />)
     await openFlagSheet()
+    // A Mini has one angle, so choosing the board chooses it.
     fireEvent.click(screen.getByRole('button', { name: 'Mini MoonBoard 2025' }))
-    fireEvent.click(screen.getByRole('button', { name: '40°' }))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(flagDialog()).toBeNull())
     expect(h.flag).toHaveBeenCalledWith('gym-0006', { suggestion: { layoutId: 7, angle: 40 }, note: '' })

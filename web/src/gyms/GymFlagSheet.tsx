@@ -83,13 +83,18 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   function chooseBoard(id: number) {
     const next = layoutId === id ? null : id
     setLayoutId(next)
-    // Keep the angle only when the next board has it too.
+    // Keep the angle only when the next board has it too. A board with one angle takes it:
+    // the server refuses a board without an angle.
     const nextAngles = next === null ? [] : (boardByLayoutId(next)?.angles ?? [])
-    if (angle !== null && !nextAngles.includes(angle)) setAngle(null)
+    if (nextAngles.length === 1) setAngle(nextAngles[0])
+    else if (angle !== null && !nextAngles.includes(angle)) setAngle(null)
   }
 
+  /** A board is only a suggestion together with its angle. */
+  const needsAngle = board !== undefined && angle === null
+
   async function send() {
-    if (sending) return
+    if (sending || needsAngle) return
     setSending(true)
     setProblem(null)
     const { result } = await flagGymSetup(gym.id, {
@@ -159,6 +164,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
                 </Toggle>
               ))}
               {!board && <span className="text-xs text-muted-foreground">Choose a board first.</span>}
+              {needsAngle && <span className="text-xs text-muted-foreground">Choose its angle too.</span>}
             </div>
           </div>
 
@@ -187,7 +193,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
             </p>
           )}
 
-          <Button className="w-full" size="lg" disabled={sending} onClick={() => void send()}>
+          <Button className="w-full" size="lg" disabled={sending || needsAngle} onClick={() => void send()}>
             {sending ? (
               <>
                 <Loader2 className="animate-spin" aria-hidden="true" />
