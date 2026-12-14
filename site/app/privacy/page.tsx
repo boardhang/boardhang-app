@@ -57,9 +57,10 @@ export default function Privacy() {
         which gym it is at. That step is optional. If you choose a gym that has no board
         listed, adding the board sends us a report: the gym, the board and its angle, and the
         hold sets if you changed them on that page. If the gym already has a board listed,
-        nothing is sent unless you tick the box that says the listed setup is wrong. “This is
-        not correct” on a gym in the map sends us a flag: the gym, the board and angle you
-        think is right if you give them, and a note if you write one.
+        nothing is sent unless you tick the box that says the listed setup is wrong. Ticking it
+        sends us a flag with the same things a report has. “This is not correct” on a gym in
+        the map sends us a flag too: the gym, the board and angle you think is right if you
+        give them, and a note if you write one.
       </p>
       <p className="mt-3 text-[var(--muted)]">
         A report or a flag also carries a random id that the app makes and keeps in your

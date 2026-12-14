@@ -478,7 +478,8 @@ grant execute on function public.report_gym_setup(text, uuid, int, int, int[])
 -- bidirectional embedding, override and isolate marks) are removed, every run of white space,
 -- line breaks included, becomes one space, the ends are trimmed, and what is left is cut to 280
 -- characters. Nothing left means no note. Letters, accents, emoji and the joiners inside them
--- are kept.
+-- are kept. A note of more than 4000 bytes is not cleaned at all: the call answers "invalid".
+-- The app's field stops at 280 characters, so only a caller that is not the app can send one.
 --
 -- Same order of checks, same two locks and same limits as report_gym_setup(), counted over
 -- gym_flags, so reports and flags each have their own 5 and 200. Every stored flag counts,
@@ -517,8 +518,21 @@ begin
     elsif public.gym_setup_is_valid(p_layout_id, p_angle, p_hold_sets) is not true then
         return jsonb_build_object('result', 'invalid');
     end if;
+    -- The note is the one argument whose size the caller chooses. An oversized one is refused
+    -- by its byte length, which costs nothing to read, and the cleaning runs here: nothing
+    -- that grows with what a caller sends may run under the locks below, where it would hold
+    -- up every other report and flag. 4000 bytes is far above 280 characters of any script.
+    if octet_length(p_note) > 4000 then
+        return jsonb_build_object('result', 'invalid');
+    end if;
     select array_agg(distinct s.id order by s.id) into v_hold_sets
     from unnest(p_hold_sets) as s(id);
+    -- The note, as one plain line (see above). Controls first, so that white space on either
+    -- side of a removed character collapses to one space.
+    v_note := regexp_replace(
+        p_note, '[\u0001-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f‪-‮⁦-⁩]', '', 'g');
+    v_note := regexp_replace(v_note, '[ \u0009-\u000d\u0085  ]+', ' ', 'g');
+    v_note := nullif(btrim(left(btrim(v_note), 280)), '');
 
     -- 2. Paused? A missing settings row reads as paused.
     select s.flags_open into v_open from public.gym_report_settings s where s.id;
@@ -570,14 +584,7 @@ begin
         return jsonb_build_object('result', 'no_setup');
     end if;
 
-    -- 7. The note, as one plain line (see above). Controls first, so that white space on either
-    --    side of a removed character collapses to one space.
-    v_note := regexp_replace(
-        p_note, '[\u0001-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u202a-\u202e\u2066-\u2069]', '', 'g');
-    v_note := regexp_replace(v_note, '[ \u0009-\u000d\u0085\u2028\u2029]+', ' ', 'g');
-    v_note := nullif(btrim(left(btrim(v_note), 280)), '');
-
-    -- 8. The flag. The unique constraint and the user reference are handled as in
+    -- 7. The flag. The unique constraint and the user reference are handled as in
     --    report_gym_setup().
     v_user_id := auth.uid();
     loop

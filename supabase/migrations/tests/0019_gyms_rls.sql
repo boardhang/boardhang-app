@@ -1325,7 +1325,21 @@ begin
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag whose note is only control characters: ' || v::text;
     assert (select note is null from public.gym_flags where gym_id = 'gym-0903' and device_id = d6),
         'FAIL: an empty note was stored as text';
-    raise notice 'PASS: no_setup for an unconfirmed gym; one flag per device and gym; the note is stripped of control characters, cut to 280 and null when empty';
+
+    -- an oversized note is refused before anything is read or locked, and stores nothing:
+    -- 4001 bytes and 1 MB, from a device that has flagged nothing
+    select count(*) into n0 from public.gym_flags;
+    set local role anon;
+    v := public.flag_gym_setup('gym-0903', '00000000-0000-4000-8000-00000000f0a1', null, null, null, repeat('x', 4001));
+    assert v = '{"result": "invalid"}'::jsonb, 'FAIL: a flag with a 4001-byte note: ' || v::text;
+    v := public.flag_gym_setup('gym-0903', '00000000-0000-4000-8000-00000000f0a1', null, null, null, repeat('x', 1048576));
+    assert v = '{"result": "invalid"}'::jsonb, 'FAIL: a flag with a 1 MB note: ' || v::text;
+    -- the limit is in bytes: 2001 two-byte characters are over it
+    v := public.flag_gym_setup('gym-0903', '00000000-0000-4000-8000-00000000f0a1', null, null, null, repeat('å', 2001));
+    assert v = '{"result": "invalid"}'::jsonb, 'FAIL: a flag with a note of 2001 two-byte characters: ' || v::text;
+    reset role;
+    assert (select count(*) from public.gym_flags) = n0, 'FAIL: a flag with an oversized note added a row';
+    raise notice 'PASS: no_setup for an unconfirmed gym; one flag per device and gym; the note is stripped of control characters, cut to 280 and null when empty; an oversized note is invalid';
 end $$;
 
 -- Invalid flags. A suggestion is optional, but given, it follows the same rule as a report.
