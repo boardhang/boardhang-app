@@ -15,8 +15,8 @@ a gym, are in [`docs/gym-directory.md`](../docs/gym-directory.md).
 
 ## Where the data comes from
 
-Gym names and positions were copied once from a public list of MoonBoard locations as it
-stood in May 2026. Home boards on that list were left out. Nothing refreshes it.
+Gym names, positions and the `led` flag were copied once from a public list of MoonBoard
+locations as it stood in May 2026. Home boards on that list were left out. Nothing refreshes it.
 
 A few ids are missing from the sequence: twelve entries that were the same gym as another
 entry were taken out before the list was first published. Those ids are not reused either.

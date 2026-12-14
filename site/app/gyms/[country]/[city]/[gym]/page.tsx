@@ -50,6 +50,13 @@ function TellUs({ gym }: { gym: Gym }) {
   )
 }
 
+/** The one thing the public list says about the board itself. Shown as the list's word,
+ *  not ours, and only when it says yes: a "no" from May 2026 may be out of date. */
+function LedLine({ gym }: { gym: Gym }) {
+  if (gym.led !== true) return null
+  return <p className="mt-3 text-sm text-[var(--muted)]">LED lights: yes, according to the public list.</p>
+}
+
 function BoardBlock({ gym }: { gym: Gym }) {
   const board = boardUrl(gym)
   if (gym.state === 'confirmed' && board) {
@@ -67,6 +74,7 @@ function BoardBlock({ gym }: { gym: Gym }) {
           Browse the problems for this board and angle, and light them over Bluetooth when you are at the
           wall.
         </p>
+        <LedLine gym={gym} />
         <TellUs gym={gym} />
       </section>
     )
@@ -90,6 +98,7 @@ function BoardBlock({ gym }: { gym: Gym }) {
         This gym comes from a public list of MoonBoard locations from May 2026. Nobody has checked which
         board it has, or that it is still there.
       </p>
+      <LedLine gym={gym} />
       <TellUs gym={gym} />
       <p className="mt-4">
         <a href={APP_URL} className={primary}>

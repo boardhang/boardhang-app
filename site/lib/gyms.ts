@@ -21,6 +21,8 @@ export interface Gym {
   lng: number
   address: string | null
   website: string | null
+  /** Whether the board has LED lights, as the public list had it. Not checked by us. */
+  led: boolean | null
   state: GymState
   layoutId: number | null
   angle: number | null

@@ -27,7 +27,7 @@ SITE_COPY = os.path.join("site", "lib", "gyms.generated.json")
 WEB_COPY = os.path.join("web", "public", "gyms.json")
 
 # The app copy's keys, in order. A gym with a `layoutId` is a confirmed one.
-WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "layoutId", "angle", "boardName")
+WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "layoutId", "angle", "boardName")
 
 
 def site_text(gyms):

@@ -20,6 +20,14 @@ execution: code
 - **Stop and ask when:** a requirement can only be met with a database, an account, or a change to how a board link sets the angle; or the place lookup cannot give a usable city for a large share of the list.
 - **Tail:** the implementer opens each PR. Merging to `main` deploys the app. The content site deploys by hand (`site/CLAUDE.md`), so the owner runs that deploy after Part 1 merges, after Part 2 merges (it switches the map links on), and after every confirmed gym.
 
+### Amendment, 2026-12-14 (owner decisions after Part 1 was built)
+
+Where this block and the text below disagree, this block wins.
+
+- **The LED flag is shown.** The public list says for each gym whether its board has LED lights. That flag is copied (a `led` field on each record) and a gym page and the app's gym sheet show "LED lights: yes, according to the public list" when it is true. This is the one exception to R24's "say nothing about a board for a gym that is not confirmed" and to R1/R2's "name and position only".
+- **Board hints are used to confirm, not shown.** Where a gym's own text on the list names a board or an angle, the owner gets a sheet of suggestions and ticks the ones that are right; `scripts/confirm_gyms.py` turns the ticks into confirmed gyms. Nothing guessed is published.
+- **Twelve duplicate entries were removed before first publish** (745 gyms, not 757), each decided by the owner.
+
 ---
 
 ## Product Contract

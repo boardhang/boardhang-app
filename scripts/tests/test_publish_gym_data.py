@@ -51,7 +51,8 @@ class CommittedCopiesTests(unittest.TestCase):
 
 class BuildTests(unittest.TestCase):
     def setUp(self):
-        self.gyms = [gym(1), gym(2, lib.CONFIRMED, website="https://example.com/"), gym(3, lib.CLOSED)]
+        self.gyms = [gym(1, led=False), gym(2, lib.CONFIRMED, website="https://example.com/", led=True),
+                     gym(3, lib.CLOSED)]
         self.outputs = pub.build_outputs(self.gyms)
 
     def test_closed_gym_is_in_the_site_copy_and_absent_from_the_app_copy(self):
@@ -64,10 +65,10 @@ class BuildTests(unittest.TestCase):
     def test_app_copy_carries_only_what_the_map_needs(self):
         web = json.loads(self.outputs[pub.WEB_COPY])
         self.assertEqual(web[0], {"id": "gym-0001", "name": "Gym 1", "city": "Stockholm",
-                                  "country": "Sweden", "lat": 59.3, "lng": 18.01})
+                                  "country": "Sweden", "lat": 59.3, "lng": 18.01, "led": False})
         self.assertEqual(web[1], {"id": "gym-0002", "name": "Gym 2", "city": "Stockholm",
                                   "country": "Sweden", "lat": 59.3, "lng": 18.02,
-                                  "website": "https://example.com/", "layoutId": 3, "angle": 25,
+                                  "website": "https://example.com/", "led": True, "layoutId": 3, "angle": 25,
                                   "boardName": "MoonBoard 2024"})
 
     def test_site_copy_is_the_canonical_text(self):

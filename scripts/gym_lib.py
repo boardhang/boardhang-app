@@ -16,7 +16,7 @@ GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 
 # Key order of every record in gyms.json.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
-            "address", "website", "state", "layoutId", "angle", "boardName")
+            "address", "website", "led", "state", "layoutId", "angle", "boardName")
 
 UNCONFIRMED = "unconfirmed"
 CONFIRMED = "confirmed"
@@ -86,7 +86,7 @@ def new_gym(gym_id, name, lat, lng, country, city):
     """An unconfirmed record without slugs; `assign_slugs` fills them in."""
     return {"id": gym_id, "slug": "", "countrySlug": "", "citySlug": "", "name": name,
             "country": country, "city": city, "lat": lat, "lng": lng, "address": None,
-            "website": None, "state": UNCONFIRMED, "layoutId": None, "angle": None,
+            "website": None, "led": None, "state": UNCONFIRMED, "layoutId": None, "angle": None,
             "boardName": None}
 
 
@@ -162,6 +162,11 @@ def validate(gyms):
                 errors.append(f"{who}: {key} must be null or text")
         if isinstance(g["website"], str) and not re.match(r"^https?://\S+$", g["website"]):
             errors.append(f"{who}: website must start with http:// or https://")
+
+        # Whether the board has LED lights, as the public list had it: true, false, or null
+        # when nothing says. Not checked by us, and shown as such.
+        if g["led"] is not None and not isinstance(g["led"], bool):
+            errors.append(f"{who}: led must be true, false or null")
 
         board = (g["layoutId"], g["angle"], g["boardName"])
         if g["state"] not in STATES:
