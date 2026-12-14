@@ -6,6 +6,10 @@
 # case's cross-user assertions on its own fresh database (so cases can't collide on the
 # fixed user UUIDs they seed).
 #
+# One exception to "grant after the migrations": a case whose migration REVOKEs privileges
+# (0019) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
+# at the head of its chain, and its tables are left out of the grant block. See that file.
+#
 # Usage:  supabase/migrations/tests/run_rls_test.sh
 # Exit 0 = every case passed.
 set -euo pipefail
@@ -20,7 +24,9 @@ run_case() {
   local migrations=("$@")
   local container="mb-rls-test-$$-$(basename "$assertions" .sql)"
 
-  cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+  # -v: the image declares its data directory as a volume, so every container gets an anonymous
+  # one (about 50 MB). Without -v it outlives the container, and the runs add up on the disk.
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
 
   echo "── case: $(basename "$assertions")"
@@ -88,6 +94,11 @@ begin
     execute 'grant select, insert, update, delete on public.notification_interests to anon, authenticated';
     execute 'grant select, insert, update, delete on public.push_subscriptions to anon, authenticated';
   end if;
+  -- 0019 chain: gyms, gym_reports, gym_flags and gym_report_settings are deliberately NOT
+  -- granted here. 0019 REVOKEs table privileges from anon/authenticated, and a grant issued
+  -- after the migration would undo that revoke and leave nothing to test. The 0019 chain loads
+  -- stub_default_privileges.sql before the migration instead, so the tables are created with
+  -- Supabase's default grants and the migration's own REVOKEs are what the assertions exercise.
 end $$;
 SQL
 
@@ -181,5 +192,16 @@ run_case "$HERE/0018_benchmark_notifications_rls.sql" \
   "$HERE/../0002_logbook_sync.sql" \
   "$HERE/../0006_catalog_problems.sql" \
   "$HERE/../0018_benchmark_notifications.sql"
+
+# 0019: the gym directory tables and climber reports — public read of gyms that are not closed,
+# no client privilege on the two logs or the settings row, and the two SECURITY DEFINER functions
+# a signed-out caller may execute (report_gym_setup, flag_gym_setup) with their limits. Needs 0002
+# for set_updated_at. stub_default_privileges.sql comes FIRST so the four tables are created with
+# Supabase's default grants and the migration's REVOKEs are what is tested (see that file, and
+# the note in the grant block above: those tables are not granted after the migration).
+run_case "$HERE/0019_gyms_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0019_gyms.sql"
 
 echo "✅ ALL RLS CASES PASSED"
