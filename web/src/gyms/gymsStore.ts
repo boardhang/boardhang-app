@@ -10,11 +10,16 @@
 // list replaces it when it arrives. A live read is good only when it returns at least half
 // as many gyms as the copy it would replace, and never zero: an empty or half-seeded
 // table, a missing table, no Supabase configuration and no connection all end at a
-// working map.
+// working map. Each read has a time limit, so the page never waits for ever.
+//
+// A setup the server answered a report with (`setGymSetup`) is kept apart from the lists
+// and laid over every list shown or saved, until a live read that started after it
+// answers: a read already under way when the report went out still has the old row.
 
 import { useSyncExternalStore } from 'react'
 import { boardByLayoutId } from '../board/boards'
 import { supabase } from '../supabase/client'
+import { withTimeLimit } from './timeLimit'
 
 /** A gym as the published file carries it. Live rows are mapped into the same shape. */
 export interface Gym {
@@ -50,9 +55,17 @@ export function isReported(gym: Gym): gym is GymWithSetup & { state: 'reported' 
   return hasSetup(gym) && gym.state === 'reported'
 }
 
-/** Whether the app admin has confirmed which board the gym has. */
-export function isConfirmed(gym: Gym): gym is GymWithSetup {
-  return hasSetup(gym) && gym.state !== 'reported'
+/** The words shown with a setup that is a climber's report. */
+export const REPORTED_BY_CLIMBER = 'Reported by a climber'
+
+/** A gym's setup as one line, "MoonBoard 2024 · 25°", or null when it has none. */
+export function setupLine(gym: Gym): string | null {
+  return hasSetup(gym) ? `${gym.boardName} · ${gym.angle}°` : null
+}
+
+/** Hold-set ids as the app keeps and sends them: whole numbers, sorted, no repeats. */
+export function normaliseHoldSetIds(ids: Iterable<unknown>): number[] {
+  return [...new Set([...ids].filter((id): id is number => Number.isInteger(id)))].sort((a, b) => a - b)
 }
 
 /** The names of the gym's known hold sets, from the board registry. An id the board does
@@ -78,14 +91,20 @@ const COLUMNS = 'id,name,city,country,lat,lng,website,led,state,layout_id,angle,
 // PostgREST caps a response at 1,000 rows whatever the range asks for, so the table is read
 // page by page in id order until a page comes back empty.
 const PAGE_SIZE = 1000
-const PAGE_RETRIES = 2
-const RETRY_BASE_MS = 250
+/** The longest the whole live read may take. Past it the read counts as failed. */
+const LIVE_TIMEOUT_MS = 15_000
+/** The longest the static file may take. */
+const STATIC_TIMEOUT_MS = 10_000
 
 let state: GymsState = { status: 'loading', gyms: [] }
 let started = false
 // Bumped by every new load and by a reset, so a load that was overtaken changes nothing.
 let run = 0
 const listeners = new Set<() => void>()
+// The setups `setGymSetup` was given, by gym id. `at` is the value of `patchClock` when
+// the setup came in: a live read drops the ones that were there when it started.
+const patches = new Map<string, { setup: GymSetup; at: number }>()
+let patchClock = 0
 
 function set(next: GymsState): void {
   state = next
@@ -132,22 +151,20 @@ function writeSaved(gyms: Gym[]): void {
 
 async function readStatic(): Promise<Gym[] | null> {
   try {
-    const response = await fetch(GYMS_URL)
-    if (!response.ok) return null
-    // The app host answers an unknown path with the app's own HTML, so a body that is not
-    // a JSON array of gyms is a failed load, not an empty list.
-    const body: unknown = await response.json()
-    return Array.isArray(body) && body.length > 0 && body.every(isGym) ? body : null
+    return await withTimeLimit(STATIC_TIMEOUT_MS, async (signal) => {
+      const response = await fetch(GYMS_URL, { signal })
+      if (!response.ok) return null
+      // The app host answers an unknown path with the app's own HTML, so a body that is not
+      // a JSON array of gyms is a failed load, not an empty list.
+      const body: unknown = await response.json()
+      return Array.isArray(body) && body.length > 0 && body.every(isGym) ? body : null
+    })
   } catch {
     return null
   }
 }
 
 // ─── The live read ───────────────────────────────────────────────────────────────────────
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 /** The setup fields of a gym, in the file's key order. Null for a board the app lacks. */
 function setupFields(
@@ -158,9 +175,7 @@ function setupFields(
 ): Pick<Gym, 'state' | 'layoutId' | 'angle' | 'boardName' | 'holdSets'> | null {
   const board = boardByLayoutId(layoutId)
   if (!board) return null
-  const sets = Array.isArray(holdSets)
-    ? [...new Set(holdSets.filter((id): id is number => Number.isInteger(id)))].sort((a, b) => a - b)
-    : []
+  const sets = Array.isArray(holdSets) ? normaliseHoldSetIds(holdSets) : []
   return {
     ...(reported ? { state: 'reported' as const } : {}),
     layoutId,
@@ -189,74 +204,87 @@ function toGym(row: Record<string, unknown>): Gym | null {
   return gym
 }
 
-/** One `range()` window. A failure with no error code (no connection, a gateway page) is
- *  tried again; an answer from the database (a missing table, no permission) is final. */
-async function fetchPage(client: NonNullable<typeof supabase>, from: number): Promise<Record<string, unknown>[]> {
-  let lastError: unknown
-  for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
-    if (attempt > 0) await delay(RETRY_BASE_MS * attempt)
-    try {
-      const { data, error } = await client
-        .from(TABLE)
-        .select(COLUMNS)
-        .order('id', { ascending: true })
-        .range(from, from + PAGE_SIZE - 1)
-      if (!error) return (data ?? []) as unknown as Record<string, unknown>[]
-      lastError = error
-      if (error.code) break
-    } catch (error) {
-      lastError = error
-    }
-  }
-  throw lastError
+/** One `range()` window. It is asked for once here: supabase-js tries a read that got no
+ *  answer again by itself (three more times, over 7 s), and tries of our own on top of
+ *  those multiplied into a long wait. */
+async function fetchPage(
+  client: NonNullable<typeof supabase>,
+  from: number,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>[]> {
+  const { data, error } = await client
+    .from(TABLE)
+    .select(COLUMNS)
+    .order('id', { ascending: true })
+    .abortSignal(signal)
+    .range(from, from + PAGE_SIZE - 1)
+  if (error) throw error
+  return (data ?? []) as unknown as Record<string, unknown>[]
 }
 
-/** Every gym in the table that is not closed, or null when the read failed or Supabase
- *  is not configured. Never throws. */
+/** Every gym in the table that is not closed, or null when the read failed, took longer
+ *  than `LIVE_TIMEOUT_MS` or Supabase is not configured. Never throws. */
 async function readLive(): Promise<Gym[] | null> {
   const client = supabase
   if (!client) return null
   try {
-    const gyms: Gym[] = []
-    for (let from = 0; ; ) {
-      const page = await fetchPage(client, from)
-      if (page.length === 0) break
-      for (const row of page) {
-        const gym = toGym(row)
-        if (gym) gyms.push(gym)
+    return await withTimeLimit(LIVE_TIMEOUT_MS, async (signal) => {
+      const gyms: Gym[] = []
+      for (let from = 0; ; ) {
+        const page = await fetchPage(client, from, signal)
+        if (page.length === 0) break
+        for (const row of page) {
+          const gym = toGym(row)
+          if (gym) gyms.push(gym)
+        }
+        from += page.length
       }
-      from += page.length
-    }
-    return gyms
+      return gyms
+    })
   } catch {
     return null
   }
 }
 
+/** The list with the setups from `setGymSetup` laid over it. */
+function patched(gyms: Gym[]): Gym[] {
+  if (patches.size === 0) return gyms
+  return gyms.map((gym) => {
+    const patch = patches.get(gym.id)
+    return (patch && withSetup(gym, patch.setup)) ?? gym
+  })
+}
+
 async function load(): Promise<void> {
   const mine = ++run
   // Started before anything is awaited, so it runs alongside the static file.
+  const readFrom = patchClock
   const live = readLive()
 
-  let shown = readSaved()
-  if (shown) set({ status: 'loaded', gyms: shown })
+  let base = readSaved()
+  if (base) set({ status: 'loaded', gyms: patched(base) })
   else {
-    shown = await readStatic()
+    base = await readStatic()
     if (mine !== run) return
-    if (shown) set({ status: 'loaded', gyms: shown })
+    if (base) set({ status: 'loaded', gyms: patched(base) })
   }
 
+  // With nothing to show, the page stays on "loading" until the live read answers, fails
+  // or runs out of time.
   const fresh = await live
   if (mine !== run) return
-  const good = fresh !== null && fresh.length > 0 && fresh.length * 2 >= (shown?.length ?? 0)
+  const good = fresh !== null && fresh.length > 0 && fresh.length * 2 >= (base?.length ?? 0)
   if (!good) {
-    if (!shown) set({ status: 'failed', gyms: [] })
+    if (!base) set({ status: 'failed', gyms: [] })
     return
   }
-  writeSaved(fresh)
+  // This read started after these setups came in, so it is the server's word on them.
+  for (const [gymId, patch] of patches) if (patch.at <= readFrom) patches.delete(gymId)
+  const next = patched(fresh)
+  writeSaved(next)
   // The same list as the one on show (the usual case on a second visit): nothing to redraw.
-  if (shown && JSON.stringify(shown) === JSON.stringify(fresh)) return
-  set({ status: 'loaded', gyms: fresh })
+  if (state.status === 'loaded' && JSON.stringify(state.gyms) === JSON.stringify(next)) return
+  set({ status: 'loaded', gyms: next })
 }
 
 /** Fetch the list once. Safe to call on every render of the page. */
@@ -290,9 +318,13 @@ function withSetup(gym: Gym, setup: GymSetup): Gym | null {
 }
 
 /** Set one gym's setup in the loaded list and in the saved copy, so the map shows it
- *  without waiting for the next live read. Does nothing when the list is not loaded, the
- *  gym is not in it or the board is not one the app has. */
+ *  without waiting for the next live read. The setup is also kept for the lists a load
+ *  shows or saves from now on, until a live read that starts after this call answers.
+ *  Does nothing for a board the app does not have, and changes no list for a gym that is
+ *  not in it. */
 export function setGymSetup(gymId: string, setup: GymSetup): void {
+  if (!boardByLayoutId(setup.layoutId)) return
+  patches.set(gymId, { setup, at: ++patchClock })
   if (state.status !== 'loaded') return
   const patch = (gyms: Gym[]): Gym[] | null => {
     const index = gyms.findIndex((gym) => gym.id === gymId)
@@ -319,9 +351,10 @@ export function useGyms(): GymsState {
   )
 }
 
-/** Test-only: forget the loaded list. The saved copy on the device is left alone. */
+/** Test-only: forget the loaded list and the setups from `setGymSetup`. The saved copy on the device is left alone. */
 export function resetGymsStore(): void {
   state = { status: 'loading', gyms: [] }
   started = false
   run += 1
+  patches.clear()
 }

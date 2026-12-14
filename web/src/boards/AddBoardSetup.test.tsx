@@ -39,12 +39,16 @@ vi.mock('../supabase/client', () => {
     from: () => builder,
     select: () => builder,
     order: () => builder,
+    abortSignal: () => builder,
     range: async () => ({ data: null, error: { message: 'no table', code: '42P01' } }),
-    rpc: async (fn: string, args: Record<string, unknown>) => {
-      h.rpc.push({ fn, args })
-      if (h.throws) throw h.throws
-      return { data: h.answers[fn] ?? null, error: null }
-    },
+    // As supabase-js has it: `rpc(…)` is a builder, sent once it is awaited.
+    rpc: (fn: string, args: Record<string, unknown>) => ({
+      abortSignal: async () => {
+        h.rpc.push({ fn, args })
+        if (h.throws) throw h.throws
+        return { data: h.answers[fn] ?? null, error: null }
+      },
+    }),
   }
   return { supabase: builder, isConfigured: true }
 })
@@ -379,6 +383,44 @@ describe('AddBoardSetup: the gym step', () => {
     // This device's copy of the gym list has the report at once.
     const saved = JSON.parse(localStorage.getItem(GYMS_SAVED_KEY)!) as { gyms: Gym[] }
     expect(saved.gyms.find((g) => g.id === 'gym-0295')).toMatchObject({ state: 'reported', layoutId: 5, angle: 25 })
+  })
+
+  it('"Add board" pressed twice adds the board once and sends one report', async () => {
+    withGyms()
+    h.answers.report_gym_setup = { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }
+    renderSetup()
+    await chooseGym(UNCONFIRMED)
+    // Two presses before the page is gone: the list still has no setup for the gym.
+    const button = addBoardButton()
+    fireEvent.click(button)
+    fireEvent.click(button)
+
+    expect(h.navigate).toHaveBeenCalledTimes(1)
+    expect(sendReportWithMessages).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect(h.rpc).toHaveLength(1)
+    expect(getAddedBoardIds()).toEqual([5])
+  })
+
+  // Deliberate (the plan: a report already sent says nothing): this device reported the gym
+  // before, so there is nothing new to tell the climber and nothing to write to the list.
+  it.each(['already_sent', 'invalid'])('says nothing and leaves the list alone when the report answers %s', async (result) => {
+    withGyms()
+    h.answers.report_gym_setup = { result }
+    renderSetup()
+    await chooseGym(UNCONFIRMED)
+    const before = localStorage.getItem(GYMS_SAVED_KEY)
+    fireEvent.click(addBoardButton())
+
+    await waitFor(() => expect(vi.mocked(sendReportWithMessages).mock.results[0]?.type).toBe('return'))
+    await expect(vi.mocked(sendReportWithMessages).mock.results[0].value).resolves.toEqual({
+      result: result === 'already_sent' ? 'already-sent' : 'invalid',
+    })
+    expect(h.rpc).toHaveLength(1)
+    expect(getAddedBoardIds()).toEqual([5])
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(localStorage.getItem(GYMS_SAVED_KEY)).toBe(before)
   })
 
   it('sends hold sets only after the climber changed the selection on this page', async () => {

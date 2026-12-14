@@ -11,18 +11,13 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { searchGyms } from '../gyms/gymSearch'
-import { hasSetup, isReported, type Gym } from '../gyms/gymsStore'
+import { isReported, REPORTED_BY_CLIMBER, setupLine, type Gym } from '../gyms/gymsStore'
 
 /** How many matches the sheet lists. A broader search says to keep typing. */
 export const GYM_PICKER_LIMIT = 50
 
 /** The key of the sheet's history entry. */
 const HISTORY_KEY = 'gymPicker'
-
-/** A gym's listed setup as one line, or null when it has none. */
-function listedSetupText(gym: Gym): string | null {
-  return hasSetup(gym) ? `${gym.boardName} · ${gym.angle}°` : null
-}
 
 interface GymPickerProps {
   open: boolean
@@ -86,9 +81,9 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
           ) : (
             <>
               {shown.map((gym) => {
-                const setup = listedSetupText(gym)
+                const setup = setupLine(gym)
                 const place = `${gym.name}, ${gym.city}, ${gym.country}`
-                const label = [place, setup, isReported(gym) ? 'Reported by a climber' : null]
+                const label = [place, setup, isReported(gym) ? REPORTED_BY_CLIMBER : null]
                   .filter((part) => part !== null)
                   .join('. ')
                 return (
@@ -110,7 +105,7 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
                     {setup && (
                       <span className="truncate text-xs text-muted-foreground">
                         {setup}
-                        {isReported(gym) && ' · Reported by a climber'}
+                        {isReported(gym) && ` · ${REPORTED_BY_CLIMBER}`}
                       </span>
                     )}
                   </button>

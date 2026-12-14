@@ -11,7 +11,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/compone
 import { GymFlagSheet } from './GymFlagSheet'
 import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
 import { hasFlaggedGym } from './gymReports'
-import { gymHoldSetNames, hasSetup, isReported, type Gym } from './gymsStore'
+import { gymHoldSetNames, hasSetup, isReported, REPORTED_BY_CLIMBER, type Gym } from './gymsStore'
 
 export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => void }) {
   return (
@@ -55,7 +55,7 @@ function GymSheetBody({ gym }: { gym: Gym }) {
             {holdSets.length > 0 && (
               <p className="mt-1 text-sm text-muted-foreground">Hold sets: {holdSets.join(', ')}</p>
             )}
-            {isReported(gym) && <p className="mt-2 text-sm font-medium">Reported by a climber</p>}
+            {isReported(gym) && <p className="mt-2 text-sm font-medium">{REPORTED_BY_CLIMBER}</p>}
           </div>
           <Button
             className="w-full"

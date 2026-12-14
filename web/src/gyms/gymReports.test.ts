@@ -22,12 +22,15 @@ import { ensureGymsLoaded, GYMS_SAVED_KEY, resetGymsStore, useGyms, type Gym } f
 //   answers     what each function returns as `data`
 //   error       when set, every call answers with it instead
 //   throws      when set, every call rejects (a network failure)
+//   hold        when set, every call waits for this promise first
 const h = vi.hoisted(() => ({
   configured: true,
   answers: {} as Record<string, unknown>,
   error: null as { message: string; code?: string } | null,
   throws: null as Error | null,
+  hold: null as Promise<void> | null,
   rpc: [] as { fn: string; args: Record<string, unknown> }[],
+  signals: [] as AbortSignal[],
 }))
 
 vi.mock('../supabase/client', () => {
@@ -35,13 +38,19 @@ vi.mock('../supabase/client', () => {
     from: () => builder,
     select: () => builder,
     order: () => builder,
+    abortSignal: () => builder,
     range: async () => ({ data: null, error: { message: 'no table', code: '42P01' } }),
-    rpc: async (fn: string, args: Record<string, unknown>) => {
-      h.rpc.push({ fn, args })
-      if (h.throws) throw h.throws
-      if (h.error) return { data: null, error: h.error }
-      return { data: h.answers[fn] ?? null, error: null }
-    },
+    // As supabase-js has it: `rpc(…)` is a builder, sent once it is awaited.
+    rpc: (fn: string, args: Record<string, unknown>) => ({
+      abortSignal: async (signal: AbortSignal) => {
+        h.rpc.push({ fn, args })
+        h.signals.push(signal)
+        if (h.hold) await h.hold
+        if (h.throws) throw h.throws
+        if (h.error) return { data: null, error: h.error }
+        return { data: h.answers[fn] ?? null, error: null }
+      },
+    }),
   }
   return {
     get supabase() {
@@ -92,7 +101,9 @@ beforeEach(() => {
   h.answers = {}
   h.error = null
   h.throws = null
+  h.hold = null
   h.rpc = []
+  h.signals = []
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.info).mockClear()
   vi.mocked(toast.error).mockClear()
@@ -100,6 +111,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -122,6 +134,19 @@ describe('the device id', () => {
     await flagGymSetup(GYM)
     expect(h.rpc[0].args.p_device_id).toMatch(UUID)
     expect(localStorage.getItem(GYM_REPORTS_DEVICE_KEY)).toBe(h.rpc[0].args.p_device_id)
+  })
+
+  it('is a version 4 UUID where the browser has no randomUUID', async () => {
+    // A page that is not a secure context (a developer's build on a LAN address).
+    const getRandomValues = vi.fn((bytes: Uint8Array) => bytes.fill(0xff))
+    vi.stubGlobal('crypto', { getRandomValues })
+    answer('report_gym_setup', { result: 'already_sent' })
+    await reportGymSetup(GYM, { layoutId: 5, angle: 40 })
+    const sent = h.rpc[0].args.p_device_id as string
+    expect(getRandomValues).toHaveBeenCalledTimes(1)
+    expect(sent).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(sent).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff')
+    expect(localStorage.getItem(GYM_REPORTS_DEVICE_KEY)).toBe(sent)
   })
 
   it('with storage blocked makes no call and the result is unavailable', async () => {
@@ -263,6 +288,20 @@ describe('outcomes', () => {
     expect(await reportGymSetup(GYM, { layoutId: 3, angle: 25 })).toEqual({ result: 'unavailable' })
     expect(await flagGymSetup(GYM)).toEqual({ result: 'unavailable' })
     expect(h.rpc).toHaveLength(4)
+  })
+
+  it('a call that gets no answer in 15 s is unavailable, and is cancelled', async () => {
+    vi.useFakeTimers()
+    h.hold = new Promise<void>(() => {})
+    const settled = vi.fn()
+    void reportGymSetup(GYM, { layoutId: 5, angle: 40 }).then(settled)
+    void flagGymSetup(GYM).then(settled)
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(h.rpc).toHaveLength(2)
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(settled.mock.calls).toEqual([[{ result: 'unavailable' }], [{ result: 'unavailable' }]])
+    expect(h.signals.map((signal) => signal.aborted)).toEqual([true, true])
   })
 
   it('a null client is unavailable and makes no call', async () => {

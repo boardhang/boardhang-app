@@ -5,6 +5,7 @@
 // The calls go to two database functions, `report_gym_setup` and `flag_gym_setup`, which
 // answer with a result instead of raising. Nothing here throws: whatever goes wrong ends
 // as the outcome "unavailable", so adding a board never waits for or fails on a report.
+// A call that gets no answer within `CALL_TIMEOUT_MS` ends the same way.
 //
 // A request carries the gym id, the device id, a board, an angle, hold sets and, for a
 // flag, a note. It never carries a position.
@@ -13,7 +14,8 @@ import { toast } from 'sonner'
 import { boardByLayoutId } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
 import { supabase } from '../supabase/client'
-import { setGymSetup, type GymSetup } from './gymsStore'
+import { normaliseHoldSetIds, setGymSetup, type GymSetup } from './gymsStore'
+import { withTimeLimit } from './timeLimit'
 
 /** The host of the production app (the same host as `CANONICAL_ORIGIN` in
  *  api/_lib/origin.ts). Reports and flags are sent only from here. */
@@ -57,17 +59,6 @@ export interface FlagOptions {
   note?: string | null
 }
 
-/** Every result a report or a flag can end in. */
-export type GymReportResult =
-  | 'applied'
-  | 'already-known'
-  | 'sent'
-  | 'already-sent'
-  | 'limit'
-  | 'invalid'
-  | 'no-setup'
-  | 'unavailable'
-
 /** How a report ended. `applied`: the gym now lists this setup. `already-known`: the gym
  *  had a setup already, carried in `setup`, and nothing changed. */
 export type ReportOutcome =
@@ -87,6 +78,9 @@ export type FlagOrReportOutcome =
 export type GymRef = { id: string; name: string }
 
 const UNAVAILABLE = { result: 'unavailable' } as const
+/** The longest a call may take. Past it the outcome is "unavailable": the flag sheet must
+ *  not sit on "Sending" for ever. */
+const CALL_TIMEOUT_MS = 15_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ─── Where sending is on, and who is sending ─────────────────────────────────────────────
@@ -131,7 +125,7 @@ function deviceId(): string | null {
 
 function sortedIds(ids: Iterable<number> | null | undefined): number[] | null {
   if (!ids) return null
-  const sorted = [...new Set([...ids].filter((id) => Number.isInteger(id)))].sort((a, b) => a - b)
+  const sorted = normaliseHoldSetIds(ids)
   return sorted.length > 0 ? sorted : null
 }
 
@@ -172,7 +166,8 @@ export function setupsMatch(
 // ─── The two calls ───────────────────────────────────────────────────────────────────────
 
 /** Call one of the functions. The answer's `result` and the whole answer, or null when
- *  sending is off, there is no device id, no client, no connection or no such answer. */
+ *  sending is off, there is no device id, no client, no connection, no answer in time or
+ *  no such answer. */
 async function call(
   fn: 'report_gym_setup' | 'flag_gym_setup',
   args: (device: string) => Record<string, unknown>,
@@ -183,7 +178,10 @@ async function call(
     if (!client) return null
     const device = deviceId()
     if (!device) return null
-    const { data, error } = await client.rpc(fn, args(device))
+    // supabase-js does not try a function call again by itself, so this is one request.
+    const answer = await withTimeLimit(CALL_TIMEOUT_MS, (signal) => client.rpc(fn, args(device)).abortSignal(signal))
+    if (!answer) return null
+    const { data, error } = answer
     if (error || typeof data !== 'object' || data === null || Array.isArray(data)) return null
     const body = data as Record<string, unknown>
     return typeof body.result === 'string' ? { result: body.result, body } : null

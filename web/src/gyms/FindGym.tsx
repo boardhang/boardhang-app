@@ -29,7 +29,16 @@ import {
   type GymFilters,
   type LatLng,
 } from './gymSearch'
-import { ensureGymsLoaded, hasSetup, isReported, retryGyms, useGyms, type Gym } from './gymsStore'
+import {
+  ensureGymsLoaded,
+  hasSetup,
+  isReported,
+  REPORTED_BY_CLIMBER,
+  retryGyms,
+  setupLine,
+  useGyms,
+  type Gym,
+} from './gymsStore'
 import { describeNearMeIssue, useNearMe } from './useNearMe'
 
 /** How many cards the strip shows when nothing is searched. */
@@ -42,15 +51,13 @@ const NEAR_ME_ZOOM = 9
 /** Beyond this, "Near me" shows the user and the nearest gym together. */
 const FAR_KM = 200
 
-const REPORTED = 'Reported by a climber'
-
 function statusText(gym: Gym): string {
-  return hasSetup(gym) ? `${gym.boardName} · ${gym.angle}°` : 'Not confirmed'
+  return setupLine(gym) ?? 'Not confirmed'
 }
 
 /** The card's state for a screen reader: the setup, and whose word it is. */
 function statusLabel(gym: Gym): string {
-  return isReported(gym) ? `${statusText(gym)}. ${REPORTED}` : statusText(gym)
+  return isReported(gym) ? `${statusText(gym)}. ${REPORTED_BY_CLIMBER}` : statusText(gym)
 }
 
 function StatusLine({ gym }: { gym: Gym }) {
@@ -67,7 +74,7 @@ function StatusLine({ gym }: { gym: Gym }) {
         />
         <span className="truncate">{statusText(gym)}</span>
       </span>
-      {isReported(gym) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED}</span>}
+      {isReported(gym) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED_BY_CLIMBER}</span>}
     </>
   )
 }

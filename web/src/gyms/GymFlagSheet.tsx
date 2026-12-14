@@ -65,10 +65,14 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   const [sending, setSending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
+  // Which visit this is: bumped on every close, so an answer that arrives after the sheet
+  // was closed can tell it belongs to an earlier one.
+  const visit = useRef(0)
 
   const close = (next: boolean) => {
     // What was filled in belongs to one visit: the next one starts empty.
     if (!next) {
+      visit.current += 1
       setLayoutId(null)
       setAngle(null)
       setNote('')
@@ -97,6 +101,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     if (sending || needsAngle) return
     setSending(true)
     setProblem(null)
+    const sentIn = visit.current
     const { result } = await flagGymSetup(gym.id, {
       suggestion: { layoutId, angle: layoutId === null ? null : angle },
       note,
@@ -111,10 +116,13 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
           : `You have already told us about ${gym.name}.`,
       )
       onSent()
-      close(false)
+      // The sheet was closed meanwhile, and may be open again: that visit is not this one's
+      // to close.
+      if (visit.current === sentIn) close(false)
       return
     }
-    setProblem(notSentLine(result))
+    // Not for a later visit either: it would open on a problem it did not have.
+    if (visit.current === sentIn) setProblem(notSentLine(result))
   }
 
   return (

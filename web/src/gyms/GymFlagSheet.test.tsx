@@ -17,11 +17,14 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../supabase/client', () => ({
   supabase: {
-    rpc: async (fn: string, args: Record<string, unknown>) => {
-      h.rpc.push({ fn, args })
-      if (h.hold) await h.hold
-      return { data: h.answer, error: null }
-    },
+    // As supabase-js has it: `rpc(…)` is a builder, sent once it is awaited.
+    rpc: (fn: string, args: Record<string, unknown>) => ({
+      abortSignal: async () => {
+        h.rpc.push({ fn, args })
+        if (h.hold) await h.hold
+        return { data: h.answer, error: null }
+      },
+    }),
   },
   isConfigured: true,
 }))
@@ -282,6 +285,53 @@ describe('GymFlagSheet', () => {
     expect(note()).toHaveValue('')
     expect(board('MoonBoard 2016')).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('an answer that comes after the sheet was closed leaves the next visit clean', async () => {
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.answer = { result: 'limit' }
+    await openSheet()
+    fireEvent.change(note(), { target: { value: 'Wrong board' } })
+    fireEvent.click(send())
+    await screen.findByRole('button', { name: 'Sending' })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(dialog()).toBeNull())
+    await act(async () => {
+      release()
+      await h.hold
+    })
+    await act(async () => {})
+
+    fireEvent.click(action())
+    await screen.findByRole('dialog', { name: 'What is not correct?' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(note()).toHaveValue('')
+    expect(send()).toBeEnabled()
+  })
+
+  it('an answer for an earlier visit does not close a sheet that was opened again', async () => {
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    const onSent = vi.fn()
+    await openSheet({ onSent })
+    fireEvent.click(send())
+    await screen.findByRole('button', { name: 'Sending' })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(dialog()).toBeNull())
+    fireEvent.click(action())
+    await screen.findByRole('dialog', { name: 'What is not correct?' })
+    await act(async () => {
+      release()
+      await h.hold
+    })
+    await act(async () => {})
+
+    // The flag did go out: it is remembered and confirmed, whatever the sheet shows now.
+    expect(hasFlaggedGym('gym-0002')).toBe(true)
+    expect(toast.success).toHaveBeenCalledWith('Thanks. We will check the setup listed for Karbin.')
+    expect(onSent).toHaveBeenCalledTimes(1)
+    expect(dialog()).not.toBeNull()
   })
 
   it('moves focus in on open and back to the action on close', async () => {

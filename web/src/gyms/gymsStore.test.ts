@@ -5,11 +5,13 @@ import {
   GYMS_SAVED_KEY,
   gymHoldSetNames,
   hasSetup,
-  isConfirmed,
   isReported,
+  normaliseHoldSetIds,
+  REPORTED_BY_CLIMBER,
   resetGymsStore,
   retryGyms,
   setGymSetup,
+  setupLine,
   useGyms,
   type Gym,
 } from './gymsStore'
@@ -45,6 +47,7 @@ vi.mock('../supabase/client', () => {
       h.calls.order.push(args)
       return builder
     },
+    abortSignal: () => builder,
     range: async (from: number, to: number) => {
       h.calls.range.push([from, to])
       if (h.hold) await h.hold
@@ -143,6 +146,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -196,9 +200,9 @@ describe('the live read', () => {
     expect(unknownBoard).toEqual(gym(5))
     expect(noSets).toEqual({ ...gym(6), layoutId: 3, angle: 40, boardName: 'MoonBoard 2024' })
 
-    expect(hasSetup(plain) || isConfirmed(plain) || isReported(plain)).toBe(false)
-    expect([hasSetup(confirmed), isConfirmed(confirmed), isReported(confirmed)]).toEqual([true, true, false])
-    expect([hasSetup(reported), isConfirmed(reported), isReported(reported)]).toEqual([true, false, true])
+    expect(hasSetup(plain) || isReported(plain)).toBe(false)
+    expect([hasSetup(confirmed), isReported(confirmed)]).toEqual([true, false])
+    expect([hasSetup(reported), isReported(reported)]).toEqual([true, true])
     expect(hasSetup(unknownBoard)).toBe(false)
   })
 
@@ -237,7 +241,7 @@ describe('a failed live read', () => {
     h.error = MISSING_TABLE
     staticFile(gyms(7))
     await load('loaded', 7)
-    expect(fetchMock).toHaveBeenCalledWith('/gyms.json')
+    expect(fetchMock).toHaveBeenCalledWith('/gyms.json', { signal: expect.any(AbortSignal) })
     expect(saved()).toBeNull()
   })
 
@@ -259,11 +263,14 @@ describe('a failed live read', () => {
     expect(h.calls.range).toHaveLength(1)
   })
 
-  it('tries a page again after a network failure, then falls back', async () => {
+  // supabase-js tries a failed read again by itself (three more times, over 7 s), so the
+  // store asks once: its own tries would multiply with those.
+  it('asks once after a network failure, then falls back', async () => {
     h.throws = new TypeError('Failed to fetch')
     staticFile(gyms(2))
     await load('loaded', 2)
-    await waitFor(() => expect(h.calls.range).toHaveLength(3), { timeout: 3000 })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(h.calls.range).toHaveLength(1)
     expect(saved()).toBeNull()
   })
 
@@ -307,6 +314,60 @@ describe('a failed live read', () => {
   it('treats no rows as failed with neither copy', async () => {
     h.pages = []
     await load('failed', 0)
+  })
+})
+
+describe('a live read that never answers', () => {
+  const never = () => new Promise<void>(() => {})
+
+  it('shows the static file at once', async () => {
+    h.hold = never()
+    staticFile(gyms(6))
+    await load('loaded', 6)
+  })
+
+  it('ends in the failed state after 15 s when the static file failed too', async () => {
+    vi.useFakeTimers()
+    h.hold = never()
+    const hook = renderHook(() => useGyms())
+    act(() => ensureGymsLoaded())
+    await act(() => vi.advanceTimersByTimeAsync(14_000))
+    expect(hook.result.current.status).toBe('loading')
+    await act(() => vi.advanceTimersByTimeAsync(1_500))
+    expect(hook.result.current.status).toBe('failed')
+  })
+
+  it('still loads a live list that arrives after the static file failed', async () => {
+    vi.useFakeTimers()
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.pages = [rows(4)]
+    const hook = renderHook(() => useGyms())
+    act(() => ensureGymsLoaded())
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(hook.result.current.status).toBe('loading')
+    release()
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    expect(hook.result.current).toMatchObject({ status: 'loaded', gyms: { length: 4 } })
+  })
+
+  it('gives up on a static file that never answers after 10 s', async () => {
+    vi.useFakeTimers()
+    h.error = MISSING_TABLE
+    // Like the browser's fetch: pending until its signal aborts it.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))),
+      ),
+    )
+    const hook = renderHook(() => useGyms())
+    act(() => ensureGymsLoaded())
+    await act(() => vi.advanceTimersByTimeAsync(9_000))
+    expect(hook.result.current.status).toBe('loading')
+    await act(() => vi.advanceTimersByTimeAsync(1_500))
+    expect(hook.result.current.status).toBe('failed')
   })
 })
 
@@ -426,6 +487,65 @@ describe('setGymSetup', () => {
     act(() => setGymSetup('gym-9999', { state: 'reported', layoutId: 3, angle: 40 }))
     act(() => setGymSetup(id(1), { state: 'reported', layoutId: 99, angle: 40 }))
     expect(hook.result.current.gyms).toBe(before)
+  })
+})
+
+describe('a setup set while a live read is in flight', () => {
+  const REPORT = { state: 'reported', layoutId: 3, angle: 25 } as const
+  const reported = { ...gym(2), state: 'reported', layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }
+
+  it('outlives that read, in the list and in the saved copy, until a later read answers', async () => {
+    save(gyms(3))
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.pages = [rows(3)] // as the table was before the report
+    const hook = await load('loaded', 3)
+    act(() => setGymSetup(id(2), REPORT))
+    expect(saved()?.[1]).toEqual(reported)
+
+    await act(async () => release())
+    await waitFor(() => expect(h.calls.range).toHaveLength(2))
+    await act(async () => {})
+    expect(hook.result.current.gyms[1]).toEqual(reported)
+    expect(saved()?.[1]).toEqual(reported)
+
+    // A read that started after the report is the server's word: here the owner undid it.
+    h.hold = null
+    act(() => retryGyms())
+    await waitFor(() => expect(h.calls.range).toHaveLength(4))
+    await waitFor(() => expect(hook.result.current.gyms[1]).toEqual(gym(2)))
+    expect(saved()?.[1]).toEqual(gym(2))
+  })
+
+  it('shows on a list that loads after it was set', async () => {
+    h.hold = new Promise<void>(() => {})
+    staticFile(gyms(3))
+    setGymSetup(id(2), REPORT)
+    const hook = await load('loaded', 3)
+    expect(hook.result.current.gyms[1]).toEqual(reported)
+    expect(saved()).toBeNull()
+  })
+
+  it('is forgotten by a reset', async () => {
+    setGymSetup(id(2), REPORT)
+    resetGymsStore()
+    h.hold = new Promise<void>(() => {})
+    staticFile(gyms(3))
+    const hook = await load('loaded', 3)
+    expect(hook.result.current.gyms[1]).toEqual(gym(2))
+  })
+})
+
+describe('the shared wording', () => {
+  it('writes a setup as one line, and nothing for a gym with none', () => {
+    expect(setupLine({ ...gym(1), layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' })).toBe('MoonBoard 2024 · 25°')
+    expect(setupLine(gym(1))).toBeNull()
+    expect(REPORTED_BY_CLIMBER).toBe('Reported by a climber')
+  })
+
+  it('normalises hold-set ids: whole numbers, sorted, no repeats', () => {
+    expect(normaliseHoldSetIds([6, 5, 6, 1.5, '7', null])).toEqual([5, 6])
+    expect(normaliseHoldSetIds(new Set([3, 1]))).toEqual([1, 3])
   })
 })
 

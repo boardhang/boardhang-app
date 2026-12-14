@@ -25,7 +25,15 @@ import {
   setupsMatch,
   type SetupDraft,
 } from '../gyms/gymReports'
-import { ensureGymsLoaded, gymHoldSetNames, hasSetup, isReported, useGyms, type Gym } from '../gyms/gymsStore'
+import {
+  ensureGymsLoaded,
+  gymHoldSetNames,
+  hasSetup,
+  isReported,
+  REPORTED_BY_CLIMBER,
+  useGyms,
+  type Gym,
+} from '../gyms/gymsStore'
 import { useBottomSlot } from '../shell/bottomSlot'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -86,7 +94,13 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
     rowButton.current?.focus()
   }, [gymId])
 
+  // "Add board" can be pressed again before the navigation takes this page away. The
+  // second press must not add, navigate or send again.
+  const committed = useRef(false)
+
   function commit() {
+    if (committed.current) return
+    committed.current = true
     // `addBoard` leaves the active board alone when another board is already active,
     // so the new board is made active explicitly.
     addBoard(board.layoutId)
@@ -157,7 +171,7 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
                     Listed with {gym.boardName} at {gym.angle}°
                   </p>
                   {listedHoldSets.length > 0 && <p>Hold sets: {listedHoldSets.join(', ')}</p>}
-                  {isReported(gym) && <p>Reported by a climber</p>}
+                  {isReported(gym) && <p>{REPORTED_BY_CLIMBER}</p>}
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground">
