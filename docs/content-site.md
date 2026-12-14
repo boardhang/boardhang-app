@@ -209,7 +209,9 @@ for the site as a whole:
   it scrolls into view. It is an enhancement only: the page's facts and links are
   server-rendered beside it, so the "readable in raw HTML" rule below still holds.
 - **A test runner.** `npm run test` in `site/` runs Vitest over the pure functions in
-  `site/lib/`. Pages are proved by `npm run build`.
+  `site/lib/`, and renders the gym directory's pages over a fixture with one gym of each
+  state (`site/lib/gym-pages.test.tsx`). That the real pages build is proved by
+  `npm run build`.
 
 ## Editorial conventions (`/guides`)
 

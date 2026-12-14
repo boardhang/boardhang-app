@@ -22,7 +22,7 @@ editing code in that area. Each doc is scoped to one subsystem.
 | SwiftData models, logging ascents/tries, the logbook & pyramid | [data-model-and-logging.md](data-model-and-logging.md) |
 | Tabs, navigation, Home board management, catalog filters, Settings | [navigation-and-ui-flows.md](navigation-and-ui-flows.md) |
 | Collaboration sessions, cross-member status filtering, the status-only projection RPC (web) | [collaboration-sessions.md](collaboration-sessions.md) |
-| The gym directory: the hand-kept gym list, its scripts, the `/gyms` pages, confirming or closing a gym, the indexing switch | [gym-directory.md](gym-directory.md) |
+| The gym directory: the hand-kept gym list, the `gyms` tables and the report and flag functions, the owner's scripts and runbook, the `/gyms` pages, the app's gym map and gym step, the indexing switch | [gym-directory.md](gym-directory.md) |
 | The content site on the apex, SEO/noindex posture, apex→www redirects, canonical URLs, link previews for shared problem URLs | [content-site.md](content-site.md) |
 
 ## Conventions used across these docs

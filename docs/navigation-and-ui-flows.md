@@ -127,7 +127,8 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
                            board's catalog (URL built from the localStorage seed)
 /boards                  → FirstBoard (first-run page); with a board added → redirect to /
 /boards/add              → AddBoardPick  (add a board, step 1: which board)
-/boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
+/boards/add/$layoutId    → AddBoardSetup (step 2: angle, hold sets and, optionally, the gym)
+                           both add routes take ?gym={id}
 /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 /boards/find             → FindGym       (map of gyms with a MoonBoard; ?gym, ?ll, ?z)
 /logbook                 → LogbookScreen
@@ -184,6 +185,22 @@ manage boards. It renders nothing while no board is added.
   starting from the store's values for that board, with an "Add board" bar docked in the
   shell's bottom slot. Nothing is stored until that button is pressed; it then adds the
   board, stores the setup, makes the board active and replaces the step with its catalog.
+- **The gym row** sits under the setup fields on step 2: "Is this board at a gym?
+  (optional)". It is part of step 2, not a third step, and with no gym chosen "Add board"
+  does exactly what it does without the row. "Choose a gym" opens the picker sheet
+  (`GymPicker`): a search over the gym list that starts on a prompt with no list. The sheet
+  takes one history entry (`useHistoryBackClose`, key `gymPicker`), so Back closes it and
+  stays on step 2. Focus moves to the search field when it opens and back to the row when
+  it closes. A chosen gym shows in the row with its listed setup and a remove control;
+  tapping the gym reopens the picker. The row is hidden when the gym list cannot be loaded.
+  What "Add board" sends for a chosen gym is in
+  [gym-directory.md](gym-directory.md#reporting-and-flagging-from-the-app).
+- **`?gym={id}` on both add routes** (`boards/addBoardSearch.ts`) names the gym the row
+  starts on. Step 1 carries it to step 2, and the redirect from an unknown layout id back to
+  step 1 keeps it. It is stripped from the URL when empty, so the plain add flow keeps a
+  clean URL. An id that is not on the gym list shows no gym. A board that is already added
+  goes to its edit page without the param, from the step 1 tile and from the step 2
+  redirect alike.
 - **Editing** is `/boards/$layoutId/edit`: the same angle and hold-set controls
   (`BoardSetupFields`), each change written to `boardStore` at once, with no Save. Editing
   does not make a board active. "Remove board" asks first on the page itself; confirming
@@ -205,7 +222,16 @@ this is what it does to navigation:
 - **Links in.** `?gym={id}` opens on that gym with its sheet; `?ll={lat},{lng}&z={zoom}`
   opens on a region. With both, the gym wins. The content site's gym, city and country pages
   link here this way.
-- **"Open this board"** on a confirmed gym navigates to that board's catalog at the gym's
+- **"I climb here"** on the sheet of a gym with no known board navigates to
+  `/boards/add?gym={id}`, the add flow with that gym chosen. A gym with a board listed has
+  no such action.
+- **The flag sheet.** "This is not correct" on the sheet of a gym with a board listed opens
+  a second sheet over the gym sheet (`GymFlagSheet`). It takes its own history entry
+  (`useHistoryBackClose`, key `gymFlag`) on top of the `?gym` entry, so Back closes only the
+  flag sheet and a second Back closes the gym sheet. Focus moves to the sheet's title when
+  it opens and back to the action when it closes. After a flag is sent the action reads
+  "Sent" and stays focusable.
+- **"Open this board"** on a reported or confirmed gym navigates to that board's catalog at the gym's
   angle, like any board link: a board that is not added shows the ordinary preview, and an
   added board takes that angle as its saved angle (`gyms/gymLinks.ts` writes it to the store
   before navigating, see `boards/angleEdited.ts`).

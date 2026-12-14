@@ -118,6 +118,10 @@ Gotchas learned the hard way:
   rows. If the harness only grants SELECT, a "non-owner member cannot UPDATE directly" assertion
   passes for the wrong reason (`insufficient_privilege` from the missing grant), never exercising
   the policy. Grant the verb the negative test needs, then assert the row *didn't change*.
+- **A migration that REVOKEs needs the defaults loaded before it, not grants after it.** See
+  [anonymous-writes-through-security-definer-functions.md](../architecture-patterns/anonymous-writes-through-security-definer-functions.md)
+  (`stub_default_privileges.sql`), which also covers removing a container's volume with
+  `docker rm -f -v`.
 
 ### No Docker? Fallback: a scratch cluster on any local Postgres (verified on PG14)
 

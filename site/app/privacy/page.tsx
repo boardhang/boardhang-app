@@ -53,6 +53,30 @@ export default function Privacy() {
         the tile server, as any map move does.
       </p>
       <p className="mt-3 text-[var(--muted)]">
+        You can tell us which board a gym has. When you add a board in the app, you can say
+        which gym it is at. That step is optional. If you choose a gym that has no board
+        listed, adding the board sends us a report: the gym, the board and its angle, and the
+        hold sets if you changed them on that page. If the gym already has a board listed,
+        nothing is sent unless you tick the box that says the listed setup is wrong. “This is
+        not correct” on a gym in the map sends us a flag: the gym, the board and angle you
+        think is right if you give them, and a note if you write one.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A report or a flag also carries a random id that the app makes and keeps in your
+        browser. We use it to limit how many reports and flags one device can send. If you are
+        signed in, your account id is stored with the report or flag too. Your name, your email
+        address and your location are not sent, and choosing a gym never asks for your
+        location.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The first report for a gym is shown to everyone, on the map and on the gym’s page, as
+        “Reported by a climber”. It does not say who sent it. Flags are read only by us. We
+        keep every report and flag as a record, including a report we later undo and a flag we
+        have dealt with. Clearing your browser data removes the random id from your browser,
+        not from records already sent. If you delete your account, the records stay and your
+        account id is removed from them.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
         The “Tell us” link on a gym page opens an email to us in your own mail app. If you send
         it, we get your email address and whatever you write. We use it to correct the gym’s
         entry and to reply to you, and for nothing else.
@@ -71,6 +95,13 @@ export default function Privacy() {
         recently-viewed problems, your added boards, your theme and your logbook all live in
         your own browser’s local storage on your own device. Clearing your browser data
         removes them, and they are not sent anywhere.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        There is one case where adding a board sends something: if you say which gym the board
+        is at, the board’s setup can be sent to us as a report or a flag for that gym. Telling
+        us that a gym’s listed board is not correct sends a flag too. Neither needs an account.
+        What is sent, and what we keep, is described under “The gym directory” above. If you
+        do not choose a gym, adding a board sends nothing.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">If you sign in</h2>
