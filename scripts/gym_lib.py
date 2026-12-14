@@ -127,6 +127,34 @@ def hold_set_names(layout_id, ids):
     return [names[i] for i in ids]
 
 
+def board_key(text):
+    """A board as the owner may type it, in a sheet or on a command line: lower case, without
+    the word MoonBoard. `MoonBoard 2024`, `2024` and `moonboard  2024` are one key."""
+    return re.sub(r"\s+", " ", str(text).lower().replace("moonboard", "")).strip()
+
+
+# What the owner may call a board -> its layout id.
+BOARD_KEYS = {board_key(b.name): b.layout_id for b in BOARDS.values()}
+
+
+def parse_setup(board, angle):
+    """A board and an angle as the owner typed them -> (layout id, angle, the board's name).
+    A ValueError says what is wrong: nothing given, a board or an angle the app lacks."""
+    if not board or not angle:
+        raise ValueError("needs both a board and an angle")
+    layout_id = BOARD_KEYS.get(board_key(board))
+    if layout_id is None:
+        raise ValueError(f"unknown board {board!r} (use one of: {', '.join(k.title() for k in BOARD_KEYS)})")
+    digits = str(angle).replace("°", "").strip()
+    if not (digits.isascii() and digits.isdigit()):
+        raise ValueError(f"angle {angle!r} is not a number")
+    found = BOARDS[layout_id]
+    if int(digits) not in found.angles:
+        raise ValueError(f"{found.name} has no {int(digits)}° catalog in the app "
+                         f"(it has {', '.join(map(str, found.angles))})")
+    return layout_id, int(digits), found.name
+
+
 def boards_table():
     """The board table as plain records, for gym-data/boards.generated.json."""
     return [{"layoutId": b.layout_id, "name": b.name, "angles": list(b.angles),
