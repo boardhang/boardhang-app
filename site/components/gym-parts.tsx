@@ -60,7 +60,7 @@ export function Status({ gym }: { gym: Gym }) {
   ) : (
     <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
       <Dot filled={false} />
-      Board not known yet
+      Not confirmed
     </span>
   )
 }
@@ -93,7 +93,7 @@ export function Legend() {
         <Dot filled /> Confirmed: we know which board it has
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <Dot filled={false} /> Board not known yet: it has a MoonBoard, we do not know which
+        <Dot filled={false} /> Not confirmed: from a public list, nobody has checked it
       </span>
     </p>
   )

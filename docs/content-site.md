@@ -196,8 +196,8 @@ disclaimer; keep it.
 
 ## The gym directory (`/gyms`)
 
-The site's first programmatic layer: statically generated pages (front, country, city,
-gym) built from a committed data file that holds only gyms the app admin has checked. Everything about it, including the
+The site's first programmatic layer: about a thousand statically generated pages (front,
+country, city, gym) built from a committed data file. Everything about it, including the
 runbook for changing a gym, is in [gym-directory.md](gym-directory.md). What it changes
 for the site as a whole:
 

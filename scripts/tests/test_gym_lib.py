@@ -169,32 +169,6 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(ids, ["gym-0002", "gym-9999", "gym-10000"])
 
 
-class UncheckedTests(unittest.TestCase):
-    def lead(self, n=1, **over):
-        g = lib.new_lead(lib.format_id(n), f"Lead {n}", 59.3, 18.0, "Sweden", "Stockholm")
-        g.update(over)
-        return g
-
-    def test_valid_leads_write_one_per_line_sorted_by_number(self):
-        leads = [self.lead(10000), self.lead(2, review="not a gym"), self.lead(1)]
-        self.assertEqual(lib.validate_unchecked(leads), [])
-        text = lib.render_unchecked(leads)
-        self.assertEqual([g["id"] for g in json.loads(text)], ["gym-0001", "gym-0002", "gym-10000"])
-        self.assertEqual(text, lib.render_unchecked(json.loads(text)))
-
-    def test_rejects_a_duplicate_id_a_bad_position_and_an_unknown_place(self):
-        errors = lib.validate_unchecked([self.lead(1), self.lead(1), self.lead(2, lat=0, lng=0),
-                                         self.lead(3, city=lib.UNKNOWN_PLACE), self.lead(4, review="")])
-        text = "\n".join(errors)
-        for fragment in ("duplicate id", "0, 0", "gym-0003 (Lead 3): unknown city", "review must be null or text"):
-            self.assertIn(fragment, text)
-
-    def test_an_id_may_be_in_one_file_only_and_next_id_counts_both(self):
-        published, waiting = [gym(1), gym(3)], [self.lead(3), self.lead(7, review="not a gym")]
-        self.assertEqual(lib.shared_ids(published, waiting), ["gym-0003"])
-        self.assertEqual(lib.next_id(published + waiting), "gym-0008")
-
-
 class ImportTests(unittest.TestCase):
     def run_import(self, d, entries, answers, corrections=None):
         source = os.path.join(d, "list.json")
@@ -214,7 +188,7 @@ class ImportTests(unittest.TestCase):
                 raise answer
             return answer
 
-        out = os.path.join(d, "gym-data", "unchecked.json")
+        out = os.path.join(d, "gym-data", "gyms.json")
         gyms = imp.run(source, out, os.path.join(d, "cache.json"), corrections_path, delay=0,
                        report_path=os.path.join(d, "report.tsv"), fetch=fetch,
                        sleep=lambda s: None, log=lambda *a: None)
@@ -223,7 +197,7 @@ class ImportTests(unittest.TestCase):
     def test_refuses_to_run_when_the_list_exists(self):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "gym-data"))
-            out = os.path.join(d, "gym-data", "unchecked.json")
+            out = os.path.join(d, "gym-data", "gyms.json")
             pathlib.Path(out).write_text("[]\n")
             with self.assertRaises(SystemExit) as ctx:
                 imp.run(os.path.join(d, "missing.json"), out, os.path.join(d, "cache.json"))
@@ -240,11 +214,14 @@ class ImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out, gyms = self.run_import(d, entries, {(59.3, 18.0): photon()})
             self.assertEqual(self.calls, [(59.3, 18.0)])
-            written = lib.load_unchecked(out)
-        self.assertEqual(written, [{
-            "id": "gym-0001", "name": "Klättercentret Telefonplan", "country": "Sweden",
-            "city": "Stockholm", "lat": 59.3, "lng": 18.0, "review": None,
-        }])
+            written = lib.load_gyms(out)
+        self.assertEqual(len(written), 1)
+        self.assertEqual(written[0], {
+            "id": "gym-0001", "slug": "klattercentret-telefonplan", "countrySlug": "sweden",
+            "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
+            "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
+            "state": "unconfirmed", "layoutId": None, "angle": None, "boardName": None,
+        })
 
     def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):
         entries = [entry("Good", 59.3, 18.0), entry("Lost Gym", 10.0, 10.0), entry("Empty", 20.0, 20.0)]
@@ -252,7 +229,7 @@ class ImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(SystemExit) as ctx:
                 self.run_import(d, entries, answers)
-            self.assertFalse(os.path.exists(os.path.join(d, "gym-data", "unchecked.json")))
+            self.assertFalse(os.path.exists(os.path.join(d, "gym-data", "gyms.json")))
             report = pathlib.Path(d, "report.tsv").read_text()
             cache = json.loads(pathlib.Path(d, "cache.json").read_text())
         message = str(ctx.exception)
@@ -271,22 +248,14 @@ class ImportTests(unittest.TestCase):
             self.run_import(d, entries, {})
             self.assertEqual(self.calls, [])
 
-    def test_corrections_replace_looked_up_names(self):
+    def test_corrections_replace_looked_up_names_before_slugs_are_made(self):
         entries = [entry("Climb Lab", 55.75, 37.61), entry("Kletterhalle", 48.1, 11.5)]
         answers = {(55.75, 37.61): photon("Москва", "Россия"), (48.1, 11.5): photon("Sendling", "Germany")}
         corrections = {"55.75,37.61": {"city": "Moscow", "country": "Russia"}, "48.1,11.5": {"city": "Munich"}}
         with tempfile.TemporaryDirectory() as d:
             _, gyms = self.run_import(d, entries, answers, corrections)
-        self.assertEqual([(g["country"], g["city"]) for g in gyms],
-                         [("Russia", "Moscow"), ("Germany", "Munich")])
-
-    def test_a_place_with_no_latin_letters_stops_the_write_and_names_the_lead(self):
-        entries = [entry("Climb Lab", 55.75, 37.61)]
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(SystemExit) as ctx:
-                self.run_import(d, entries, {(55.75, 37.61): photon("Москва", "Russia")})
-            self.assertFalse(os.path.exists(os.path.join(d, "gym-data", "unchecked.json")))
-        self.assertIn("gym-0001 (Climb Lab): city 'Москва' has no Latin letters", str(ctx.exception))
+        self.assertEqual([(g["countrySlug"], g["citySlug"]) for g in gyms],
+                         [("russia", "moscow"), ("germany", "munich")])
 
     def test_a_skipped_entry_is_left_out_and_takes_no_id(self):
         entries = [entry("Midpoint Pin", 49.8, 6.1), entry("Real Gym", 59.3, 18.0)]

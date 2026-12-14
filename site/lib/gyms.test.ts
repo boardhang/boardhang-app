@@ -79,6 +79,7 @@ describe('createDirectory', () => {
 
 describe('the committed list', () => {
   it('gives every gym a page address that finds it again', () => {
+    expect(directory.gyms.length).toBeGreaterThan(700)
     for (const g of directory.gyms) {
       expect(directory.gym(g.countrySlug, g.citySlug, g.slug)?.id).toBe(g.id)
     }
