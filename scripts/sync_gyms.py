@@ -51,7 +51,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog_lib as rest  # noqa: E402
+import gym_cli as cli  # noqa: E402
 import gym_lib as lib  # noqa: E402
+from gym_lib import label  # noqa: E402
 
 TABLE = "gyms"
 BATCH = 500
@@ -64,8 +66,6 @@ FILE_OWNED = (("slug", "slug"), ("country_slug", "countrySlug"), ("city_slug", "
 # table column -> file key, for the fields the table owns. boardName is derived (KTD9).
 TABLE_OWNED = (("state", "state"), ("layout_id", "layoutId"), ("angle", "angle"), ("hold_sets", "holdSets"))
 COLUMNS = ("id",) + tuple(c for c, _ in FILE_OWNED + TABLE_OWNED)
-
-WHY_SERVICE_KEY = "closed gyms are visible only to the service-role key, so the dry run needs it too"
 
 
 def row_from_gym(gym):
@@ -82,17 +82,13 @@ def file_owned_changes(gym, row):
     return {column: gym[key] for column, key in FILE_OWNED if row.get(column) != gym[key]}
 
 
-def _is_int_list(value):
-    return isinstance(value, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in value)
-
-
 def setup_from_row(row):
     """A table row's state and setup as the file holds them: (state, layoutId, angle, holdSets).
     Raises ValueError, saying what is wrong, for a row the app could not show."""
     state, layout_id, angle, hold_sets = (row.get(c) for c, _ in TABLE_OWNED)
     if state not in lib.STATES:
         raise ValueError(f"state {state!r} is not one of {', '.join(lib.STATES)}")
-    if hold_sets is not None and not _is_int_list(hold_sets):
+    if hold_sets is not None and not lib.is_int_list(hold_sets):
         raise ValueError(f"hold_sets {hold_sets!r} is not a list of integers")
     if state not in lib.BOARD_STATES:
         if any(v is not None for v in (layout_id, angle, hold_sets)):
@@ -123,22 +119,22 @@ def comparable_setup(row):
 
 
 def describe(setup):
-    """A state and setup as a few words: `reported, MoonBoard 2024 at 40°, hold sets 5, 6`."""
+    """A state and setup as a few words: `reported, MoonBoard 2024 at 40°, hold sets 5, 6`.
+    Its own form, not gym_cli.describe: a push or pull line compares two setups, so the state
+    comes first and the hold sets are the ids the file holds. Whatever the table holds prints
+    escaped (`safe`, or `repr`)."""
     state, layout_id, angle, hold_sets = setup
+    state = lib.safe(str(state))
     if layout_id is None and angle is None and hold_sets is None:
-        return str(state)
+        return state
     board = lib.board_name(layout_id) or f"layout {layout_id!r}"
     if hold_sets is None:
         sets = "hold sets not known"
-    elif _is_int_list(hold_sets):
+    elif lib.is_int_list(hold_sets):
         sets = f"hold sets {', '.join(map(str, hold_sets))}" if hold_sets else "no hold sets"
     else:
         sets = f"hold sets {hold_sets!r}"
-    return f"{state}, {board} at {angle}°, {sets}"
-
-
-def label(record):
-    return f"{record.get('id', '<no id>')} ({record.get('name', '<no name>')})"
+    return f"{state}, {board} at {lib.safe(str(angle))}°, {sets}"
 
 
 def print_sample(lines, limit=None):
@@ -165,7 +161,7 @@ def read_table(base_url, key):
 # ── push ──────────────────────────────────────────────────────────────────────────────
 
 def push(args):
-    base_url, key = rest.read_service_credentials(WHY_SERVICE_KEY)
+    base_url, key = rest.read_service_credentials(cli.WHY_SERVICE_KEY)
     gyms = load_file(args.file)
     rows = {r["id"]: r for r in read_table(base_url, key)}
     in_file = {g["id"] for g in gyms}
@@ -185,8 +181,7 @@ def push(args):
             not_pushed.append((g, theirs))
     missing = [r for gym_id, r in rows.items() if gym_id not in in_file]
 
-    print("DRY RUN: nothing will be written (pass --apply to write)." if not args.apply
-          else "APPLY: writing to the gyms table.")
+    cli.banner(args.apply, "writing to the gyms table")
     print(f"{len(gyms)} gyms in the file, {len(rows)} in the table.")
 
     if inserts:
@@ -225,13 +220,12 @@ def push(args):
 # ── pull ──────────────────────────────────────────────────────────────────────────────
 
 def pull(args):
-    base_url, key = rest.read_service_credentials(WHY_SERVICE_KEY)
+    base_url, key = rest.read_service_credentials(cli.WHY_SERVICE_KEY)
     gyms = load_file(args.file)
     by_id = {g["id"]: g for g in gyms}
     rows = read_table(base_url, key)
 
-    print("DRY RUN: nothing will be written (pass --apply to write)." if not args.apply
-          else f"APPLY: writing {args.file}.")
+    cli.banner(args.apply, f"writing {args.file}")
     print(f"{len(rows)} gyms in the table, {len(gyms)} in the file.")
 
     errors, changed = [], []

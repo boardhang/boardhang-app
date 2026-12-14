@@ -11,7 +11,9 @@ and nobody but the app admin can add a gym.
 
 **Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
 `supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
-`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer) ·
+`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer, the
+escaping of printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the
+same way) ·
 `scripts/sync_gyms.py` (file to table and back) · `scripts/gym_admin.py` (the owner's tool) ·
 `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
 `scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
@@ -82,7 +84,10 @@ The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
 Screw-on Feet, is left out). The publish script also writes it to
 `gym-data/boards.generated.json`, which nothing ships: `web/src/gyms/gymData.test.ts` reads
-it and fails when the table and `web/src/board/boards.ts` differ.
+it and fails when the table and `web/src/board/boards.ts` differ. The database has its own
+copy of the boards and angles, written into the SQL function `gym_setup_is_valid`:
+`scripts/tests/test_gym_lib.py` reads the newest migration that defines the function and
+fails when its pairs and `BOARDS` differ, or when it can no longer read them.
 
 ## The record
 
@@ -252,8 +257,10 @@ python3 scripts/gym_admin.py resolve GYM              # mark the gym's open flag
   closed. `--hold-sets` takes the board's hold-set ids or `unknown`; left out, the hold sets
   are kept when the board stays the same and become not known when it changes.
 - **`undo`** clears the setup and the report time and marks the gym's report log rows
-  voided, so any device can report it again. It is refused for a confirmed gym: correct that
-  with `set`, or `close` it.
+  voided, so any device can report it again. After the gym is cleared it reads the log once
+  more and voids a report that lost to the undone one in the meantime; a new report of the
+  cleared gym, and the reports that lose to that one, stay. It is refused for a confirmed
+  gym: correct that with `set`, or `close` it.
 - **`close`** clears the setup. **`reopen`** also voids the gym's report log rows.
 - **`resolve`** changes no gym: act on a flag with `promote`, `set`, `undo` or `close`
   first.
@@ -303,6 +310,10 @@ python3 scripts/gym_admin.py resume --apply
 - Bulk undo takes every gym that is still reported and whose applied report matches, and
   undoes it as `undo GYM` does. A gym promoted or set since is left alone. Run it without
   `--apply` first to see the list.
+- A gym is undone only when the matching report is its newest applied one that is not
+  voided. An older matching row is a leftover of an undo that stopped halfway, and the gym
+  has been reported again since: that row alone is voided, the gym keeps its setup, and the
+  output lists it under "Reported again since".
 - Undone reports still count toward the 24-hour limits.
 - Without the script, the pause is one statement, run as the service role or in the
   Supabase SQL Editor:
@@ -327,6 +338,12 @@ DEVICE=00000000-0000-4000-8000-000000000001
 
 # 1. Reading gyms works: a JSON list (empty before the seed).
 curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state&limit=3"
+
+# 1b. A page past the end answers 200 with an empty list, not an error: the app pages until
+#     an empty page. The offset is the number of gyms in the file, so it is past the end
+#     before the seed and after it. Prints [] and then 200.
+N=$(python3 -c "import json; print(len(json.load(open('gym-data/gyms.json'))))")
+curl -s -w '\n%{http_code}\n' "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id&order=id&offset=$N"
 
 # 2. Reading the logs and the settings row is refused: each answers an error object
 #    with "code":"42501" (permission denied), not a list.
@@ -366,9 +383,22 @@ Merging ships the app at once, and the database and the site are changed by hand
 
 1. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`). It is
    safe to run twice. Run the smoke test above.
-2. Seed the table: `python3 scripts/sync_gyms.py push --apply`. Check the result with a
-   second `push` dry run: the file and the table hold the same number of gyms, with nothing
-   to insert, to update or "not pushed".
+2. Seed the table: `python3 scripts/sync_gyms.py push --apply`. Check the result twice:
+   - A second `push` dry run: the file and the table hold the same number of gyms, with
+     nothing to insert, to update or "not pushed".
+   - The counts by state. In the SQL Editor (the public key cannot see closed gyms):
+
+     ```sql
+     select state, count(*) from public.gyms group by 1 order by 1;
+     ```
+
+     The rows must equal the file's, state for state, and so must their sum:
+
+     ```bash
+     python3 -c "import json, collections; c = collections.Counter(g['state'] for g in json.load(open('gym-data/gyms.json'))); print(sorted(c.items()), sum(c.values()))"
+     ```
+
+   Then run check 1b of the smoke test again, now against the seeded table.
 3. Deploy the site from the PR branch, so the privacy page that describes reports and
    flags is live before the app can send one.
 4. Merge the PR. The production app starts reading the table and sending reports.
@@ -463,6 +493,9 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   once, and the live list replaces it when it arrives. So a climber's report shows on the
   next load of the list, with no app update and no deploy. The live read is paged, 1,000
   rows at a time in id order, because the API caps a response at 1,000 rows.
+- **Time limits.** The live read gives up after 15 seconds and the static file after 10. The
+  store does not retry a failed read itself: the Supabase client already retries a read
+  three times. A report or flag call gives up after 15 seconds and counts as not sent.
 - **The half-count rule.** A live read is good only when it returns at least one gym and at
   least half as many gyms as the list on show. Anything less is a failed read: it is neither
   shown nor saved. A missing table, an empty or half-seeded one, no Supabase configuration
@@ -541,7 +574,9 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   next page load. Any other answer shows a line in the sheet and keeps it open.
 - **The server's answer is the truth.** After `applied` and after `already_known` the gym
   is updated in the loaded list and in the saved copy, so the map is right without a
-  reload.
+  reload. A live read that was already under way when the answer came does not undo it:
+  the store lays such setups over every list it shows until a read that started later
+  completes.
 - **Messages after adding a board.** Applied: the gym now shows on the map as reported by a
   climber. Already known: what the gym is listed with. Limit or unavailable: the board was
   added and the report was not sent. Already sent and invalid say nothing. They are raised

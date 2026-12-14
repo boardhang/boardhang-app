@@ -401,6 +401,45 @@ class UndoTests(AdminCase):
         self.assertEqual(self.voided(server), {1: True, 2: False})
         self.assertEqual(server.row("gym-0001", "gyms")["state"], "reported")
 
+    def racing_undo(self, server, before=(), after=()):
+        """`undo gym-0001 --apply` with report log rows landing around the gym update: `before`
+        it is written (after this script read the log), `after` it has been."""
+        real = server.__call__
+
+        def racing(req, timeout=None):
+            is_gym_update = req.get_method() == "PATCH" and "/gyms" in req.full_url
+            if is_gym_update:
+                server.tables["gym_reports"].extend(dict(r) for r in before)
+            answer = real(req, timeout)
+            if is_gym_update:
+                server.tables["gym_reports"].extend(dict(r) for r in after)
+            return answer
+
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["gym_admin.py", "undo", "gym-0001", "--apply"]), \
+                mock.patch.dict(os.environ, SERVICE_ENV), mock.patch.object(rest, "urlopen", racing), \
+                mock.patch.object(mod, "now", lambda: NOW), contextlib.redirect_stdout(out):
+            mod.main()
+        return out.getvalue()
+
+    def test_a_losing_report_that_lands_before_the_gym_is_cleared_is_voided_too(self):
+        """Device B reports the still-reported gym after this script read the log: the row is
+        not applied. Left live, device B would be told "already sent" for a gym that has no
+        setup again."""
+        server = self.server(gyms=[gym(1, lib.REPORTED)], reports=[report(1, 1)])
+        out = self.racing_undo(server, before=[report(2, 1, DEV_B, 0, applied=False)])
+        self.assertEqual(self.setup_of(server, 1)[0], "unconfirmed")
+        self.assertEqual(self.voided(server), {1: True, 2: True})
+        self.assertIn("2 log rows voided", out)
+
+    def test_a_new_report_and_the_ones_that_lose_to_it_stay_live(self):
+        """After the gym is cleared device B reports it (applied) and device C loses to that
+        report: both rows belong to the new report. Only the straggler from before is voided."""
+        server = self.server(gyms=[gym(1, lib.REPORTED)], reports=[report(1, 1)])
+        self.racing_undo(server, before=[report(2, 1, DEV_C, 0.02, applied=False)],
+                         after=[report(3, 1, DEV_B, 0.01), report(4, 1, DEV_C, 0, applied=False)])
+        self.assertEqual(self.voided(server), {1: True, 2: True, 3: False, 4: False})
+
 
 class BulkUndoTests(AdminCase):
     def burst(self):
@@ -448,6 +487,47 @@ class BulkUndoTests(AdminCase):
         self.assertIn("No applied report", out)
         self.assertEqual(self.setup_of(server, 1)[0], "reported")
         self.assertEqual(server.writes, [])
+
+    def reported_again(self):
+        """Gym 1 after an undo that stopped halfway and a later report: device A's applied row
+        (#1) was never voided, and device B's newer one (#2) is the gym's setup now. Device C's
+        row (#3) lost to device B's."""
+        return self.server(gyms=[gym(1, lib.REPORTED, layout_id=2, reported_at=at(1))],
+                           reports=[report(1, 1, DEV_A, 5), report(2, 1, DEV_B, 1, layout_id=2),
+                                    report(3, 1, DEV_C, 0.5, applied=False)])
+
+    def test_a_stale_applied_row_does_not_undo_a_later_devices_report(self):
+        server = self.reported_again()
+        out, code = self.run_cli(["undo", "--device", DEV_A, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.setup_of(server, 1), ("reported", 2, 40, None, at(1)))
+        self.assertEqual(self.voided(server), {1: True, 2: False, 3: False})
+        self.assertIn("gym-0001 (Gym 1, Stockholm): log row #1; the gym keeps MoonBoard 2016 at 40°", out)
+        self.assertIn("0 gyms returned to unconfirmed, 1 log row voided", out)
+        for method, url, _ in server.writes:
+            self.assertNotIn("/rest/v1/gyms?", url)
+
+    def test_the_dry_run_says_a_stale_row_would_be_voided_and_the_gym_left(self):
+        server = self.reported_again()
+        out, code = self.run_cli(["undo", "--since", at(6), "--device", DEV_A], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("gym left alone", out)
+        self.assertIn("0 gyms would return to unconfirmed, 1 log row would be voided", out)
+        self.assertEqual(server.writes, [])
+
+    def test_the_newest_applied_row_still_undoes_the_gym(self):
+        server = self.reported_again()
+        out, code = self.run_cli(["undo", "--device", DEV_B, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.setup_of(server, 1), ("unconfirmed", None, None, None, None))
+        self.assertEqual(self.voided(server), {1: True, 2: True, 3: True})  # the stale row goes with it
+        self.assertIn("1 gym returned to unconfirmed, 3 log rows voided", out)
+
+    def test_a_window_holding_both_rows_undoes_the_gym(self):
+        server = self.reported_again()
+        self.run_cli(["undo", "--since", at(6), "--apply"], server)
+        self.assertEqual(self.setup_of(server, 1)[0], "unconfirmed")
+        self.assertEqual(self.voided(server), {1: True, 2: True, 3: True})
 
     def test_a_relative_window_counts_back_from_now(self):
         server = self.burst()

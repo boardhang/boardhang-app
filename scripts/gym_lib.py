@@ -1,5 +1,6 @@
 """Shared helpers for the gym directory scripts: the record shape, slug making, id minting,
-validation and the canonical one-gym-per-line writer.
+validation, the canonical one-gym-per-line writer, and the escaping every script prints a
+gym's name, city or a climber's note through (`safe`, `label`).
 
 `gym-data/gyms.json` is the canonical list (docs/gym-directory.md). It follows the catalog's
 rules (docs/catalog-data-pipeline.md): git is canonical, we own identity, nothing is deleted.
@@ -73,6 +74,37 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def is_int_list(value):
+    """Whether `value` is a list of integers and nothing else (true and false are not)."""
+    return isinstance(value, list) and all(_is_int(i) for i in value)
+
+
+_ESCAPES = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def safe(text):
+    """`text` with nothing in it that can move the cursor, recolour the terminal or reorder
+    what follows: control and format characters (escape, newline, zero-width, right-to-left
+    override) and line separators print as backslash escapes, and a backslash is doubled so
+    the result reads one way only. None is the empty text. Gym names come from a public list
+    and climbers type notes; the owner reads both in a terminal."""
+    out = []
+    for ch in "" if text is None else str(text):
+        if ch in _ESCAPES:
+            out.append(_ESCAPES[ch])
+        elif unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"):
+            code = ord(ch)
+            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def label(gym):
+    """A gym in a line of output, from a file record or a table row: `gym-0042 (Name)`."""
+    return f"{safe(str(gym.get('id', '<no id>')))} ({safe(str(gym.get('name', '<no name>')))})"
+
+
 def board_by_layout_id(layout_id):
     """The board with this layout id, or None when the app has no such board."""
     return BOARDS.get(layout_id) if _is_int(layout_id) else None
@@ -93,7 +125,7 @@ def hold_set_ids(layout_id):
 def is_hold_set_list(value):
     """Whether `value` has the shape of a `holdSets` list: a list of distinct positive
     integers in rising order. Says nothing about which board they belong to."""
-    return (isinstance(value, list) and all(_is_int(i) and i > 0 for i in value)
+    return (is_int_list(value) and all(i > 0 for i in value)
             and all(a < b for a, b in zip(value, value[1:])))
 
 
@@ -233,10 +265,6 @@ def assign_slugs(gyms):
     return gyms
 
 
-def _label(gym):
-    return f"{gym.get('id', '<no id>')} ({gym.get('name', '<no name>')})"
-
-
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -277,7 +305,7 @@ def validate(gyms):
     errors = []
     seen_ids, seen_paths = set(), {}
     for g in gyms:
-        who = _label(g)
+        who = label(g)
         missing = [k for k in GYM_KEYS if k not in g]
         extra = [k for k in g if k not in GYM_KEYS]
         if missing or extra:

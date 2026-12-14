@@ -398,33 +398,14 @@ def sb_request(url, key, method="GET", body=None, prefer=None, retries=4, timeou
 
 def live_rows(base_url, key, layout=None, angle=None, columns=ROW_COLUMNS):
     """Every `catalog_problems` row (tombstones included) for a slab — or the whole table when
-    no slab is given — paged by keyset on source_catalog_id past the 1000-row clamp.
-
-    The first request asks for the exact count so the loop stops at the total instead of
-    after an extra empty page; a server that ignores `Prefer: count=exact` still terminates
-    on the first empty page.
-    """
-    where = ""
+    no slab is given — in source_catalog_id order. `table_rows` does the paging."""
+    filters = []
     if layout is not None:
-        where += f"&layout_id=eq.{int(layout)}"
+        filters.append(("layout_id", "eq", int(layout)))
     if angle is not None:
-        where += f"&angle=eq.{int(angle)}"
-    base = (f"{base_url}/rest/v1/catalog_problems?select={','.join(columns)}{where}"
-            f"&order=source_catalog_id.asc&limit={PAGE}")
-    rows, last, total = [], None, None
-    while total is None or len(rows) < total:
-        after = f"&source_catalog_id=gt.{last}" if last else ""
-        page, content_range = sb_request(base + after, key, prefer=None if last else "count=exact")
-        if total is None:
-            tail = (content_range or "").rsplit("/", 1)[-1]
-            total = int(tail) if tail.isdigit() else None
-        if not page:
-            break
-        rows.extend(page)
-        last = page[-1]["source_catalog_id"]
-        if not ID_RE.match(last):
-            sys.exit(f"refusing to page past an unsafe source_catalog_id: {last!r}")
-    return rows
+        filters.append(("angle", "eq", int(angle)))
+    return table_rows(base_url, key, "catalog_problems", columns=columns, filters=filters,
+                      key_column="source_catalog_id")
 
 
 def sb_upsert(base_url, key, rows):
@@ -435,7 +416,7 @@ def sb_upsert(base_url, key, rows):
 
 # ── Supabase REST, any table ──────────────────────────────────────────────────────────
 # The helpers above are tied to catalog_problems. These take the table as an argument; the
-# gym scripts (sync_gyms.py, gym_admin.py) are built on them.
+# gym scripts (sync_gyms.py, gym_admin.py) are built on them, and so is `live_rows`.
 
 _NAME_RE = re.compile(r"\A[a-z_][a-z0-9_]*\Z")
 FILTER_OPS = ("eq", "neq", "gt", "gte", "lt", "lte", "is", "in")
@@ -512,9 +493,10 @@ def table_rows(base_url, key, table, columns=None, filters=(), key_column="id"):
     that column past the 1000-row clamp. `key_column` must be unique and not null (the primary
     key); `columns` None reads every column, and the key column is always read.
 
-    Like `live_rows`: the first request asks for the exact count, and a server that ignores it
-    still ends the loop with an empty page. What a key cannot see (a closed gym with the anon
-    key) is simply not returned, so callers that need everything pass the service-role key.
+    The first request asks for the exact count, so the loop stops at the total instead of
+    after an extra empty page; a server that ignores `Prefer: count=exact` still ends it with
+    the first empty page. What a key cannot see (a closed gym with the anon key) is simply not
+    returned, so callers that need everything pass the service-role key.
     """
     if not _NAME_RE.match(str(key_column)):
         raise ValueError(f"not a plain column name: {key_column!r}")

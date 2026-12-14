@@ -237,6 +237,26 @@ class PushTests(SyncCase):
         self.assertIn("1 in the table but not in the file", out)
         self.assertTrue(any("gym-0002" in line and "Gym 2" in line for line in out.splitlines()), out)
 
+    def test_a_name_with_control_characters_prints_escaped(self):
+        """A gym's name, from the file or from the table, never reaches the terminal raw."""
+        esc, rlo = chr(27), chr(0x202e)
+        self.write([gym(1), gym(3, name=f"Bad{esc}[2J name")])
+        server = self.server([table_row(gym(1)), table_row(gym(2), name=f"Evil{esc}[31m{rlo}gym\nsecond line",
+                                                           state=f"odd{esc}", angle=f"4{esc}0")])
+        out, code = self.run_cli(["push"], server)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(esc, out)
+        self.assertNotIn(rlo, out)
+        self.assertIn(r"insert  gym-0003 (Bad\x1b[2J name): unconfirmed", out)
+        self.assertIn(r"gym-0002 (Evil\x1b[31m" + chr(92) + r"u202egym\nsecond line)", out)
+        self.write([gym(1), gym(2)])
+        out, code = self.run_cli(["push"], server)  # the odd state and angle, in a "not pushed" line
+        self.assertNotIn(esc, out)
+        self.assertIn(r"the table says odd\x1b, layout None at 4\x1b0°", out)
+        out, code = self.run_cli(["pull"], server)  # and in the pull's refusal
+        self.assertEqual(code, 1)
+        self.assertNotIn(esc, out)
+
     def test_push_reads_a_table_past_the_clamp_and_inserts_in_batches(self):
         gyms = [gym(n) for n in range(1, 1301)]
         self.write(gyms)

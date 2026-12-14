@@ -109,15 +109,6 @@ class PlanTests(unittest.TestCase):
         _, _, problems = confirm.plan_rows([row(1), row(1, board="2016")], self.table)
         self.assertIn("gym-0001 (Gym 1): marked yes twice, with different boards", "\n".join(problems))
 
-    def test_every_board_offered_is_one_of_the_six_layouts(self):
-        self.assertEqual(sorted(layout for layout, _, _ in confirm.BOARDS.values()), [2, 3, 4, 5, 6, 7])
-
-    def test_the_sheet_s_boards_come_from_the_shared_table(self):
-        self.assertEqual(set(confirm.BOARDS), {"2016", "masters 2017", "masters 2019", "2024", "mini 2020", "mini 2025"})
-        for layout_id, name, angles in confirm.BOARDS.values():
-            board = lib.BOARDS[layout_id]
-            self.assertEqual((name, angles), (board.name, board.angles))
-
 
 class CliTests(unittest.TestCase):
     HEADER = "id;name;what the gym wrote;CONFIRM? (yes / leave empty);board (2016, 2024);angle (25 / 40)\n"

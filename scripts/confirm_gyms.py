@@ -46,14 +46,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog_lib as rest  # noqa: E402
 import gym_admin as admin  # noqa: E402
+import gym_cli as cli  # noqa: E402
 import gym_lib as lib  # noqa: E402
-
-# What the sheet's board column may say -> (layoutId, the board's name, its angles), from
-# the one board table in gym_lib.
-BOARDS = {key: (layout_id, lib.BOARDS[layout_id].name, lib.BOARDS[layout_id].angles)
-          for key, layout_id in lib.BOARD_KEYS.items()}
-
-WHY_SERVICE_KEY = "closed gyms are visible only to the service-role key, so the dry run needs it too"
 
 
 def read_sheet(path):
@@ -81,7 +75,7 @@ def plan_rows(rows, table):
             continue
         gym_id = row.get("id", "")
         gym = by_id.get(gym_id)
-        who = f"{admin.safe(gym_id)} ({admin.safe(row.get('name', ''))})"
+        who = lib.label({"id": gym_id, "name": row.get("name", "")})
         if gym is None:
             problems.append(f"{who}: no such gym in the gyms table")
             continue
@@ -103,10 +97,10 @@ def plan_rows(rows, table):
         if not changes:
             continue
         plans.append((gym, changes))
-        line = f"confirm  {gym_id}  {admin.safe(gym.get('name'))}, {admin.safe(gym.get('city'))}: {name} at {angle}°"
+        line = f"confirm  {gym_id}  {lib.safe(gym.get('name'))}, {lib.safe(gym.get('city'))}: {name} at {angle}°"
         if gym["state"] in lib.BOARD_STATES:
             same = (gym.get("layout_id"), gym.get("angle")) == (layout_id, angle)
-            line += f"  (was {gym['state']}: {'the same board' if same else admin.describe_row(gym)})"
+            line += f"  (was {gym['state']}: {'the same board' if same else cli.describe_row(gym)})"
         log.append(line)
     return plans, log, problems
 
@@ -117,13 +111,12 @@ def main():
     ap.add_argument("--apply", action="store_true", help="write the gyms table (default: dry run)")
     args = ap.parse_args()
 
-    base_url, key = rest.read_service_credentials(WHY_SERVICE_KEY)
+    base_url, key = rest.read_service_credentials(cli.WHY_SERVICE_KEY)
     rows = read_sheet(args.sheet)
     table = rest.table_rows(base_url, key, admin.GYMS, columns=admin.GYM_COLUMNS)
     plans, log, problems = plan_rows(rows, table)
 
-    print("DRY RUN: nothing will be written (pass --apply to write)." if not args.apply
-          else "APPLY: writing to the gyms table.")
+    cli.banner(args.apply, "writing to the gyms table")
     for line in log:
         print(line)
     if problems:
@@ -132,11 +125,11 @@ def main():
         print("no row is marked yes (or every marked gym is already confirmed that way)")
         return
     if not args.apply:
-        print(f"\nDry run: {admin.count(len(plans), 'gym')} would be confirmed.")
+        print(f"\nDry run: {cli.count(len(plans), 'gym')} would be confirmed.")
         return
 
     lost = [gym for gym, changes in plans if not admin.update_gym(base_url, key, gym, changes)]
-    print(f"\nDone: {admin.count(len(plans) - len(lost), 'gym')} confirmed.")
+    print(f"\nDone: {cli.count(len(plans) - len(lost), 'gym')} confirmed.")
     print(admin.NEXT)
     if lost:
         raise SystemExit("\n" + "\n".join(admin.changed_underneath(gym) for gym in lost)

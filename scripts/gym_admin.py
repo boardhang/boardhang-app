@@ -40,9 +40,12 @@ WHAT EACH CHANGE DOES
   undo      A reported gym returns to unconfirmed: its setup and report time are cleared and
             its rows in the report log are marked voided, so any device can report it again.
             The log rows are kept. Refused for a confirmed gym: correct it with `set`, or
-            `close` it. The bulk form takes every still-reported gym whose applied report
-            falls in the window (and came from the device, when given) and undoes them all. A
-            gym you have since promoted or set is left alone.
+            `close` it. A report that lost to the undone one while this ran is voided too.
+            The bulk form takes every still-reported gym whose applied report falls in the
+            window (and came from the device, when given) and undoes them all. A gym you have
+            since promoted or set is left alone. So is a gym whose matching report is not its
+            newest applied one (a leftover of an undo that stopped halfway, on a gym reported
+            again since): only that stale log row is voided, and the output says so.
   close     The setup is cleared and the gym is closed: no key but the service role's can
             read it, so it leaves the map.
   reopen    A closed gym returns to unconfirmed, and its report log rows are voided so that
@@ -69,12 +72,13 @@ import datetime
 import os
 import re
 import sys
-import unicodedata
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog_lib as rest  # noqa: E402
 import gym_lib as lib  # noqa: E402
+from gym_cli import banner, count, describe, describe_row  # noqa: E402
+from gym_lib import safe  # noqa: E402
 
 GYMS, REPORTS, FLAGS, SETTINGS = "gyms", "gym_reports", "gym_flags", "gym_report_settings"
 GYM_COLUMNS = ("id", "name", "city", "country", "state", "layout_id", "angle", "hold_sets", "reported_at")
@@ -85,6 +89,7 @@ DEFAULT_RECENT = 30
 KEEP = object()   # "hold sets not given": keep them when the board stays the same
 CLEARED = {"layout_id": None, "angle": None, "hold_sets": None, "reported_at": None}
 
+# Longer than gym_cli.WHY_SERVICE_KEY: this tool reads the logs and the switch as well.
 WHY_SERVICE_KEY = ("closed gyms, the report and flag logs and the pause switch are visible only to the "
                    "service-role key, so the dry run needs it too")
 NEXT = ("Next: python3 scripts/sync_gyms.py pull --apply, then scripts/publish_gym_data.py, to bring the "
@@ -92,7 +97,6 @@ NEXT = ("Next: python3 scripts/sync_gyms.py pull --apply, then scripts/publish_g
 
 _GYM_ID_RE = re.compile(r"\Agym-\d{4,}\Z")
 _SPAN_RE = re.compile(r"\A(\d+)\s*(m|min|h|d)\Z")
-_ESCAPES = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
 def now():
@@ -101,23 +105,6 @@ def now():
 
 
 # ── text ──────────────────────────────────────────────────────────────────────────────
-
-def safe(text):
-    """`text` with nothing in it that can move the cursor, recolour the terminal or reorder
-    what follows: control and format characters (escape, newline, zero-width, right-to-left
-    override) and line separators print as backslash escapes, and a backslash is doubled so
-    the result reads one way only. Climbers type notes; the owner reads them in a terminal."""
-    out = []
-    for ch in "" if text is None else str(text):
-        if ch in _ESCAPES:
-            out.append(_ESCAPES[ch])
-        elif unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"):
-            code = ord(ch)
-            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
-        else:
-            out.append(ch)
-    return "".join(out)
-
 
 def parse_time(text):
     """A timestamp as PostgREST returns it, or as the owner types it, as an aware UTC time.
@@ -166,33 +153,8 @@ def utc(when):
     return when.strftime("%Y-%m-%d %H:%M UTC")
 
 
-def count(n, word):
-    return f"{n} {word}" + ("" if n == 1 else "s")
-
-
-def describe(layout_id, angle, hold_sets):
-    """A setup as words: `MoonBoard 2024 at 40°, Hold Set D (5), Hold Set E (6)`. Never raises,
-    whatever the row holds."""
-    if layout_id is None and angle is None:
-        return "no setup"
-    board = lib.board_by_layout_id(layout_id)
-    name = board.name if board else f"layout {safe(layout_id)!s} (not a board the app has)"
-    if hold_sets is None:
-        sets = "hold sets not known"
-    elif not isinstance(hold_sets, list) or not hold_sets:
-        sets = f"hold sets {safe(hold_sets)}" if hold_sets else "no hold sets"
-    else:
-        names = dict(board.hold_sets) if board else {}
-        sets = ", ".join(f"{names[i]} ({i})" if i in names else f"hold set {safe(i)}" for i in hold_sets)
-    return f"{name} at {safe(angle)}°, {sets}"
-
-
-def describe_row(row):
-    return describe(row.get("layout_id"), row.get("angle"), row.get("hold_sets"))
-
-
 def label(row):
-    return f"{row['id']} ({safe(row.get('name'))}, {safe(row.get('city'))})"
+    return f"{safe(row['id'])} ({safe(row.get('name'))}, {safe(row.get('city'))})"
 
 
 # ── reads ─────────────────────────────────────────────────────────────────────────────
@@ -232,8 +194,17 @@ def gyms_by_id(base_url, key, gym_ids):
 
 def live_log_rows(base_url, key, gym_ids):
     """The report log rows of these gyms that are not voided, applied or not."""
-    return rows_in(base_url, key, REPORTS, "gym_id", gym_ids, columns=("id", "gym_id", "device_id", "applied"),
-                   filters=[("voided", "is", False)])
+    return rows_in(base_url, key, REPORTS, "gym_id", gym_ids,
+                   columns=("id", "gym_id", "device_id", "applied", "created_at"), filters=[("voided", "is", False)])
+
+
+def log_order(row):
+    """Where a report log row falls among a gym's rows: by its time, then by its id."""
+    try:
+        when = parse_time(row.get("created_at"))
+    except (ValueError, TypeError, IndexError):
+        when = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return when, row["id"]
 
 
 def open_flags(base_url, key, gym_id=None):
@@ -271,10 +242,6 @@ def switch_line(settings):
 
 
 # ── writes ────────────────────────────────────────────────────────────────────────────
-
-def banner(args, what):
-    print("DRY RUN: nothing will be written (pass --apply to write)." if not args.apply else f"APPLY: {what}.")
-
 
 def as_read(row):
     """Filters that hold only while the gym is as `row` was read: the same state, board, angle
@@ -413,7 +380,7 @@ def cmd_promote(args):
     if not lib.is_valid_setup(row.get("layout_id"), row.get("angle")):
         sys.exit(f"REFUSING: {label(row)} is reported with {describe_row(row)}, which the app has no catalog "
                  f"for. Correct it with set GYM --board … --angle …, or undo the report.")
-    banner(args, "writing to the gyms table")
+    banner(args.apply, "writing to the gyms table")
     print(f"promote  {label(row)}: reported -> confirmed, {describe_row(row)}")
     if not args.apply:
         print("\nDry run: 1 gym would be confirmed.")
@@ -462,7 +429,7 @@ def cmd_set(args):
     if not changes:
         print(f"{label(row)} is already confirmed with {describe_row(row)}: nothing to do.")
         return
-    banner(args, "writing to the gyms table")
+    banner(args.apply, "writing to the gyms table")
     was = f"was {row['state']}" + (f": {describe_row(row)}" if row["state"] in lib.BOARD_STATES else "")
     print(f"set  {label(row)}: confirmed, {describe_row(after)}  ({was})")
     if not args.apply:
@@ -478,16 +445,31 @@ def cmd_set(args):
 
 # ── undo ──────────────────────────────────────────────────────────────────────────────
 
-def undo_gyms(args, base_url, key, reported, leftovers, log_rows):
+def void_stragglers(base_url, key, gym_id, seen):
+    """Void the reports that lost to the report just undone but were logged after this script
+    read the gym's log rows (`seen`, their ids). Read once, after the gym is unconfirmed again:
+    left live, such a row would answer its device "already sent" for a gym with no setup.
+
+    A report that arrives after the gym was cleared is applied, and it and the reports that
+    lose to it belong to the gym's new setup: only not-applied rows older than the first new
+    applied one are voided."""
+    fresh = [r for r in live_log_rows(base_url, key, [gym_id]) if r["id"] not in seen]
+    new_report = min((log_order(r) for r in fresh if r.get("applied")), default=None)
+    return void_log_rows(base_url, key, [r["id"] for r in fresh if not r.get("applied")
+                                         and (new_report is None or log_order(r) < new_report)])
+
+
+def undo_gyms(args, base_url, key, reported, leftovers, log_rows, stale=()):
     """Return the `reported` gyms to unconfirmed and void `log_rows`, the live log rows of
     those gyms and of `leftovers` (gyms already unconfirmed that still have live rows, from a
-    run that stopped halfway). Prints the tail and exits non-zero if a gym changed underneath."""
+    run that stopped halfway). `stale` are log rows voided on their own, their gyms untouched.
+    Prints the tail and exits non-zero if a gym changed underneath."""
     by_gym = {}
     for r in log_rows:
         by_gym.setdefault(r["gym_id"], []).append(r["id"])
     if not args.apply:
         print(f"\nDry run: {count(len(reported), 'gym')} would return to unconfirmed, "
-              f"{count(len(log_rows), 'log row')} would be voided.")
+              f"{count(len(log_rows) + len(stale), 'log row')} would be voided.")
         return
     undone, lost, voided = 0, [], 0
     for row in reported:
@@ -495,9 +477,12 @@ def undo_gyms(args, base_url, key, reported, leftovers, log_rows):
             lost.append(row)
             continue
         undone += 1
-        voided += void_log_rows(base_url, key, by_gym.get(row["id"], []))
+        seen = by_gym.get(row["id"], [])
+        voided += void_log_rows(base_url, key, seen)
+        voided += void_stragglers(base_url, key, row["id"], set(seen))
     for row in leftovers:
         voided += void_log_rows(base_url, key, by_gym.get(row["id"], []))
+    voided += void_log_rows(base_url, key, [r["id"] for r in stale])
     print(f"\nDone: {count(undone, 'gym')} returned to unconfirmed, {count(voided, 'log row')} voided "
           f"(kept, and no longer counted against a device). Anyone can report those gyms again.")
     if undone:
@@ -531,7 +516,7 @@ def undo_one(args):
     if state == lib.UNCONFIRMED and not log_rows:
         print(f"{label(row)} is unconfirmed and has no live report log rows: nothing to undo.")
         return
-    banner(args, "writing to the gyms table and the report log")
+    banner(args.apply, "writing to the gyms table and the report log")
     if state == lib.REPORTED:
         print(f"undo  {label(row)}: reported -> unconfirmed, clearing {describe_row(row)}; "
               f"{count(len(log_rows), 'log row')} to void")
@@ -571,24 +556,40 @@ def undo_many(args):
     if not matches:
         print(f"No applied report {scope} is still in force: nothing to undo.")
         return
-    gyms = gyms_by_id(base_url, key, {m["gym_id"] for m in matches})
-    reported, leftovers, alone = [], [], []
-    for gym_id in sorted({m["gym_id"] for m in matches}, key=lambda g: lib.id_number({"id": g})):
+    matched = {}  # gym id -> its matching log rows
+    for m in matches:
+        matched.setdefault(m["gym_id"], []).append(m)
+    gyms = gyms_by_id(base_url, key, matched)
+    live = {}     # gym id -> its live log rows, applied or not
+    for r in live_log_rows(base_url, key, [g for g, row in gyms.items()
+                                           if row["state"] in (lib.REPORTED, lib.UNCONFIRMED)]):
+        live.setdefault(r["gym_id"], []).append(r)
+    reported, leftovers, alone, stale, stale_lines, when = [], [], [], [], [], {}
+    for gym_id in sorted(matched, key=lambda g: lib.id_number({"id": g})):
         row = gyms.get(gym_id)
         if row is None:
             alone.append(f"{safe(gym_id)}: not in the gyms table, left alone")
         elif row["state"] == lib.REPORTED:
-            reported.append(row)
+            # The gym's setup is its NEWEST live applied report. A matching row older than that
+            # was left live by an undo that stopped halfway, and the gym has been reported
+            # again since: taking the gym back would wipe a report this run was not asked about.
+            newest = max((r for r in live.get(gym_id, []) if r.get("applied")), key=log_order, default=None)
+            if newest is not None and newest["id"] in {m["id"] for m in matched[gym_id]}:
+                reported.append(row)
+                when[gym_id] = newest.get("created_at")
+            else:
+                stale += matched[gym_id]
+                stale_lines.append(f"{label(row)}: log row {', '.join('#' + str(m['id']) for m in matched[gym_id])}; "
+                                   f"the gym keeps {describe_row(row)}")
         elif row["state"] == lib.UNCONFIRMED:
             leftovers.append(row)
         else:
             alone.append(f"{label(row)}: {row['state']}, left alone" +
                          (" (you promoted or set it since)" if row["state"] == lib.CONFIRMED else ""))
-    log_rows = live_log_rows(base_url, key, [r["id"] for r in reported + leftovers])
+    log_rows = [r for row in reported + leftovers for r in live.get(row["id"], [])]
 
-    banner(args, "writing to the gyms table and the report log")
+    banner(args.apply, "writing to the gyms table and the report log")
     print(f"{count(len(matches), 'applied report')} {scope}, on {count(len(gyms), 'gym')}.")
-    when = {m["gym_id"]: m.get("created_at") for m in matches}
     if reported:
         print(f"\nStill reported: return to unconfirmed ({len(reported)}):")
         for row in reported:
@@ -597,11 +598,16 @@ def undo_many(args):
         print(f"\nAlready unconfirmed, log rows still to void ({len(leftovers)}):")
         for row in leftovers:
             print(f"  {label(row)}")
+    if stale_lines:
+        print(f"\nReported again since, by a report outside this undo: gym left alone, only the stale log row "
+              f"voided ({len(stale_lines)}):")
+        for line in stale_lines:
+            print(f"  {line}")
     if alone:
         print(f"\nNot undone ({len(alone)}):")
         for line in alone:
             print(f"  {line}")
-    undo_gyms(args, base_url, key, reported, leftovers, log_rows)
+    undo_gyms(args, base_url, key, reported, leftovers, log_rows, stale)
 
 
 # ── close, reopen, resolve ────────────────────────────────────────────────────────────
@@ -613,7 +619,7 @@ def cmd_close(args):
     if row["state"] == lib.CLOSED:
         print(f"{label(row)} is already closed: nothing to do.")
         return
-    banner(args, "writing to the gyms table")
+    banner(args.apply, "writing to the gyms table")
     had = f", clearing {describe_row(row)}" if row["state"] in lib.BOARD_STATES else ""
     print(f"close  {label(row)}: {row['state']} -> closed{had}")
     if not args.apply:
@@ -634,7 +640,7 @@ def cmd_reopen(args):
     if row["state"] != lib.CLOSED:
         sys.exit(f"REFUSING: {label(row)} is not closed (it is {row['state']}). Nothing written.")
     log_rows = live_log_rows(base_url, key, [gym_id])
-    banner(args, "writing to the gyms table and the report log")
+    banner(args.apply, "writing to the gyms table and the report log")
     print(f"reopen  {label(row)}: closed -> unconfirmed; {count(len(log_rows), 'log row')} to void, "
           f"so anyone can report it again")
     if not args.apply:
@@ -656,7 +662,7 @@ def cmd_resolve(args):
     if not flags:
         print(f"{label(row)} has no open flags: nothing to do.")
         return
-    banner(args, "writing to the flag log")
+    banner(args.apply, "writing to the flag log")
     print(f"resolve  {label(row)}: {count(len(flags), 'flag')} "
           f"({', '.join('#' + str(f['id']) for f in flags)}). The gym itself is not changed.")
     if not args.apply:
@@ -683,7 +689,7 @@ def switch(args, to_open):
     if not changes:
         print(f"{names.capitalize()} already {state}: nothing to do. {switch_line(settings)}")
         return
-    banner(args, f"writing to {SETTINGS}")
+    banner(args.apply, f"writing to {SETTINGS}")
     for column in changes:
         print(f"{verb}  {column.split('_')[0]}: {'open' if settings.get(column) else 'paused'} -> {state}")
     if not args.apply:
