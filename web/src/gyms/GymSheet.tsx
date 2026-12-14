@@ -1,5 +1,5 @@
 // The sheet over the map for one gym: its name and place, what we know about its board,
-// the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
+// "I climb here" for a gym with no known board, the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
 // this component only renders it; FindGym owns opening and closing.
 
 import { useNavigate } from '@tanstack/react-router'
@@ -60,12 +60,23 @@ function GymSheetBody({ gym }: { gym: Gym }) {
           </Button>
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed p-3">
-          <p className="font-medium">Not confirmed</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            This gym comes from a public list of MoonBoard locations from May 2026. Nobody has checked
-            which board it has, or that it is still there.
-          </p>
+        <div className="space-y-3">
+          <div className="rounded-xl border border-dashed p-3">
+            <p className="font-medium">Not confirmed</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              This gym comes from a public list of MoonBoard locations from May 2026. Nobody has checked
+              which board it has, or that it is still there.
+            </p>
+          </div>
+          {/* Starts the add-board flow with this gym chosen (boards/addBoardSearch.ts). The
+              tap sends nothing: the report goes out when the board is added. */}
+          <Button
+            className="w-full"
+            size="lg"
+            onClick={() => void navigate({ to: '/boards/add', search: { gym: gym.id } })}
+          >
+            I climb here
+          </Button>
         </div>
       )}
 

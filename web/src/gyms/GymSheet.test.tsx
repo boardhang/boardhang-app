@@ -155,6 +155,24 @@ describe('GymSheet', () => {
     expect(h.navigate).not.toHaveBeenCalled()
   })
 
+  it('"I climb here" on an unconfirmed gym starts the add-board flow with that gym chosen', async () => {
+    render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'I climb here' }))
+    expect(h.navigate).toHaveBeenCalledTimes(1)
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add', search: { gym: 'gym-0007' } })
+    expect(localStorage.length).toBe(0) // the tap itself sends and saves nothing
+  })
+
+  it('has no "I climb here" for a reported or a confirmed gym', async () => {
+    const { unmount } = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+    unmount()
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+  })
+
   it('asks to close when the sheet is dismissed', async () => {
     const onClose = vi.fn()
     render(<GymSheet gym={UNCONFIRMED} onClose={onClose} />)

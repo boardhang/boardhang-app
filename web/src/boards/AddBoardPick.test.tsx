@@ -50,6 +50,23 @@ describe('AddBoardPick', () => {
     expect(getAddedBoardIds()).toEqual([]) // picking adds nothing
   })
 
+  it('carries a chosen gym to step 2', () => {
+    render(<AddBoardPick gymId="gym-0295" />)
+    fireEvent.click(tile('MoonBoard Masters 2019'))
+    expect(h.navigate).toHaveBeenCalledWith({
+      to: '/boards/add/$layoutId',
+      params: { layoutId: '5' },
+      search: { gym: 'gym-0295' },
+    })
+  })
+
+  it('opens the edit page of an added board without the gym: nothing is reported from there', () => {
+    addBoard(3)
+    render(<AddBoardPick gymId="gym-0295" />)
+    fireEvent.click(tile('MoonBoard 2024'))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/$layoutId/edit', params: { layoutId: '3' } })
+  })
+
   it('opens the edit page for a board that is already added, adding no second copy', () => {
     addBoard(3)
     render(<AddBoardPick />)

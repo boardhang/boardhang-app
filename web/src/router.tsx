@@ -8,7 +8,8 @@
 //   /                        → redirect: no boards → /boards, else last catalog
 //   /boards                  → FirstBoard (first-run page); with boards → redirect to /
 //   /boards/add              → AddBoardPick  (add a board, step 1: which board)
-//   /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
+//   /boards/add/$layoutId    → AddBoardSetup (step 2: angle, hold sets and, optionally, the gym)
+//                              both take `?gym={id}`: see boards/addBoardSearch.ts
 //   /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 //   /boards/find             → FindGym       (map of gyms; search params: see findGymSearch.ts)
 //   /logbook                 → LogbookScreen
@@ -32,8 +33,8 @@ import {
 } from '@tanstack/react-router'
 import { AppLayout } from './shell/AppLayout'
 import { FirstBoard } from './boards/FirstBoard'
-import { AddBoardPick } from './boards/AddBoardPick'
-import { AddBoardSetupRoute, EditBoardRoute } from './boards/boardRoutes'
+import { AddBoardPickRoute, AddBoardSetupRoute, EditBoardRoute } from './boards/boardRoutes'
+import { ADD_BOARD_SEARCH_DEFAULTS, validateAddBoardSearch } from './boards/addBoardSearch'
 import { SettingsScreen } from './shell/SettingsScreen'
 import { LogbookScreen } from './logbook/LogbookScreen'
 import { ImportFromMoonBoardScreen } from './logbook/ImportFromMoonBoardScreen'
@@ -88,15 +89,20 @@ function buildRouteTree() {
   const addBoardRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/boards/add',
-    component: AddBoardPick,
+    validateSearch: validateAddBoardSearch,
+    search: { middlewares: [stripSearchParams(ADD_BOARD_SEARCH_DEFAULTS)] },
+    component: AddBoardPickRoute,
   })
 
   const addBoardSetupRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/boards/add/$layoutId',
-    beforeLoad: ({ params }) => {
+    validateSearch: validateAddBoardSearch,
+    search: { middlewares: [stripSearchParams(ADD_BOARD_SEARCH_DEFAULTS)] },
+    beforeLoad: ({ params, search }) => {
       const id = Number(params.layoutId)
-      if (boardByLayoutId(id) === undefined) throw redirect({ to: '/boards/add' })
+      // Not a board: back to step 1, with the chosen gym still chosen.
+      if (boardByLayoutId(id) === undefined) throw redirect({ to: '/boards/add', search })
       // Already added: there is nothing to add, so open its edit page instead.
       if (getAddedBoardIds().includes(id)) {
         throw redirect({ to: '/boards/$layoutId/edit', params })
