@@ -129,10 +129,10 @@ describe('map links', () => {
     expect(appMapRegionUrl([gym(1)], false)).toBeNull()
   })
 
-  it('are off in this build', () => {
-    expect(appMapUrl()).toBeNull()
-    expect(appMapGymUrl(gym(1))).toBeNull()
-    expect(appMapRegionUrl([gym(1)])).toBeNull()
+  it('are on in this build', () => {
+    expect(appMapUrl()).toBe('https://www.boardhang.app/boards/find')
+    expect(appMapGymUrl(gym(1))).toBe('https://www.boardhang.app/boards/find?gym=gym-0001')
+    expect(appMapRegionUrl([gym(1)])).toMatch(/\/boards\/find\?ll=59\.3,18&z=12$/)
   })
 
   it('open the map on a gym, or on a region by centre and zoom', () => {

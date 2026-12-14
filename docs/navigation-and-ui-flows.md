@@ -129,6 +129,7 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 /boards/add              → AddBoardPick  (add a board, step 1: which board)
 /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
 /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
+/boards/find             → FindGym       (map of gyms with a MoonBoard; ?gym, ?ll, ?z)
 /logbook                 → LogbookScreen
 /settings                → SettingsScreen (global; appearance/theme, climb previews,
                            catalog cache, logbook export/import, site links; plus the
@@ -141,7 +142,8 @@ The bottom bar (`web/src/shell/Navigation.tsx`) has three tabs clustered left (`
 On the catalog the bar collapses to the one tab you came from plus the live search field,
 which takes the rest of the width: `[origin] [search…]`. The origin is the last of Logbook,
 Lists and Settings visited, and Logbook until one has been. Boards have no tab. A screen that belongs
-to no tab (the first-run page, the add and edit pages, the join route, the logbook import)
+to no tab (the first-run page, the add and edit pages, the gym map, the join route, the
+logbook import)
 highlights none.
 
 **Boards (`web/src/boards/`).** The active board's full name sits at the left of the header on
@@ -152,7 +154,8 @@ manage boards. It renders nothing while no board is added.
   it never changes the URL and adds no history entry (browser Back leaves the screen behind
   it). Top to bottom: the "That session has ended." notice, "Resume session" rows, the added
   boards as picture tiles three per row (`BoardTile`: picture with the board's hold sets, short
-  name, angle), and a dashed "Add a board" tile (hidden once every registry board is added).
+  name, angle), a dashed "Add a board" tile (hidden once every registry board is added), and
+  a "Find a gym" row that opens the gym map.
 - **Tiles.** Tapping an inactive tile makes that board active and keeps the drawer open;
   tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog. The
   pencil in a tile's corner opens that board's edit page. An inactive tile shows a dot when
@@ -161,8 +164,8 @@ manage boards. It renders nothing while no board is added.
 - **Closing.** The drawer closes on a route change to anything that is not a catalog, on the
   active tile, and when a resumed session becomes active. A catalog-to-catalog change keeps
   it open.
-- **Back reopens it.** The drawer remembers the history entry it was on when its add tile or
-  a pencil sent the user away. Coming Back to that entry reopens the drawer. The memory is
+- **Back reopens it.** The drawer remembers the history entry it was on when its add tile,
+  a pencil or the "Find a gym" row sent the user away. Coming Back to that entry reopens the drawer. The memory is
   dropped once the user lands anywhere outside `/boards/…` (a board was added or removed, a
   tab was tapped), so a later Back onto that entry shows the bare screen.
 - **The catalog follows the active board, and the other way round**
@@ -186,7 +189,28 @@ manage boards. It renders nothing while no board is added.
   does not make a board active. "Remove board" asks first on the page itself; confirming
   removes the board and goes to `/`.
 - **First run.** With no board added, `/` lands on `/boards`: one card with one "Add a board"
-  button, and the scan row. With a board added, `/boards` redirects to `/`.
+  button and a "Find a gym with a MoonBoard" link, and the scan row. With a board added,
+  `/boards` redirects to `/`.
+
+**Find a gym (`web/src/gyms/`, `/boards/find`).** A map of gyms with a MoonBoard, a search
+box, a strip of gym cards and "Near me". It has no `beforeLoad`, so it renders with no board
+added and signed out, and it keeps the shell's header and bottom bar. The data, the map
+library and the offline behaviour are in [gym-directory.md](gym-directory.md#the-app-find-a-gym);
+this is what it does to navigation:
+
+- **The sheet is in the URL.** Picking a gym (a card or a pin) pushes `?gym={id}` and a sheet
+  opens over the map; browser Back closes it and stays on the page. Closing the sheet from
+  its own UI goes back over that entry. A sheet opened by a link has no entry of its own
+  under it, so closing it replaces `?gym` away instead. An unknown id shows the plain map.
+- **Links in.** `?gym={id}` opens on that gym with its sheet; `?ll={lat},{lng}&z={zoom}`
+  opens on a region. With both, the gym wins. The content site's gym, city and country pages
+  link here this way.
+- **"Open this board"** on a confirmed gym navigates to that board's catalog at the gym's
+  angle, like any board link: a board that is not added shows the ordinary preview, and an
+  added board takes that angle as its saved angle (`gyms/gymLinks.ts` writes it to the store
+  before navigating, see `boards/angleEdited.ts`).
+- **Back** from the page returns to where it was opened from; opened from the drawer, that
+  reopens the drawer.
 
 **Climb previews:** `web/src/catalog/previewsStore.ts` holds four independent per-surface
 toggles (`showClimbPreviews.catalog|logbook|lists|lastOpened` localStorage keys, all default on;
@@ -214,7 +238,7 @@ setting disconnects the board first. What the lab changes in the Bluetooth clien
 Guards (route `beforeLoad`): on the catalog, an unknown `layoutId` (not in the board registry)
 bounces to `/boards`, which lands on the active board's catalog or the first-run page; a
 registry-valid but **un-added** board renders a read-only preview with an "Add this board" CTA
-(it does *not* bounce). `/boards/add/$layoutId` sends an unknown id to `/boards/add` and an
+(it does *not* bounce). `/boards/find` has no guard. `/boards/add/$layoutId` sends an unknown id to `/boards/add` and an
 already-added board to its edit page; `/boards/$layoutId/edit` sends a board that is not added
 to `/boards/add/$layoutId`. Auth stays a header modal, not a route.
 

@@ -39,11 +39,18 @@ export default function Privacy() {
 
       <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
       <p className="mt-3 text-[var(--muted)]">
-        The <Link href="/gyms">gym pages</Link> on this site show a small map. Its map tiles
-        are loaded from <a href="https://openfreemap.org">OpenFreeMap</a>, a third party, when
-        the map scrolls into view. Like any server your browser fetches from, it sees your IP
-        address and which area of the map you are looking at. We send it nothing else, and it
-        sets no cookies.
+        The <Link href="/gyms">gym pages</Link> on this site show a small map, and the app has
+        a “Find a gym” map. On both, the map tiles are loaded from{' '}
+        <a href="https://openfreemap.org">OpenFreeMap</a>, a third party: on this site when the
+        map scrolls into view, in the app when you open the map. Like any server your browser
+        fetches from, it sees your IP address and which area of the map you are looking at. We
+        send it nothing else, and it sets no cookies.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        “Near me” in the app asks your browser for your location only when you tap it. Your
+        position is used on your own device to centre the map and sort the gyms by distance.
+        It is not stored and it is not sent to us. Moving the map there does show that area to
+        the tile server, as any map move does.
       </p>
       <p className="mt-3 text-[var(--muted)]">
         The “Tell us” link on a gym page opens an email to us in your own mail app. If you send
@@ -103,7 +110,8 @@ export default function Privacy() {
         Sign-in, the database and file storage are provided by{' '}
         <a href="https://supabase.com">Supabase</a>. This site and the app are hosted by{' '}
         <a href="https://vercel.com">Vercel</a>. Both process data on our behalf. The map tiles
-        on the gym pages are served by <a href="https://openfreemap.org">OpenFreeMap</a>, which
+        on the gym pages and in the app’s gym map are served by{' '}
+        <a href="https://openfreemap.org">OpenFreeMap</a>, which
         receives only what is described under “The gym directory” above. We do not sell your
         data or share it with anyone else.
       </p>

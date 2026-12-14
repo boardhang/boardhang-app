@@ -1,7 +1,8 @@
 # Gym Directory
 
 A read-only directory of climbing gyms with a MoonBoard. It is a list kept by hand in git,
-shown as pages on the content site (`https://boardhang.app/gyms`). There is no database,
+shown as pages on the content site (`https://boardhang.app/gyms`) and as a map page in the
+app (`https://www.boardhang.app/boards/find`). There is no database,
 no account and no way to submit a gym: a visitor who knows a gym's board sends an email,
 and the app admin edits the list.
 
@@ -10,9 +11,9 @@ credit) · `scripts/gym_lib.py` (record shape, slugs, ids, validation, writer) �
 `scripts/import_gyms.py` (the one-off import) · `scripts/publish_gym_data.py` (copies the
 list into both apps) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
 (the two switches and the indexing rule) · `site/app/gyms/**` (the four page kinds) ·
-`site/components/gym-parts.tsx`, `gym-map.tsx`, `gym-map-canvas.ts` (shared pieces, the map).
-Tests: `scripts/tests/test_gym_lib.py`, `scripts/tests/test_publish_gym_data.py`,
-`site/lib/*.test.ts`, `web/src/gyms/gymData.test.ts`.
+`site/components/gym-parts.tsx`, `gym-map.tsx`, `gym-map-canvas.ts` (shared pieces, the map)
+· `web/src/gyms/**` (the app's map page). Tests: `scripts/tests/test_gym_lib.py`,
+`scripts/tests/test_publish_gym_data.py`, `site/lib/*.test.ts`, `web/src/gyms/*.test.ts(x)`.
 
 ## Data flow
 
@@ -30,12 +31,14 @@ app admin edits by hand ──────────────► gym-data/g
                                     │                             │
                                     ▼                             ▼
                   site pages, sitemap, robots             served at www.boardhang.app/gyms.json
+                                    │                             │
+                                    │  links with a gym id        ▼
+                                    └──────────────────────► app map page /boards/find
 ```
 
 The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
-script automatically; a script test fails when a committed copy is stale. No app screen
-reads `web/public/gyms.json` yet.
+script automatically; a script test fails when a committed copy is stale.
 
 ## The record
 
@@ -108,10 +111,11 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 - **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
   directory page, the front page included, becomes noindex and leaves the sitemap in that
   one deploy. Set it back to `true` and deploy to undo it.
-- **`APP_MAP_LIVE`** is `false`. While it is, no directory page links to a map in the app.
-  The helpers that build those links (`appMapUrl`, `appMapGymUrl`, `appMapRegionUrl`) exist
-  and return nothing. The route they point at, `/boards/find` on the app host, is reserved:
-  `site/next.config.ts` redirects `/boards/:path*` from the apex to www.
+- **`APP_MAP_LIVE`** is `true`: every directory page links to the map in the app, opened on
+  that gym (`?gym={id}`), city or country (`?ll={lat},{lng}&z={zoom}`, worked out from the
+  gyms' positions), or plain from the front page. A closed gym's page has no such link. Set
+  it to `false` and deploy the site to take the links away. `site/next.config.ts` redirects
+  `/boards/:path*` from the apex to www, so a link typed on the wrong host still lands.
 
 ## The pages
 
@@ -146,6 +150,42 @@ same facts, and with scripting off or the tile host unreachable the page reads t
 - Cooperative gestures: one finger scrolls the page, two move the map.
 - The style follows the visitor's colour scheme.
 - MapLibre's worker ships as a separate file; `setWorkerUrl` points at the bundled copy.
+
+## The app: "Find a gym"
+
+`/boards/find` in the PWA (`web/src/gyms/`), opened from the "Find a gym" row in the boards
+drawer and from a link on the first-run page. It works with no board added and signed out.
+How it sits in the app's navigation (the sheet in the URL, Back, links in) is in
+[navigation-and-ui-flows.md](navigation-and-ui-flows.md#web-pwa-routing).
+
+- **The list** is fetched from `/gyms.json` when the page opens (`gymsStore.ts`), not
+  bundled. The service worker serves it stale-while-revalidate (`web/vite.config.ts`), so
+  the page works offline after one visit, and a newly confirmed gym shows up on the second
+  open after a deploy without an app update. The app host answers an unknown path with the
+  app's HTML, so a response that is not a JSON list of gyms counts as a failed load, with a
+  retry button.
+- **The cards** are the 20 gyms nearest the middle of the map, re-sorted each time the map
+  stops moving (not while a finger is on the strip). A search matches gym name, city and
+  country without case or accents; it shows every match, narrows the pins and fits the map
+  to them. The cards are the keyboard and screen-reader route to every gym, because the
+  pins are canvas.
+- **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
+  clustered GeoJSON source, hollow and filled circle layers, a ring on the selected gym. The
+  style follows the app theme. `mapLibre.ts` is the only import of the library and it is
+  dynamic. The build names its chunk, stylesheet and worker `maplibre-gl-*`; those are kept
+  out of the service worker's precache (`globIgnores`) and nothing caches them at runtime.
+  Tiles are never cached either: the tile host's terms forbid it.
+- **No connection, or the map cannot load:** the page says "The map needs a connection",
+  the map area goes away and the cards become a plain list. Search still works.
+- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, its state, the board and
+  "Open this board" when confirmed, the "Tell us" mail link with the address as text, and
+  the website when there is one. "Open this board" behaves like any board link
+  (`gymLinks.ts`).
+- **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
+  success it centres the map, shows a dot and puts distances on the cards; when the nearest
+  gym is more than about 200 km away it shows the user and that gym together. Denied,
+  unavailable, timed out and unsupported each get one plain message on the page. The
+  position is not stored and not sent anywhere.
 
 ## The import (already run)
 

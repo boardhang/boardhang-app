@@ -13,9 +13,10 @@ export const GYM_PAGES_INDEXABLE = true
 
 /**
  * Whether the app's map page (`/boards/find`) has shipped. While `false`, no directory
- * page links to it, so no indexed page points at an app route that does not exist.
+ * page links to it, so no indexed page points at an app route that does not exist. It is
+ * on: deploy the site only after the app with that route is live.
  */
-export const APP_MAP_LIVE = false
+export const APP_MAP_LIVE = true
 
 export type DirectoryPage =
   | { kind: 'front' }
