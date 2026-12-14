@@ -7,16 +7,28 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useRouter, useRouterState, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, LocateFixed, Search, WifiOff } from 'lucide-react'
+import { ArrowLeft, Lightbulb, LocateFixed, Search, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Toggle } from '@/components/ui/toggle'
 import { cn } from '@/lib/utils'
 import { useGoBack } from '../boards/useGoBack'
 import { parseLatLng } from './findGymSearch'
 import { GymMap, type GymMapHandle, type MapView } from './GymMap'
 import { GymSheet } from './GymSheet'
-import { distanceKm, formatDistance, nearestGyms, searchGyms, type LatLng } from './gymSearch'
+import {
+  boardsPresent,
+  distanceKm,
+  filterGyms,
+  formatDistance,
+  hasFilters,
+  nearestGyms,
+  NO_FILTERS,
+  searchGyms,
+  type GymFilters,
+  type LatLng,
+} from './gymSearch'
 import { ensureGymsLoaded, isConfirmed, retryGyms, useGyms, type Gym } from './gymsStore'
 import { describeNearMeIssue, useNearMe } from './useNearMe'
 
@@ -103,7 +115,19 @@ export function FindGym() {
   }, [loaded])
   const origin = center ?? initialView.center
 
-  const matches = useMemo(() => searchGyms(gyms, query), [gyms, query])
+  const [filters, setFilters] = useState<GymFilters>(NO_FILTERS)
+  const boards = useMemo(() => boardsPresent(gyms), [gyms])
+  const filtering = hasFilters(filters)
+  const toggleBoard = (layoutId: number) =>
+    setFilters((f) => ({
+      ...f,
+      layoutIds: f.layoutIds.includes(layoutId)
+        ? f.layoutIds.filter((id) => id !== layoutId)
+        : [...f.layoutIds, layoutId],
+    }))
+
+  // What the pins and the cards show: the gyms that pass the filters and match the search.
+  const matches = useMemo(() => searchGyms(filterGyms(gyms, filters), query), [gyms, filters, query])
   const searching = query.trim() !== ''
 
   const cards = useMemo(() => {
@@ -204,7 +228,7 @@ export function FindGym() {
         <div className="absolute inset-0">
           <GymMap
             ref={mapRef}
-            gyms={searching ? matches : gyms}
+            gyms={matches}
             selectedId={selected?.id ?? null}
             me={me}
             initialView={initialView}
@@ -257,6 +281,33 @@ export function FindGym() {
             </Button>
           )}
         </div>
+        {/* Filters. LED comes from the public list; a board is known only for confirmed gyms,
+            and only boards some gym has are offered. */}
+        {loaded && (
+          <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto" role="group" aria-label="Filters">
+            <Toggle
+              variant="outline"
+              size="sm"
+              pressed={filters.led}
+              onPressedChange={(led) => setFilters((f) => ({ ...f, led }))}
+              className="shrink-0 bg-background shadow"
+            >
+              <Lightbulb /> LED lights
+            </Toggle>
+            {boards.map((board) => (
+              <Toggle
+                key={board.layoutId}
+                variant="outline"
+                size="sm"
+                pressed={filters.layoutIds.includes(board.layoutId)}
+                onPressedChange={() => toggleBoard(board.layoutId)}
+                className="shrink-0 bg-background shadow"
+              >
+                {board.name} <span className="text-muted-foreground">{board.count}</span>
+              </Toggle>
+            ))}
+          </div>
+        )}
         {nearMe.issue && (
           <p role="alert" className="pointer-events-auto rounded-xl border bg-background p-3 text-sm shadow">
             {describeNearMeIssue(nearMe.issue)}
@@ -299,9 +350,21 @@ export function FindGym() {
           ))}
         {loaded && cards.length === 0 && (
           <div className="w-full rounded-xl border bg-background p-3 text-center text-sm shadow">
-            <p className="text-muted-foreground">No gym matches “{query.trim()}”.</p>
-            <Button className="mt-2" variant="secondary" size="sm" onClick={() => setQuery('')}>
-              Clear search
+            <p className="text-muted-foreground">
+              {searching
+                ? `No gym matches “${query.trim()}”${filtering ? ' with these filters' : ''}.`
+                : 'No gym matches these filters.'}
+            </p>
+            <Button
+              className="mt-2"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setQuery('')
+                setFilters(NO_FILTERS)
+              }}
+            >
+              {filtering ? 'Clear search and filters' : 'Clear search'}
             </Button>
           </div>
         )}

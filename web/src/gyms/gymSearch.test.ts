@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { FIND_GYM_SEARCH_DEFAULTS, parseLatLng, validateFindGymSearch } from './findGymSearch'
-import { boundsOf, distanceKm, fold, formatDistance, nearestGyms, searchGyms } from './gymSearch'
+import {
+  boardsPresent,
+  boundsOf,
+  distanceKm,
+  filterGyms,
+  fold,
+  formatDistance,
+  hasFilters,
+  nearestGyms,
+  NO_FILTERS,
+  searchGyms,
+} from './gymSearch'
 import type { Gym } from './gymsStore'
 
 const gym = (id: string, name: string, city: string, country: string, lat: number, lng: number): Gym => ({
@@ -48,6 +59,47 @@ describe('searchGyms', () => {
 
   it('folds text the same way for both sides', () => {
     expect(fold('Peißenberg')).toBe('peissenberg')
+  })
+})
+
+describe('filters', () => {
+  const board = (g: Gym, layoutId: number, boardName: string): Gym => ({ ...g, layoutId, angle: 40, boardName })
+  const LIST: Gym[] = [
+    { ...GYMS[0], led: true },
+    board({ ...GYMS[1], led: true }, 3, 'MoonBoard 2024'),
+    board({ ...GYMS[2], led: false }, 3, 'MoonBoard 2024'),
+    board(GYMS[3], 5, 'MoonBoard Masters 2019'),
+    GYMS[4],
+  ]
+  const ids = (led: boolean, layoutIds: number[]) => filterGyms(LIST, { led, layoutIds }).map((g) => g.id)
+
+  it('passes everything with no filter on', () => {
+    expect(hasFilters(NO_FILTERS)).toBe(false)
+    expect(filterGyms(LIST, NO_FILTERS)).toBe(LIST)
+  })
+
+  it('keeps only gyms the list says have LED lights', () => {
+    expect(ids(true, [])).toEqual(['gym-0001', 'gym-0002'])
+  })
+
+  it('keeps only gyms confirmed to have one of the chosen boards', () => {
+    expect(ids(false, [3])).toEqual(['gym-0002', 'gym-0003'])
+    expect(ids(false, [3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
+    // An unconfirmed gym has no known board, so a board filter never shows it.
+    expect(ids(false, [2])).toEqual([])
+  })
+
+  it('combines LED and board', () => {
+    expect(ids(true, [3])).toEqual(['gym-0002'])
+    expect(ids(true, [5])).toEqual([])
+  })
+
+  it('offers only the boards some gym has, most gyms first', () => {
+    expect(boardsPresent(LIST)).toEqual([
+      { layoutId: 3, name: 'MoonBoard 2024', count: 2 },
+      { layoutId: 5, name: 'MoonBoard Masters 2019', count: 1 },
+    ])
+    expect(boardsPresent(GYMS)).toEqual([])
   })
 })
 

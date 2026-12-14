@@ -64,7 +64,7 @@ vi.mock('./mapLibre', () => ({
 }))
 
 // ── The gym list ───────────────────────────────────────────────────────────────────────
-const KLATTER: Gym = { id: 'gym-0001', name: 'Klättercentret', city: 'Stockholm', country: 'Sweden', lat: 59.299, lng: 17.991 }
+const KLATTER: Gym = { id: 'gym-0001', name: 'Klättercentret', city: 'Stockholm', country: 'Sweden', lat: 59.299, lng: 17.991, led: true }
 const KARBIN: Gym = {
   id: 'gym-0002',
   name: 'Karbin',
@@ -72,12 +72,24 @@ const KARBIN: Gym = {
   country: 'Sweden',
   lat: 59.34,
   lng: 18.05,
+  led: true,
   layoutId: 3,
   angle: 25,
   boardName: 'MoonBoard 2024',
 }
 const IKSU: Gym = { id: 'gym-0003', name: 'IKSU Sport', city: 'Umeå', country: 'Sweden', lat: 63.818, lng: 20.318 }
-const OSLO: Gym = { id: 'gym-0004', name: 'Oslo Klatresenter', city: 'Oslo', country: 'Norway', lat: 59.93, lng: 10.76 }
+const OSLO: Gym = {
+  id: 'gym-0004',
+  name: 'Oslo Klatresenter',
+  city: 'Oslo',
+  country: 'Norway',
+  lat: 59.93,
+  lng: 10.76,
+  led: false,
+  layoutId: 5,
+  angle: 40,
+  boardName: 'MoonBoard Masters 2019',
+}
 const SCHOOL: Gym = { id: 'gym-0005', name: 'The School Room', city: 'Sheffield', country: 'United Kingdom', lat: 53.386, lng: -1.476 }
 // Enough far-away gyms that the strip's 20-card limit matters.
 const FILLER: Gym[] = Array.from({ length: 25 }, (_, i) => ({
@@ -216,6 +228,53 @@ describe('cards and search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(cards()).toHaveLength(20)
     expect(searchBox()).toHaveValue('')
+  })
+})
+
+describe('filters', () => {
+  const filter = (name: RegExp) => within(screen.getByRole('group', { name: 'Filters' })).getByRole('button', { name })
+  const pinIds = (map: FakeMap) => map.sources.get('gyms')!.data.features.map((f) => f.properties.id).sort()
+
+  it('offers LED and one filter per board some gym has', async () => {
+    await open()
+    const names = within(screen.getByRole('group', { name: 'Filters' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent?.trim())
+    expect(names).toEqual(['LED lights', 'MoonBoard 2024 1', 'MoonBoard Masters 2019 1'])
+  })
+
+  it('LED narrows the cards and the pins to gyms the list says have lights', async () => {
+    const { map } = await open()
+    fireEvent.click(filter(/LED lights/))
+    expect(filter(/LED lights/)).toHaveAttribute('aria-pressed', 'true')
+    expect(cardNames().sort()).toEqual(['Karbin', 'Klättercentret'])
+    await waitFor(() => expect(pinIds(map)).toEqual(['gym-0001', 'gym-0002']))
+    fireEvent.click(filter(/LED lights/))
+    expect(cards()).toHaveLength(20)
+    await waitFor(() => expect(pinIds(map)).toHaveLength(GYMS.length))
+  })
+
+  it('a board filter shows only gyms confirmed to have that board; two boards show either', async () => {
+    const { map } = await open()
+    fireEvent.click(filter(/MoonBoard 2024/))
+    expect(cardNames()).toEqual(['Karbin'])
+    await waitFor(() => expect(pinIds(map)).toEqual(['gym-0002']))
+    fireEvent.click(filter(/Masters 2019/))
+    expect(cardNames().sort()).toEqual(['Karbin', 'Oslo Klatresenter'])
+  })
+
+  it('combines with LED and with the search, and says so when nothing is left', async () => {
+    await open()
+    fireEvent.click(filter(/Masters 2019/))
+    fireEvent.click(filter(/LED lights/))
+    expect(screen.getByText('No gym matches these filters.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    expect(cards()).toHaveLength(20)
+    expect(filter(/LED lights/)).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(filter(/LED lights/))
+    fireEvent.change(searchBox(), { target: { value: 'oslo' } })
+    expect(screen.getByText('No gym matches “oslo” with these filters.')).toBeInTheDocument()
   })
 })
 

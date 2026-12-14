@@ -176,6 +176,10 @@ How it sits in the app's navigation (the sheet in the URL, Back, links in) is in
   country without case or accents; it shows every match, narrows the pins and fits the map
   to them. The cards are the keyboard and screen-reader route to every gym, because the
   pins are canvas.
+- **Filters** sit under the search box: "LED lights" (the list's `led` flag) and one per
+  board that at least one gym is confirmed to have, with its count. A board filter leaves
+  only confirmed gyms, since an unconfirmed gym has no known board. Filters narrow the pins
+  and the cards and combine with each other and with the search.
 - **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
   clustered GeoJSON source, hollow and filled circle layers, a ring on the selected gym. The
   style follows the app theme. `mapLibre.ts` is the only import of the library and it is
