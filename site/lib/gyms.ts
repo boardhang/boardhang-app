@@ -1,0 +1,206 @@
+// The gym directory's data layer: look-ups by country, city and gym, and the links the
+// pages share. Pure functions over the generated copy of gym-data/gyms.json
+// (docs/gym-directory.md). Addresses come from the frozen slugs on each record, never from
+// the display names, so a rename or a corrected city does not move a page.
+
+import raw from './gyms.generated.json'
+import { APP_MAP_LIVE } from './gym-indexing'
+import { APP_URL, CONTACT_EMAIL } from './urls'
+
+export type GymState = 'unconfirmed' | 'confirmed' | 'closed'
+
+export interface Gym {
+  id: string
+  slug: string
+  countrySlug: string
+  citySlug: string
+  name: string
+  country: string
+  city: string
+  lat: number
+  lng: number
+  address: string | null
+  website: string | null
+  state: GymState
+  layoutId: number | null
+  angle: number | null
+  boardName: string | null
+}
+
+export interface City {
+  slug: string
+  name: string
+  countrySlug: string
+  country: string
+  path: string
+  /** Every gym filed under this address, closed ones included. */
+  gyms: Gym[]
+  /** The gyms that are not closed: what lists, counts and maps show. */
+  listed: Gym[]
+}
+
+export interface Country {
+  slug: string
+  name: string
+  path: string
+  gyms: Gym[]
+  listed: Gym[]
+  cities: City[]
+}
+
+export interface GymDirectory {
+  gyms: Gym[]
+  listed: Gym[]
+  countries: Country[]
+  country(slug: string): Country | undefined
+  city(countrySlug: string, citySlug: string): City | undefined
+  gym(countrySlug: string, citySlug: string, slug: string): Gym | undefined
+  gymPath(gym: Gym): string
+}
+
+const isListed = (g: Gym) => g.state !== 'closed'
+
+/** The name most of the gyms carry. A corrected gym keeps its old slug, so the gyms under
+ *  one slug can disagree; the listed majority names the page. */
+function commonName(gyms: Gym[], pick: (g: Gym) => string): string {
+  const pool = gyms.some(isListed) ? gyms.filter(isListed) : gyms
+  const counts = new Map<string, number>()
+  for (const g of pool) counts.set(pick(g), (counts.get(pick(g)) ?? 0) + 1)
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]
+}
+
+function groupBy(gyms: Gym[], key: (g: Gym) => string): Map<string, Gym[]> {
+  const groups = new Map<string, Gym[]>()
+  for (const g of gyms) {
+    const list = groups.get(key(g))
+    if (list) list.push(g)
+    else groups.set(key(g), [g])
+  }
+  return groups
+}
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'en')
+
+export function createDirectory(all: Gym[]): GymDirectory {
+  const gyms = [...all].sort(byName)
+  const countries: Country[] = [...groupBy(gyms, (g) => g.countrySlug).entries()]
+    .map(([slug, inCountry]) => {
+      const name = commonName(inCountry, (g) => g.country)
+      const cities: City[] = [...groupBy(inCountry, (g) => g.citySlug).entries()]
+        .map(([citySlug, inCity]) => ({
+          slug: citySlug,
+          name: commonName(inCity, (g) => g.city),
+          countrySlug: slug,
+          country: name,
+          path: `/gyms/${slug}/${citySlug}`,
+          gyms: inCity,
+          listed: inCity.filter(isListed),
+        }))
+        .sort(byName)
+      return { slug, name, path: `/gyms/${slug}`, gyms: inCountry, listed: inCountry.filter(isListed), cities }
+    })
+    .sort(byName)
+
+  const gymPath = (g: Gym) => `/gyms/${g.countrySlug}/${g.citySlug}/${g.slug}`
+  const country = (slug: string) => countries.find((c) => c.slug === slug)
+  const city = (countrySlug: string, citySlug: string) =>
+    country(countrySlug)?.cities.find((c) => c.slug === citySlug)
+  return {
+    gyms,
+    listed: gyms.filter(isListed),
+    countries,
+    country,
+    city,
+    gym: (countrySlug, citySlug, slug) => city(countrySlug, citySlug)?.gyms.find((g) => g.slug === slug),
+    gymPath,
+  }
+}
+
+export const directory = createDirectory(raw as Gym[])
+
+export function confirmedCount(gyms: Gym[]): number {
+  return gyms.filter((g) => g.state === 'confirmed').length
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+// ── "Tell us" ───────────────────────────────────────────────────────────────────────────
+
+/** The link text: a lead on an unconfirmed gym, a correction on any other. */
+export function tellUsLabel(gym: Gym): string {
+  return gym.state === 'unconfirmed' ? 'Been here? Tell us which board it has' : 'Something wrong? Tell us'
+}
+
+/** A mail draft to the contact address. The subject is the gym's id followed by its name,
+ *  so a message can be matched to its line in gym-data/gyms.json. */
+export function tellUsHref(gym: Gym): string {
+  const subject = `${gym.id} ${gym.name}`
+  const body =
+    `Gym: ${gym.name}, ${gym.city}, ${gym.country} (${gym.id})\n\n` +
+    'Which MoonBoard does it have (2016, Masters 2017, Masters 2019, 2024, Mini)?\n\n' +
+    'What angle is it set at?\n\n' +
+    'Anything else (board gone, gym closed, pin in the wrong place)?\n'
+  return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+}
+
+// ── Links into the app ──────────────────────────────────────────────────────────────────
+
+const APP_MAP = `${APP_URL}/boards/find`
+
+/** Every MoonBoard in the app's registry opens at 40° when a link names no angle.
+ *  `web/src/gyms/gymData.test.ts` fails if that stops being true. */
+export const DEFAULT_BOARD_ANGLE = 40
+
+/** A confirmed gym's board in the app, in the canonical form of docs/content-site.md:
+ *  `angle` only when it is not the board's default. */
+export function boardUrl(gym: Gym): string | null {
+  if (gym.state !== 'confirmed' || gym.layoutId === null || gym.angle === null) return null
+  const query = gym.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${gym.angle}`
+  return `${APP_URL}/board/${gym.layoutId}/catalog${query}`
+}
+
+/** The app's map, plain. Null until the map page has shipped. */
+export function appMapUrl(live: boolean = APP_MAP_LIVE): string | null {
+  return live ? APP_MAP : null
+}
+
+/** The app's map with this gym's sheet open. */
+export function appMapGymUrl(gym: Gym, live: boolean = APP_MAP_LIVE): string | null {
+  if (!live || gym.state === 'closed') return null
+  return `${APP_MAP}?gym=${gym.id}`
+}
+
+/** The app's map on the region these gyms cover: `?ll={lat},{lng}&z={zoom}`. */
+export function appMapRegionUrl(gyms: Gym[], live: boolean = APP_MAP_LIVE): string | null {
+  if (!live || gyms.length === 0) return null
+  const { lat, lng, zoom } = regionView(gyms)
+  return `${APP_MAP}?ll=${lat},${lng}&z=${zoom}`
+}
+
+const MAX_REGION_ZOOM = 12
+const MIN_REGION_ZOOM = 1
+
+/** The centre of the gyms' bounding box and a zoom that shows all of them on a phone. */
+export function regionView(gyms: Gym[]): { lat: number; lng: number; zoom: number } {
+  const lats = gyms.map((g) => g.lat)
+  const lngs = gyms.map((g) => g.lng)
+  const south = Math.min(...lats)
+  const north = Math.max(...lats)
+  const west = Math.min(...lngs)
+  const east = Math.max(...lngs)
+  const lat = (south + north) / 2
+  // A 512 px world at zoom 0; fit the box into about 300 px, the narrow side of a phone.
+  // Mercator stretches latitude by 1 / cos(lat), so the box's height is scaled to match.
+  const stretch = 1 / Math.max(0.2, Math.cos((lat * Math.PI) / 180))
+  const span = Math.max(east - west, (north - south) * stretch)
+  const fit = span > 0 ? Math.log2((300 * 360) / (512 * span)) : MAX_REGION_ZOOM
+  const zoom = Math.min(MAX_REGION_ZOOM, Math.max(MIN_REGION_ZOOM, fit))
+  return { lat: round(lat, 4), lng: round((west + east) / 2, 4), zoom: round(zoom, 1) }
+}
+
+function round(value: number, places: number): number {
+  const f = 10 ** places
+  return Math.round(value * f) / f
+}
