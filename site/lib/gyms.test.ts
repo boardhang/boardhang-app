@@ -97,6 +97,13 @@ describe('tellUsHref', () => {
     expect([...query.keys()]).toEqual(['subject', 'body'])
   })
 
+  it('does not ask which board a closed gym has', () => {
+    const body = new URLSearchParams(tellUsHref(gym(3, { state: 'closed' })).split('?')[1]).get('body')
+    expect(body).toContain('(gym-0003)')
+    expect(body).not.toContain('Which MoonBoard')
+    expect(tellUsLabel(gym(3, { state: 'closed' }))).toBe('Something wrong? Tell us')
+  })
+
   it('reads as a lead on an unconfirmed gym and as a correction on a confirmed one', () => {
     expect(tellUsLabel(gym(1))).toBe('Been here? Tell us which board it has')
     expect(tellUsLabel(confirmed(1))).toBe('Something wrong? Tell us')

@@ -67,14 +67,17 @@ function build(container: HTMLElement, pins: MapPin[], dark: boolean): () => voi
   }
 
   // The style did not load: leave the box empty rather than a blank map with controls.
-  let loaded = false
+  // An error after that (one tile, a glyph) leaves the map up.
+  let styleLoaded = false
+  map.once('style.load', () => {
+    styleLoaded = true
+  })
   map.on('error', () => {
     // Not from inside the map's own event: let it finish firing first.
-    if (!loaded) setTimeout(remove, 0)
+    if (!styleLoaded) setTimeout(remove, 0)
   })
 
   map.on('load', () => {
-    loaded = true
     // Fold the credit line into its (i) button so it does not cover a small map.
     const credit = container.querySelector('.maplibregl-ctrl-attrib')
     credit?.classList.remove('maplibregl-compact-show')
@@ -151,7 +154,12 @@ function build(container: HTMLElement, pins: MapPin[], dark: boolean): () => voi
     const href = (feature: MapGeoJSONFeature | undefined) => String(feature?.properties?.href ?? '')
     for (const layer of pinLayers) {
       map.on('click', layer, (e) => {
-        const target = href(e.features?.[0])
+        // Some gyms share a pin. A tap on a stack goes to the page that lists them all
+        // (their city's page, one level up) instead of to whichever happens to be on top.
+        const under = map.queryRenderedFeatures(e.point, { layers: pinLayers }).map(href).filter(Boolean)
+        const targets = [...new Set(under)]
+        const parents = new Set(targets.map((t) => t.slice(0, t.lastIndexOf('/'))))
+        const target = targets.length > 1 && parents.size === 1 ? [...parents][0] : targets[0]
         if (target) window.location.assign(target)
       })
       map.on('mouseenter', layer, (e) => {

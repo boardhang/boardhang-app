@@ -141,7 +141,8 @@ same facts, and with scripting off or the tile host unreachable the page reads t
 - The library and its stylesheet are a separate chunk, imported when the map's box scrolls
   into view. The box has a fixed height, so nothing shifts.
 - Pins are one clustered GeoJSON source with circle layers, not DOM markers. A tap on a pin
-  goes to the gym's page; a tap on a cluster zooms in.
+  goes to the gym's page; a tap on a cluster zooms in. Some gyms share a pin (the list
+  placed several at their city's centre): a tap on such a stack goes to the city's page.
 - Cooperative gestures: one finger scrolls the page, two move the map.
 - The style follows the visitor's colour scheme.
 - MapLibre's worker ships as a separate file; `setWorkerUrl` points at the bundled copy.

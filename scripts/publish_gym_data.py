@@ -36,7 +36,7 @@ def site_text(gyms):
 
 def web_text(gyms):
     lib.render_gyms(gyms)  # validates
-    open_gyms = sorted((g for g in gyms if g["state"] != lib.CLOSED), key=lambda g: g["id"])
+    open_gyms = sorted((g for g in gyms if g["state"] != lib.CLOSED), key=lib.id_number)
     return lib.render_lines([{k: g[k] for k in WEB_KEYS if g[k] is not None} for g in open_gyms])
 
 

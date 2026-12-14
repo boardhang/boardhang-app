@@ -163,6 +163,12 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(list(json.loads(lines[1].rstrip(","))), list(lib.GYM_KEYS))
 
 
+    def test_ids_past_9999_sort_by_number(self):
+        gyms = [gym(10000), gym(9999), gym(2)]
+        ids = [g["id"] for g in json.loads(lib.render_gyms(gyms))]
+        self.assertEqual(ids, ["gym-0002", "gym-9999", "gym-10000"])
+
+
 class ImportTests(unittest.TestCase):
     def run_import(self, d, entries, answers, corrections=None):
         source = os.path.join(d, "list.json")

@@ -60,6 +60,12 @@ def format_id(n):
     return f"gym-{n:04d}"
 
 
+def id_number(gym):
+    """The number in a gym's id, for ordering: gym-10000 comes after gym-9999."""
+    m = _ID_RE.match(str(gym.get("id", "")))
+    return int(m.group(1)) if m else 0
+
+
 def next_id(gyms):
     """The next unused id. Ids are never reused, so it is one past the highest ever minted,
     closed gyms included."""
@@ -91,7 +97,7 @@ def assign_slugs(gyms):
     for g in gyms:
         if g.get("slug"):
             taken.setdefault((g["countrySlug"], g["citySlug"]), set()).add(g["slug"])
-    for g in sorted(gyms, key=lambda g: g["id"]):
+    for g in sorted(gyms, key=id_number):
         if g.get("slug"):
             continue
         g["countrySlug"] = slugify(g["country"])
@@ -185,7 +191,7 @@ def render_gyms(gyms):
     errors = validate(gyms)
     if errors:
         raise InvalidGyms(errors)
-    ordered = sorted(({k: g[k] for k in GYM_KEYS} for g in gyms), key=lambda g: g["id"])
+    ordered = sorted(({k: g[k] for k in GYM_KEYS} for g in gyms), key=id_number)
     return render_lines(ordered)
 
 

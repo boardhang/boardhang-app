@@ -137,11 +137,13 @@ export function tellUsLabel(gym: Gym): string {
  *  so a message can be matched to its line in gym-data/gyms.json. */
 export function tellUsHref(gym: Gym): string {
   const subject = `${gym.id} ${gym.name}`
+  const head = `Gym: ${gym.name}, ${gym.city}, ${gym.country} (${gym.id})\n\n`
   const body =
-    `Gym: ${gym.name}, ${gym.city}, ${gym.country} (${gym.id})\n\n` +
-    'Which MoonBoard does it have (2016, Masters 2017, Masters 2019, 2024, Mini)?\n\n' +
-    'What angle is it set at?\n\n' +
-    'Anything else (board gone, gym closed, pin in the wrong place)?\n'
+    gym.state === 'closed'
+      ? `${head}What is wrong (the gym is open, it has a MoonBoard again)?\n`
+      : `${head}Which MoonBoard does it have (2016, Masters 2017, Masters 2019, 2024, Mini)?\n\n` +
+        'What angle is it set at?\n\n' +
+        'Anything else (board gone, gym closed, pin in the wrong place)?\n'
   return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
 }
 

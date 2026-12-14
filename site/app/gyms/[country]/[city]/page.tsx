@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     { kind: 'city', listedGyms: n },
     city.path,
     `MoonBoards in ${city.name}`,
-    `${plural(n, 'climbing gym', 'climbing gyms')} with a MoonBoard in ${city.name}, ${city.country}: where they are and which board each one has.`,
+    `${plural(n, 'climbing gym', 'climbing gyms')} with a MoonBoard in ${city.name}, ${city.country}: where they are, and which board each has where that is confirmed.`,
   )
 }
 
