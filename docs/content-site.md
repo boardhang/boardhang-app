@@ -24,7 +24,7 @@ as a domain property via DNS TXT with the apex sitemap submitted.
 
 | Host | Project | Role | Indexable? |
 | --- | --- | --- | --- |
-| `boardhang.app` (apex) | `boardhang-site` (`site/`) | Landing page, `/guides`, future problem/benchmark pages | **Yes** — `app/robots.txt/route.ts` allows all crawlers incl. AI bots and carries an advisory `Content-Signal: search=yes, ai-input=yes, ai-train=yes` line in every group; `sitemap.ts` lists every page; every page sets `alternates.canonical`, resolved against `metadataBase` |
+| `boardhang.app` (apex) | `boardhang-site` (`site/`) | Landing page, `/guides`, the gym directory at `/gyms`, future problem/benchmark pages | **Yes** — `app/robots.txt/route.ts` allows all crawlers incl. AI bots and carries an advisory `Content-Signal: search=yes, ai-input=yes, ai-train=yes` line in every group; `sitemap.ts` lists every indexable page; every page sets `alternates.canonical`, resolved against `metadataBase` |
 | `www.boardhang.app` | `boardly` (`web/`) | The PWA (catalog, BLE lighting, logbook, sessions) | **No** — every response carries `X-Robots-Tag: noindex` (`web/vercel.json` headers); `web/public/robots.txt` allows crawling so the noindex is seen; `web/public/sitemap.xml` is an intentionally empty urlset |
 
 **Why the cross-host split is load-bearing:** the PWA's service worker registers
@@ -160,8 +160,8 @@ without touching what humans receive:
 ## Apex→www redirect rule
 
 App-shaped apex paths 307-redirect to the same path on www
-(`redirects()` in `site/next.config.ts`): `/board/:path*`, `/boards`,
-`/session/:path*`, `/lists/:path*`, `/logbook/:path*`, `/settings`. This keeps
+(`redirects()` in `site/next.config.ts`): `/board/:path*`, `/boards/:path*` (which also
+covers `/boards` itself), `/session/:path*`, `/lists/:path*`, `/logbook/:path*`, `/settings`. This keeps
 pre-existing apex deep links working — `joinUrl.ts` explicitly supports hand-pasted
 `boardhang.app/session/join/…` invites.
 
@@ -194,10 +194,28 @@ that layer (e.g., a single flag flipping `robots` metadata on the problem routes
 Sitewide, the footer carries the "unofficial — not affiliated with Moon Climbing Ltd"
 disclaimer; keep it.
 
+## The gym directory (`/gyms`)
+
+The site's first programmatic layer: about a thousand statically generated pages (front,
+country, city, gym) built from a committed data file. Everything about it, including the
+runbook for changing a gym, is in [gym-directory.md](gym-directory.md). What it changes
+for the site as a whole:
+
+- **A one-deploy noindex switch.** `GYM_PAGES_INDEXABLE` in `site/lib/gym-indexing.ts`
+  takes every directory page out of search engines and out of the sitemap. The same
+  module decides which directory pages are indexable at all (a gym's own page only once
+  it is confirmed), and `sitemap.ts` reads its entries from it.
+- **The first client component.** `site/components/gym-map.tsx` is a map that mounts when
+  it scrolls into view. It is an enhancement only: the page's facts and links are
+  server-rendered beside it, so the "readable in raw HTML" rule below still holds.
+- **A test runner.** `npm run test` in `site/` runs Vitest over the pure functions in
+  `site/lib/`. Pages are proved by `npm run build`.
+
 ## Editorial conventions (`/guides`)
 
 - Server components only; near-zero client JS — every page must be fully readable in
-  the raw HTML response (AI crawlers do not execute JavaScript).
+  the raw HTML response (AI crawlers do not execute JavaScript). The one client component
+  is the gym directory's map, which adds nothing the HTML does not already say.
 - Articles are MDX (`page.mdx`) with `metadata` + canonical, an Article JSON-LD
   block, a visible "Last updated" date, and — where a FAQ exists — a FAQPage JSON-LD
   block driven by the same array as the rendered FAQ so schema and text never drift
