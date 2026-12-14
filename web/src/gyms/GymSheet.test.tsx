@@ -27,6 +27,7 @@ const AT_25: Gym = {
   boardName: 'MoonBoard 2024',
 }
 const AT_40: Gym = { ...AT_25, id: 'gym-0005', name: 'The School Room', angle: 40, website: undefined }
+const REPORTED: Gym = { ...AT_25, id: 'gym-0006', name: 'Klatreverket', state: 'reported', website: undefined }
 
 beforeEach(() => {
   h.navigate.mockClear()
@@ -81,11 +82,39 @@ describe('GymSheet', () => {
     expect(sheet).toHaveTextContent('MoonBoard 2024')
     expect(sheet).toHaveTextContent('Set at 25°')
     expect(sheet).not.toHaveTextContent('Not confirmed')
+    expect(sheet).not.toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Hold sets')
     expect(screen.getByRole('link', { name: 'Something wrong? Tell us' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'example.com/karbin' })).toHaveAttribute(
       'href',
       'https://www.example.com/karbin/',
     )
+  })
+
+  it('shows a reported gym with its board, "Reported by a climber" and the correction link', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    const sheet = await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(sheet).toHaveTextContent('MoonBoard 2024')
+    expect(sheet).toHaveTextContent('Set at 25°')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Not confirmed')
+    expect(screen.getByRole('link', { name: 'Something wrong? Tell us' })).toBeInTheDocument()
+  })
+
+  it('opens a reported gym’s board like a confirmed one', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open this board' }))
+    expect(target()).toMatchObject({ to: '/board/$layoutId/catalog', params: { layoutId: '3' } })
+    expect(target().search.angle).toBe(25)
+  })
+
+  it('names the hold sets when they are known, reported or confirmed, and leaves out an id the board lacks', async () => {
+    const { unmount } = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7, 17] }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Hold Set D, Hold Set F')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Hold Set A')
+    unmount()
+    render(<GymSheet gym={{ ...REPORTED, holdSets: [8] }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Wooden Holds')
   })
 
   it('opens the board at a non-default angle with that angle', async () => {

@@ -29,7 +29,7 @@ import {
   type GymFilters,
   type LatLng,
 } from './gymSearch'
-import { ensureGymsLoaded, isConfirmed, retryGyms, useGyms, type Gym } from './gymsStore'
+import { ensureGymsLoaded, hasSetup, isReported, retryGyms, useGyms, type Gym } from './gymsStore'
 import { describeNearMeIssue, useNearMe } from './useNearMe'
 
 /** How many cards the strip shows when nothing is searched. */
@@ -42,23 +42,33 @@ const NEAR_ME_ZOOM = 9
 /** Beyond this, "Near me" shows the user and the nearest gym together. */
 const FAR_KM = 200
 
+const REPORTED = 'Reported by a climber'
+
 function statusText(gym: Gym): string {
-  return isConfirmed(gym) ? `${gym.boardName} · ${gym.angle}°` : 'Not confirmed'
+  return hasSetup(gym) ? `${gym.boardName} · ${gym.angle}°` : 'Not confirmed'
+}
+
+/** The card's state for a screen reader: the setup, and whose word it is. */
+function statusLabel(gym: Gym): string {
+  return isReported(gym) ? `${statusText(gym)}. ${REPORTED}` : statusText(gym)
 }
 
 function StatusLine({ gym }: { gym: Gym }) {
-  const confirmed = isConfirmed(gym)
+  const known = hasSetup(gym)
   return (
-    <span className={cn('flex items-center gap-1.5 text-sm', !confirmed && 'text-muted-foreground')}>
-      <span
-        aria-hidden
-        className={cn(
-          'size-2.5 shrink-0 rounded-full',
-          confirmed ? 'bg-[#3b82f6]' : 'box-border border-2 border-[#3b82f6]',
-        )}
-      />
-      <span className="truncate">{statusText(gym)}</span>
-    </span>
+    <>
+      <span className={cn('flex items-center gap-1.5 text-sm', !known && 'text-muted-foreground')}>
+        <span
+          aria-hidden
+          className={cn(
+            'size-2.5 shrink-0 rounded-full',
+            known ? 'bg-[#3b82f6]' : 'box-border border-2 border-[#3b82f6]',
+          )}
+        />
+        <span className="truncate">{statusText(gym)}</span>
+      </span>
+      {isReported(gym) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED}</span>}
+    </>
   )
 }
 
@@ -262,7 +272,7 @@ export function FindGym() {
         <div className="flex items-center justify-between gap-2">
           <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-background/90 px-3 py-1 text-xs shadow">
             <span className="flex items-center gap-1.5">
-              <span aria-hidden className="size-2.5 rounded-full bg-[#3b82f6]" /> Confirmed
+              <span aria-hidden className="size-2.5 rounded-full bg-[#3b82f6]" /> Board known
             </span>
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <span aria-hidden className="box-border size-2.5 rounded-full border-2 border-[#3b82f6]" /> Not
@@ -281,8 +291,8 @@ export function FindGym() {
             </Button>
           )}
         </div>
-        {/* Filters. LED comes from the public list; a board is known only for confirmed gyms,
-            and only boards some gym has are offered. */}
+        {/* Filters. LED comes from the public list; a board is known only for gyms with a
+            setup (reported or confirmed), and only boards some gym has are offered. */}
         {loaded && (
           <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto" role="group" aria-label="Filters">
             <Toggle
@@ -373,7 +383,7 @@ export function FindGym() {
             key={gym.id}
             type="button"
             data-gym={gym.id}
-            aria-label={`${gym.name}, ${gym.city}, ${gym.country}. ${statusText(gym)}`}
+            aria-label={`${gym.name}, ${gym.city}, ${gym.country}. ${statusLabel(gym)}`}
             onClick={() => pickCard(gym)}
             className={cn(
               'rounded-xl border bg-background p-3 text-left shadow outline-none focus-visible:ring-3 focus-visible:ring-ring/50',

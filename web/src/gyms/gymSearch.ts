@@ -1,7 +1,7 @@
 // Pure helpers for the "Find a gym" page: text search and distance sorting over the gym
 // list. No React, no map.
 
-import type { Gym } from './gymsStore'
+import { hasSetup, type Gym } from './gymsStore'
 
 export interface LatLng {
   lat: number
@@ -34,7 +34,7 @@ export function searchGyms(gyms: Gym[], query: string): Gym[] {
 export interface GymFilters {
   /** Only gyms the public list says have LED lights. */
   led: boolean
-  /** Only gyms confirmed to have one of these boards. */
+  /** Only gyms known to have one of these boards, reported or confirmed. */
   layoutIds: number[]
 }
 
@@ -44,23 +44,23 @@ export function hasFilters(filters: GymFilters): boolean {
   return filters.led || filters.layoutIds.length > 0
 }
 
-/** Gyms that pass every filter that is on. A board filter leaves only confirmed gyms: an
- *  unconfirmed gym has no known board to match. */
+/** Gyms that pass every filter that is on. A board filter leaves only gyms with a setup,
+ *  reported or confirmed: any other gym has no known board to match. */
 export function filterGyms(gyms: Gym[], filters: GymFilters): Gym[] {
   if (!hasFilters(filters)) return gyms
   return gyms.filter(
     (gym) =>
       (!filters.led || gym.led === true) &&
-      (filters.layoutIds.length === 0 || (gym.layoutId !== undefined && filters.layoutIds.includes(gym.layoutId))),
+      (filters.layoutIds.length === 0 || (hasSetup(gym) && filters.layoutIds.includes(gym.layoutId))),
   )
 }
 
-/** The boards at least one gym is confirmed to have, with how many gyms, most gyms first.
+/** The boards at least one gym is known to have, with how many gyms, most gyms first.
  *  A board nobody has is not offered as a filter. */
 export function boardsPresent(gyms: Gym[]): { layoutId: number; name: string; count: number }[] {
   const boards = new Map<number, { layoutId: number; name: string; count: number }>()
   for (const gym of gyms) {
-    if (gym.layoutId === undefined || gym.boardName === undefined) continue
+    if (!hasSetup(gym)) continue
     const entry = boards.get(gym.layoutId) ?? { layoutId: gym.layoutId, name: gym.boardName, count: 0 }
     entry.count += 1
     boards.set(gym.layoutId, entry)

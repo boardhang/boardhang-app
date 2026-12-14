@@ -10,7 +10,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { FilterSpecification, GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
 import { boundsOf, type LatLng } from './gymSearch'
-import { isConfirmed, type Gym } from './gymsStore'
+import { hasSetup, type Gym } from './gymsStore'
 import { loadMapLibre, MAP_STYLE_DARK, MAP_STYLE_LIGHT, type MapLibreModule } from './mapLibre'
 
 export interface MapView {
@@ -60,7 +60,7 @@ function toFeatures(gyms: Gym[]): GeoData {
     features: gyms.map((gym) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [gym.lng, gym.lat] },
-      properties: { id: gym.id, confirmed: isConfirmed(gym) },
+      properties: { id: gym.id, setup: hasSetup(gym) },
     })),
   }
 }
@@ -110,12 +110,12 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
     },
     paint: { 'text-color': '#ffffff' },
   })
-  // Hollow first, filled second: a confirmed gym draws above an unconfirmed one.
+  // Hollow first, filled second: a gym with a known board draws above one without.
   map.addLayer({
     id: 'gym-pins-hollow',
     type: 'circle',
     source: SOURCE,
-    filter: ['all', ['!', ['has', 'point_count']], ['!', ['get', 'confirmed']]],
+    filter: ['all', ['!', ['has', 'point_count']], ['!', ['get', 'setup']]],
     paint: {
       'circle-color': '#ffffff',
       'circle-radius': 6,
@@ -127,7 +127,7 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
     id: 'gym-pins-filled',
     type: 'circle',
     source: SOURCE,
-    filter: ['all', ['!', ['has', 'point_count']], ['get', 'confirmed']],
+    filter: ['all', ['!', ['has', 'point_count']], ['get', 'setup']],
     paint: {
       'circle-color': BRAND,
       'circle-radius': 7,

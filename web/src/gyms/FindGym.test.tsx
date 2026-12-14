@@ -63,6 +63,10 @@ vi.mock('./mapLibre', () => ({
   MAP_STYLE_DARK: 'dark-style',
 }))
 
+// No Supabase here: the list comes from the static file, as in a build with no credentials.
+// The live read, the saved copy and the fallbacks are covered in gymsStore.test.ts.
+vi.mock('../supabase/client', () => ({ supabase: null, isConfigured: false }))
+
 // ── The gym list ───────────────────────────────────────────────────────────────────────
 const KLATTER: Gym = { id: 'gym-0001', name: 'Klättercentret', city: 'Stockholm', country: 'Sweden', lat: 59.299, lng: 17.991, led: true }
 const KARBIN: Gym = {
@@ -101,6 +105,20 @@ const FILLER: Gym[] = Array.from({ length: 25 }, (_, i) => ({
   lng: 151.2,
 }))
 const GYMS = [KLATTER, KARBIN, IKSU, OSLO, SCHOOL, ...FILLER]
+// A setup a climber reported: the board is known, and it is not the admin's word.
+const REPORTED: Gym = {
+  id: 'gym-0006',
+  name: 'Klatreverket',
+  city: 'Oslo',
+  country: 'Norway',
+  lat: 59.95,
+  lng: 10.78,
+  state: 'reported',
+  layoutId: 3,
+  angle: 40,
+  boardName: 'MoonBoard 2024',
+  holdSets: [5, 6],
+}
 
 function respondWith(make: () => Promise<Response> | Response) {
   const fetchMock = vi.fn(async () => make())
@@ -279,13 +297,13 @@ describe('filters', () => {
 })
 
 describe('the map', () => {
-  it('gets one source with a feature per gym, each marked confirmed or not', async () => {
+  it('gets one source with a feature per gym, each marked as having a setup or not', async () => {
     const { map } = await open()
     const features = map.sources.get('gyms')!.data.features
     expect(features).toHaveLength(GYMS.length)
-    const confirmed = Object.fromEntries(features.map((f) => [f.properties.id, f.properties.confirmed]))
-    expect(confirmed['gym-0002']).toBe(true)
-    expect(confirmed['gym-0001']).toBe(false)
+    const setup = Object.fromEntries(features.map((f) => [f.properties.id, f.properties.setup]))
+    expect(setup['gym-0002']).toBe(true)
+    expect(setup['gym-0001']).toBe(false)
     expect([...map.layers.keys()]).toEqual(
       expect.arrayContaining(['gym-clusters', 'gym-pins-hollow', 'gym-pins-filled', 'gym-selected']),
     )
@@ -369,6 +387,45 @@ describe('the map', () => {
     // The flight's own move-end is not the user's: the picked card stays first.
     moveTo(map, 63.8, 20.3, false)
     expect(cardNames()[0]).toBe('The School Room')
+  })
+})
+
+describe('a gym a climber reported', () => {
+  const filter = (name: RegExp) => within(screen.getByRole('group', { name: 'Filters' })).getByRole('button', { name })
+  beforeEach(() => {
+    respondWith(() => json([...GYMS, REPORTED]))
+  })
+
+  it('says so on its card, next to the board', async () => {
+    await open()
+    expect(card(REPORTED)).toHaveAccessibleName('Klatreverket, Oslo, Norway. MoonBoard 2024 · 40°. Reported by a climber')
+    expect(card(REPORTED)).toHaveTextContent('MoonBoard 2024 · 40°')
+    expect(card(REPORTED)).toHaveTextContent('Reported by a climber')
+    expect(card(KARBIN)).not.toHaveTextContent('Reported by a climber')
+  })
+
+  it('has a filled pin', async () => {
+    const { map } = await open()
+    const feature = map.sources.get('gyms')!.data.features.find((f) => f.properties.id === REPORTED.id)
+    expect(feature?.properties.setup).toBe(true)
+  })
+
+  it('counts under its board filter and passes it', async () => {
+    await open()
+    expect(filter(/MoonBoard 2024/)).toHaveTextContent('MoonBoard 2024 2')
+    fireEvent.click(filter(/MoonBoard 2024/))
+    expect(cardNames().sort()).toEqual(['Karbin', 'Klatreverket'])
+  })
+
+  it('has a sheet with the setup, "Reported by a climber" and "Open this board"', async () => {
+    await open()
+    fireEvent.click(card(REPORTED))
+    const sheet = await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(sheet).toHaveTextContent('MoonBoard 2024')
+    expect(sheet).toHaveTextContent('Set at 40°')
+    expect(sheet).toHaveTextContent('Hold sets: Hold Set D, Hold Set E')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(within(sheet).getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
   })
 })
 

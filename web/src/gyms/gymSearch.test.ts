@@ -82,11 +82,21 @@ describe('filters', () => {
     expect(ids(true, [])).toEqual(['gym-0001', 'gym-0002'])
   })
 
-  it('keeps only gyms confirmed to have one of the chosen boards', () => {
+  it('keeps only gyms known to have one of the chosen boards', () => {
     expect(ids(false, [3])).toEqual(['gym-0002', 'gym-0003'])
     expect(ids(false, [3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
-    // An unconfirmed gym has no known board, so a board filter never shows it.
+    // A gym with no setup has no known board, so a board filter never shows it.
     expect(ids(false, [2])).toEqual([])
+  })
+
+  it('counts a gym a climber reported like a confirmed one', () => {
+    const reported: Gym = { ...board(GYMS[4], 5, 'MoonBoard Masters 2019'), state: 'reported' }
+    const list = [...LIST.slice(0, 4), reported]
+    expect(filterGyms(list, { led: false, layoutIds: [5] }).map((g) => g.id)).toEqual(['gym-0004', 'gym-0005'])
+    expect(boardsPresent(list)).toEqual([
+      { layoutId: 3, name: 'MoonBoard 2024', count: 2 },
+      { layoutId: 5, name: 'MoonBoard Masters 2019', count: 2 },
+    ])
   })
 
   it('combines LED and board', () => {

@@ -7,7 +7,7 @@ import { ExternalLink } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
-import { isConfirmed, type Gym } from './gymsStore'
+import { gymHoldSetNames, hasSetup, isReported, type Gym } from './gymsStore'
 
 export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => void }) {
   return (
@@ -25,7 +25,7 @@ export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => voi
 
 function GymSheetBody({ gym }: { gym: Gym }) {
   const navigate = useNavigate()
-  const confirmed = isConfirmed(gym)
+  const holdSets = gymHoldSetNames(gym)
 
   return (
     <div className="space-y-4 overflow-y-auto px-4 pt-2 pb-6">
@@ -36,12 +36,16 @@ function GymSheetBody({ gym }: { gym: Gym }) {
         </DrawerDescription>
       </div>
 
-      {confirmed ? (
+      {hasSetup(gym) ? (
         <div className="space-y-3">
           <div className="rounded-xl border p-3">
             <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Board</p>
             <p className="mt-1 font-medium">{gym.boardName}</p>
             <p className="text-sm text-muted-foreground">Set at {gym.angle}°</p>
+            {holdSets.length > 0 && (
+              <p className="mt-1 text-sm text-muted-foreground">Hold sets: {holdSets.join(', ')}</p>
+            )}
+            {isReported(gym) && <p className="mt-2 text-sm font-medium">Reported by a climber</p>}
           </div>
           <Button
             className="w-full"
