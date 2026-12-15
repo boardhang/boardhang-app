@@ -175,12 +175,13 @@ describe('the list pages', () => {
     expect((await gym('lone-gym', 'umea')).meta.robots).toEqual(NOINDEX)
   })
 
-  it('a country and the front page count reported and confirmed gyms together', async () => {
+  it('a country counts reported and confirmed gyms together; the front page lists it under its continent', async () => {
     const params = Promise.resolve({ country: 'sweden' })
     const country = text(renderToStaticMarkup(await countryPage.default({ params })))
     expect(country).toContain('Board known for 5 so far.')
     const front = text(renderToStaticMarkup(frontPage.default()))
-    expect(front).toContain('6 gyms · board known for 5')
+    // The front page lists each country under its continent, with its number of gyms.
+    expect(front).toContain('Europe 6 gyms Sweden 6')
   })
 
   it('the sitemap holds the two confirmed gym pages and no other gym page', () => {

@@ -455,6 +455,10 @@ of the last pull, publish and deploy.
   first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
   app's map: a city or country page is indexable only when it lists a gym, and most have
   none with a known board yet.
+- The front page lists every country as a plain link with its number of gyms, grouped by
+  continent and largest first, so the page stays short and every country page is one link
+  from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
+  not name is shown under "Elsewhere", and `continents.test.ts` fails until it is added.
 - Links into the app follow what the app shows. A gym with a known board links to itself
   on the app's map, and a city or country to the region of its gyms with a known board
   (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
