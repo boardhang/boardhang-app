@@ -745,5 +745,6 @@
 {"id": "gym-0756", "name": "Rocky Climb Moon", "city": "Rockhampton", "country": "Australia", "lat": -23.3750142, "lng": 150.5090838, "led": true},
 {"id": "gym-0757", "name": "BALVANIJA MOONBOARD", "city": "Ljubljana", "country": "Slovenia", "lat": 46.0682733, "lng": 14.5194972, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
 {"id": "gym-0758", "name": "Palpa Roca", "city": "Castelló de la Plana", "country": "Spain", "lat": 39.9755458, "lng": -0.0687896, "layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016"},
-{"id": "gym-0759", "name": "Gaia Boulderhalle", "city": "Marburg", "country": "Germany", "lat": 50.8426883, "lng": 8.769063, "layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"}
+{"id": "gym-0759", "name": "Gaia Boulderhalle", "city": "Marburg", "country": "Germany", "lat": 50.8426883, "lng": 8.769063, "layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"},
+{"id": "gym-0760", "name": "Västerviks Klättercenter", "city": "Västervik", "country": "Sweden", "lat": 57.7606201, "lng": 16.6181379, "layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"}
 ]

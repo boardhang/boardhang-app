@@ -24,8 +24,14 @@ export const PHOTO_TYPES = ['.jpg', '.jpeg', '.png', '.webp', '.avif']
 export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
   // Palpa Roca, Castelló de la Plana
   'gym-0758': [{ file: 'board.jpg', alt: 'The MoonBoard at Palpa Roca, beside the gym’s spray wall' }],
+  // blöckle Moonboard, Ravensburg
+  'gym-0347': [{ file: 'board.jpg', alt: 'The MoonBoard at blöckle, seen from the front' }],
+  // Stuntwerk Senden
+  'gym-0651': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Stuntwerk Senden, seen from the side' }],
   // Gaia Boulderhalle, Marburg
   'gym-0759': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Gaia Boulderhalle, seen from the front' }],
+  // Västerviks Klättercenter
+  'gym-0760': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Västerviks Klättercenter' }],
 }
 
 export interface ShownPhoto {
