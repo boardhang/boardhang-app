@@ -65,43 +65,35 @@ describe('searchGyms', () => {
 describe('filters', () => {
   const board = (g: Gym, layoutId: number, boardName: string): Gym => ({ ...g, layoutId, angle: 40, boardName })
   const LIST: Gym[] = [
-    { ...GYMS[0], led: true },
-    board({ ...GYMS[1], led: true }, 3, 'MoonBoard 2024'),
-    board({ ...GYMS[2], led: false }, 3, 'MoonBoard 2024'),
+    GYMS[0],
+    board(GYMS[1], 3, 'MoonBoard 2024'),
+    board(GYMS[2], 3, 'MoonBoard 2024'),
     board(GYMS[3], 5, 'MoonBoard Masters 2019'),
     GYMS[4],
   ]
-  const ids = (led: boolean, layoutIds: number[]) => filterGyms(LIST, { led, layoutIds }).map((g) => g.id)
+  const ids = (layoutIds: number[]) => filterGyms(LIST, { layoutIds }).map((g) => g.id)
 
   it('passes everything with no filter on', () => {
     expect(hasFilters(NO_FILTERS)).toBe(false)
+    expect(hasFilters({ layoutIds: [3] })).toBe(true)
     expect(filterGyms(LIST, NO_FILTERS)).toBe(LIST)
   })
 
-  it('keeps only gyms the list says have LED lights', () => {
-    expect(ids(true, [])).toEqual(['gym-0001', 'gym-0002'])
-  })
-
   it('keeps only gyms known to have one of the chosen boards', () => {
-    expect(ids(false, [3])).toEqual(['gym-0002', 'gym-0003'])
-    expect(ids(false, [3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
+    expect(ids([3])).toEqual(['gym-0002', 'gym-0003'])
+    expect(ids([3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
     // A gym with no setup has no known board, so a board filter never shows it.
-    expect(ids(false, [2])).toEqual([])
+    expect(ids([2])).toEqual([])
   })
 
   it('counts a gym a climber reported like a confirmed one', () => {
     const reported: Gym = { ...board(GYMS[4], 5, 'MoonBoard Masters 2019'), state: 'reported' }
     const list = [...LIST.slice(0, 4), reported]
-    expect(filterGyms(list, { led: false, layoutIds: [5] }).map((g) => g.id)).toEqual(['gym-0004', 'gym-0005'])
+    expect(filterGyms(list, { layoutIds: [5] }).map((g) => g.id)).toEqual(['gym-0004', 'gym-0005'])
     expect(boardsPresent(list)).toEqual([
       { layoutId: 3, name: 'MoonBoard 2024', count: 2 },
       { layoutId: 5, name: 'MoonBoard Masters 2019', count: 2 },
     ])
-  })
-
-  it('combines LED and board', () => {
-    expect(ids(true, [3])).toEqual(['gym-0002'])
-    expect(ids(true, [5])).toEqual([])
   })
 
   it('offers only the boards some gym has, most gyms first', () => {

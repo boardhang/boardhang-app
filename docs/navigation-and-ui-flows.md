@@ -209,7 +209,7 @@ manage boards. It renders nothing while no board is added.
   button and a "Find a gym with a MoonBoard" link, and the scan row. With a board added,
   `/boards` redirects to `/`.
 
-**Find a gym (`web/src/gyms/`, `/boards/find`).** A map of gyms with a MoonBoard, a search
+**Find a gym (`web/src/gyms/`, `/boards/find`).** A map of gyms whose MoonBoard is known, a search
 box, a strip of gym cards and "Near me". It has no `beforeLoad`, so it renders with no board
 added and signed out, and it keeps the shell's header and bottom bar. The data, the map
 library and the offline behaviour are in [gym-directory.md](gym-directory.md#the-app-find-a-gym);

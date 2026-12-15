@@ -20,6 +20,9 @@ export interface MapView {
 
 export interface GymMapHandle {
   flyTo(at: LatLng, zoom: number): void
+  /** Centre on a gym at the zoom the map has. If its pin is inside a cluster there, zoom in
+   *  just far enough for the pin to stand on its own. */
+  showGym(gym: Gym): void
   /** Show all of these points; a single point is centred at `maxZoom`. */
   fitTo(points: LatLng[], maxZoom: number): void
 }
@@ -165,6 +168,49 @@ function selectedFilter(selectedId: string | null): FilterSpecification {
   return ['all', ['!', ['has', 'point_count']], ['==', ['get', 'id'], selectedId ?? '']]
 }
 
+/**
+ * The zoom at which this gym's pin stops being part of a cluster, or null when it is not in
+ * one (or its cluster is not in the tiles loaded now).
+ */
+async function zoomToUncluster(map: MapLibreMap, gymId: string): Promise<number | null> {
+  const source = map.getSource(SOURCE) as GeoJSONSource | undefined
+  if (!source) return null
+  try {
+    const holds = async (clusterId: number) =>
+      (await source.getClusterLeaves(clusterId, Infinity, 0)).some((leaf) => leaf.properties?.id === gymId)
+    const seen = new Set<number>()
+    let clusterId: number | null = null
+    for (const feature of map.querySourceFeatures(SOURCE, { filter: ['has', 'point_count'] })) {
+      const id = feature.properties?.cluster_id as number | undefined
+      if (id === undefined || seen.has(id)) continue
+      seen.add(id)
+      if (await holds(id)) {
+        clusterId = id
+        break
+      }
+    }
+    if (clusterId === null) return null
+    // Walk down: the cluster may split into smaller clusters that still hold the gym.
+    for (;;) {
+      const zoom = await source.getClusterExpansionZoom(clusterId)
+      const children = await source.getClusterChildren(clusterId)
+      if (children.some((child) => child.properties?.id === gymId)) return zoom
+      let next: number | null = null
+      for (const child of children) {
+        const id = child.properties?.cluster_id as number | undefined
+        if (id !== undefined && (await holds(id))) {
+          next = id
+          break
+        }
+      }
+      if (next === null) return zoom
+      clusterId = next
+    }
+  } catch {
+    return null
+  }
+}
+
 export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMoveEnd, onFailed }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -173,6 +219,8 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
   const [failed, setFailed] = useState(false)
 
   // The latest props, for handlers and for redrawing after a style change.
+  // Which showGym call is the newest: an older one must not move the map after it.
+  const showTurn = useRef(0)
   const latest = useRef({ gyms, selectedId, me, onSelect, onMoveEnd, onFailed })
   latest.current = { gyms, selectedId, me, onSelect, onMoveEnd, onFailed }
   const firstView = useRef(initialView)
@@ -288,6 +336,26 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
   useImperativeHandle(ref, () => ({
     flyTo(at, zoom) {
       mapRef.current?.flyTo({ center: [at.lng, at.lat], zoom, duration: 700 })
+    },
+    showGym(gym) {
+      const map = mapRef.current
+      if (!map) return
+      const turn = ++showTurn.current
+      const center: [number, number] = [gym.lng, gym.lat]
+      const mine = () => turn === showTurn.current && mapRef.current === map
+      void zoomToUncluster(map, gym.id).then((zoom) => {
+        if (!mine()) return
+        map.easeTo({ center, ...(zoom !== null && zoom > map.getZoom() ? { zoom } : {}), duration: 500 })
+        // The gym may have been outside the loaded tiles, so its cluster was not known:
+        // look once more where the map has come to rest.
+        if (zoom !== null) return
+        void map.once('idle').then(() => {
+          if (!mine()) return
+          void zoomToUncluster(map, gym.id).then((later) => {
+            if (mine() && later !== null && later > map.getZoom()) map.easeTo({ center, zoom: later, duration: 500 })
+          })
+        })
+      })
     },
     fitTo(points, maxZoom) {
       const map = mapRef.current

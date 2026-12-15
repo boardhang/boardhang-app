@@ -506,18 +506,26 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   a failed load. With no list from any of the three steps the page shows a retry button.
 - A row whose board this version of the app lacks is shown as a gym with no known setup. A
   hold-set id the board lacks is left out.
+- **Only gyms with a known board are on the page.** A gym with no setup, reported or
+  confirmed, has no pin and no card, and search and "Near me" do not find it. It stays in
+  the list for the add-board flow's gym picker, and a link with its id (`?gym=`) still
+  opens its sheet.
 - **The cards** are the 20 gyms nearest the middle of the map, re-sorted each time the map
   stops moving (not while a finger is on the strip). A search matches gym name, city and
   country without case or accents; it shows every match, narrows the pins and fits the map
   to them. The cards are the keyboard and screen-reader route to every gym, because the
   pins are canvas. A reported gym's card says "Reported by a climber" under its board.
-- **Filters** sit under the search box: "LED lights" (the list's `led` flag) and one per
-  board that at least one gym is known to have, reported or confirmed, with its count. A
-  board filter leaves only gyms with a setup. Filters narrow the pins and the cards and
+- **Scrolling the cards moves the map.** When the user scrolls the strip and it comes to
+  rest, the card in the middle is marked, with its pin, and the map centres on it at the
+  zoom it has. If the pin is inside a cluster, the map zooms in just far enough for it to
+  stand alone. These moves do not re-sort the cards. A pin the user picks stays marked,
+  and its card first, after its sheet closes, until the user moves the map.
+- **Filters** sit under the search box: one per board that at least one gym has, with its
+  count ("MoonBoard 2019", without "Masters"). They narrow the pins and the cards and
   combine with each other and with the search.
 - **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
-  clustered GeoJSON source, hollow and filled circle layers (filled for a gym with a
-  setup), a ring on the selected gym. The style follows the app theme. `mapLibre.ts` is the
+  clustered GeoJSON source, a filled circle for a gym with a setup (the hollow layer for
+  one without is unused on this page), a ring on the selected gym. The style follows the app theme. `mapLibre.ts` is the
   only import of the library and it is dynamic. The build names its chunk, stylesheet and
   worker `maplibre-gl-*`; those are kept out of the service worker's precache
   (`globIgnores`) and nothing caches them at runtime. Tiles are never cached either: the

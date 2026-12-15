@@ -32,27 +32,21 @@ export function searchGyms(gyms: Gym[], query: string): Gym[] {
 
 /** The filters above the map. Empty `layoutIds` means any board. */
 export interface GymFilters {
-  /** Only gyms the public list says have LED lights. */
-  led: boolean
   /** Only gyms known to have one of these boards, reported or confirmed. */
   layoutIds: number[]
 }
 
-export const NO_FILTERS: GymFilters = { led: false, layoutIds: [] }
+export const NO_FILTERS: GymFilters = { layoutIds: [] }
 
 export function hasFilters(filters: GymFilters): boolean {
-  return filters.led || filters.layoutIds.length > 0
+  return filters.layoutIds.length > 0
 }
 
-/** Gyms that pass every filter that is on. A board filter leaves only gyms with a setup,
+/** Gyms that pass the filter when it is on. A board filter leaves only gyms with a setup,
  *  reported or confirmed: any other gym has no known board to match. */
 export function filterGyms(gyms: Gym[], filters: GymFilters): Gym[] {
   if (!hasFilters(filters)) return gyms
-  return gyms.filter(
-    (gym) =>
-      (!filters.led || gym.led === true) &&
-      (filters.layoutIds.length === 0 || (hasSetup(gym) && filters.layoutIds.includes(gym.layoutId))),
-  )
+  return gyms.filter((gym) => hasSetup(gym) && filters.layoutIds.includes(gym.layoutId))
 }
 
 /** The boards at least one gym is known to have, with how many gyms, most gyms first.

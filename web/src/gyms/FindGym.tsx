@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useRouter, useRouterState, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, Lightbulb, LocateFixed, Search, WifiOff } from 'lucide-react'
+import { ArrowLeft, LocateFixed, Search, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -48,6 +48,10 @@ const DEFAULT_VIEW: MapView = { center: { lat: 50, lng: 10 }, zoom: 3.3 }
 const GYM_ZOOM = 13
 const REGION_ZOOM = 10
 const NEAR_ME_ZOOM = 9
+/** A scroll of the strip counts as the user's for this long after they last touched it. */
+const STRIP_TOUCH_MS = 3000
+/** The strip has stopped scrolling when it has been still this long. */
+const SCROLL_SETTLE_MS = 140
 /** Beyond this, "Near me" shows the user and the nearest gym together. */
 const FAR_KM = 200
 
@@ -60,20 +64,15 @@ function statusLabel(gym: Gym): string {
   return isReported(gym) ? `${statusText(gym)}. ${REPORTED_BY_CLIMBER}` : statusText(gym)
 }
 
+/** A board's name on a filter pill: "MoonBoard Masters 2019" is "MoonBoard 2019" there. */
+function pillName(name: string): string {
+  return name.replace(' Masters', '')
+}
+
 function StatusLine({ gym }: { gym: Gym }) {
-  const known = hasSetup(gym)
   return (
     <>
-      <span className={cn('flex items-center gap-1.5 text-sm', !known && 'text-muted-foreground')}>
-        <span
-          aria-hidden
-          className={cn(
-            'size-2.5 shrink-0 rounded-full',
-            known ? 'bg-[#3b82f6]' : 'box-border border-2 border-[#3b82f6]',
-          )}
-        />
-        <span className="truncate">{statusText(gym)}</span>
-      </span>
+      <span className={cn('block truncate text-sm', !hasSetup(gym) && 'text-muted-foreground')}>{statusText(gym)}</span>
       {isReported(gym) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED_BY_CLIMBER}</span>}
     </>
   )
@@ -132,8 +131,13 @@ export function FindGym() {
   }, [loaded])
   const origin = center ?? initialView.center
 
+  // The map is of gyms whose board is known (reported or confirmed). A gym without one
+  // stays in the list for the add-board flow's picker, and a link with its id still opens
+  // its sheet; it has no pin and no card.
+  const shown = useMemo(() => gyms.filter(hasSetup), [gyms])
+
   const [filters, setFilters] = useState<GymFilters>(NO_FILTERS)
-  const boards = useMemo(() => boardsPresent(gyms), [gyms])
+  const boards = useMemo(() => boardsPresent(shown), [shown])
   const filtering = hasFilters(filters)
   const toggleBoard = (layoutId: number) =>
     setFilters((f) => ({
@@ -144,7 +148,7 @@ export function FindGym() {
     }))
 
   // What the pins and the cards show: the gyms that pass the filters and match the search.
-  const matches = useMemo(() => searchGyms(filterGyms(gyms, filters), query), [gyms, filters, query])
+  const matches = useMemo(() => searchGyms(filterGyms(shown, filters), query), [shown, filters, query])
   const searching = query.trim() !== ''
 
   const cards = useMemo(() => {
@@ -159,7 +163,10 @@ export function FindGym() {
 
   // A search moves the map to its matches.
   useEffect(() => {
-    if (searching && matches.length > 0) mapRef.current?.fitTo(matches, GYM_ZOOM - 1)
+    if (searching && matches.length > 0) {
+      movedByStrip.current = false
+      mapRef.current?.fitTo(matches, GYM_ZOOM - 1)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, loaded])
 
@@ -207,19 +214,71 @@ export function FindGym() {
     })
   }, [selected])
 
+  // ── Scrolling the cards moves the map ───────────────────────────────────────
+  // When the user scrolls the strip and it comes to rest, the map centres on the card in
+  // the middle and marks its pin. Only the user's own scrolls count: the strip also
+  // scrolls when a sheet opens and when the cards are re-sorted.
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const stripTouchedAt = useRef(0)
+  const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // The map is where a strip scroll put it (one move, or two when it also zooms in): those
+  // moves must not re-sort the cards the user is scrolling through. Any other move ends it.
+  const movedByStrip = useRef(false)
+  const touchStrip = () => {
+    stripTouchedAt.current = Date.now()
+  }
+  useEffect(() => () => clearTimeout(scrollTimer.current), [])
+
+  const focusMiddleCard = () => {
+    const el = strip.current
+    // With a sheet open the map belongs to that gym: the strip scrolls its card into view.
+    if (!el || selected) return
+    const middle = el.getBoundingClientRect().left + el.clientWidth / 2
+    let best: { id: string; off: number } | null = null
+    for (const card of el.querySelectorAll<HTMLElement>('[data-gym]')) {
+      const box = card.getBoundingClientRect()
+      const off = Math.abs(box.left + box.width / 2 - middle)
+      if (!best || off < best.off) best = { id: card.dataset.gym ?? '', off }
+    }
+    const gym = best && matches.find((g) => g.id === best.id)
+    if (!gym || gym.id === focusId) return
+    setFocusId(gym.id)
+    movedByStrip.current = true
+    mapRef.current?.showGym(gym)
+  }
+
+  const onStripScroll = () => {
+    if (!showMap || Date.now() - stripTouchedAt.current > STRIP_TOUCH_MS) return
+    stripTouchedAt.current = Date.now()
+    clearTimeout(scrollTimer.current)
+    scrollTimer.current = setTimeout(focusMiddleCard, SCROLL_SETTLE_MS)
+  }
+
   const pickCard = (gym: Gym) => {
+    setFocusId(gym.id)
     setPinnedId(gym.id)
+    movedByStrip.current = false
     mapRef.current?.flyTo(gym, GYM_ZOOM)
     openSheet(gym)
   }
 
   const pickPin = (id: string) => {
     const gym = gyms.find((g) => g.id === id)
-    if (gym) openSheet(gym)
+    if (!gym) return
+    // The pin stays the marked one, and its card first, after the sheet closes.
+    setFocusId(gym.id)
+    setPinnedId(gym.id)
+    openSheet(gym)
   }
 
   const onMoveEnd = (at: LatLng, byUser: boolean) => {
-    if (byUser) setPinnedId(null)
+    if (byUser) {
+      setPinnedId(null)
+      setFocusId(null)
+      movedByStrip.current = false
+    } else if (movedByStrip.current) {
+      return
+    }
     // Re-sorting under a finger that is scrolling the strip would move the cards away, so
     // the new centre waits until the strip is let go.
     if (stripInUse.current) heldCenter.current = at
@@ -231,7 +290,9 @@ export function FindGym() {
     setMe(at)
     setCenter(at)
     setPinnedId(null)
-    const [nearest] = nearestGyms(gyms, at, 1)
+    setFocusId(null)
+    movedByStrip.current = false
+    const [nearest] = nearestGyms(shown, at, 1)
     if (nearest && distanceKm(at, nearest) > FAR_KM) mapRef.current?.fitTo([at, nearest], REGION_ZOOM)
     else mapRef.current?.flyTo(at, NEAR_ME_ZOOM)
   })
@@ -246,7 +307,7 @@ export function FindGym() {
           <GymMap
             ref={mapRef}
             gyms={matches}
-            selectedId={selected?.id ?? null}
+            selectedId={selected?.id ?? focusId}
             me={me}
             initialView={initialView}
             onSelect={pickPin}
@@ -256,7 +317,7 @@ export function FindGym() {
         </div>
       )}
 
-      {/* Top: back, search, legend, Near me. */}
+      {/* Top: back, search, Near me. */}
       <div className={cn('z-10 space-y-2', showMap && 'pointer-events-none absolute inset-x-0 top-0 p-3')}>
         <div className="pointer-events-auto flex items-center gap-2">
           <Button variant="secondary" size="icon" aria-label="Back" className="shrink-0 shadow" onClick={goBack}>
@@ -276,16 +337,7 @@ export function FindGym() {
             />
           </div>
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-background/90 px-3 py-1 text-xs shadow">
-            <span className="flex items-center gap-1.5">
-              <span aria-hidden className="size-2.5 rounded-full bg-[#3b82f6]" /> Board known
-            </span>
-            <span className="flex items-center gap-1.5 text-muted-foreground">
-              <span aria-hidden className="box-border size-2.5 rounded-full border-2 border-[#3b82f6]" /> Not
-              confirmed
-            </span>
-          </div>
+        <div className="flex items-center justify-end gap-2">
           {showMap && (
             <Button
               variant="secondary"
@@ -298,19 +350,9 @@ export function FindGym() {
             </Button>
           )}
         </div>
-        {/* Filters. LED comes from the public list; a board is known only for gyms with a
-            setup (reported or confirmed), and only boards some gym has are offered. */}
+        {/* Filters: only the boards some gym has are offered. */}
         {loaded && (
           <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto" role="group" aria-label="Filters">
-            <Toggle
-              variant="outline"
-              size="sm"
-              pressed={filters.led}
-              onPressedChange={(led) => setFilters((f) => ({ ...f, led }))}
-              className="shrink-0 bg-background shadow"
-            >
-              <Lightbulb /> LED lights
-            </Toggle>
             {boards.map((board) => (
               <Toggle
                 key={board.layoutId}
@@ -320,7 +362,7 @@ export function FindGym() {
                 onPressedChange={() => toggleBoard(board.layoutId)}
                 className="shrink-0 bg-background shadow"
               >
-                {board.name} <span className="text-muted-foreground">{board.count}</span>
+                {pillName(board.name)} <span className="text-muted-foreground">{board.count}</span>
               </Toggle>
             ))}
           </div>
@@ -350,10 +392,23 @@ export function FindGym() {
       {/* The gym cards: a strip over the map, or a plain list when there is no map. */}
       <div
         ref={strip}
-        onTouchStart={holdStrip}
-        onTouchEnd={releaseStrip}
+        onScroll={onStripScroll}
+        onWheel={touchStrip}
+        onTouchMove={touchStrip}
+        onKeyDown={touchStrip}
+        onTouchStart={() => {
+          touchStrip()
+          holdStrip()
+        }}
+        onTouchEnd={() => {
+          touchStrip()
+          releaseStrip()
+        }}
         onTouchCancel={releaseStrip}
-        onMouseDown={holdStrip}
+        onMouseDown={() => {
+          touchStrip()
+          holdStrip()
+        }}
         onMouseUp={releaseStrip}
         onMouseLeave={releaseStrip}
         className={cn(
@@ -395,7 +450,7 @@ export function FindGym() {
             className={cn(
               'rounded-xl border bg-background p-3 text-left shadow outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
               showMap ? 'w-60 shrink-0 snap-center' : 'w-full',
-              gym.id === selected?.id && 'ring-2 ring-foreground',
+              gym.id === (selected?.id ?? focusId) && 'ring-2 ring-foreground',
             )}
           >
             <span className="flex items-baseline justify-between gap-2">
