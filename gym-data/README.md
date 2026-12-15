@@ -30,7 +30,8 @@ Gym names, positions and the `led` flag were copied once from a public list of M
 locations as it stood in May 2026. Home boards on that list were left out. Nothing refreshes it.
 
 A few ids are missing from the sequence: twelve entries that were the same gym as another
-entry were taken out before the list was first published. Those ids are not reused either.
+entry were taken out before the list was first published, and `gym-0548` ("Moon board",
+Alicante) was taken out later because it was not a gym. Those ids are not reused either.
 
 The `city` and `country` fields were looked up from each gym's position with
 [Photon](https://photon.komoot.io), which serves OpenStreetMap data. They are
