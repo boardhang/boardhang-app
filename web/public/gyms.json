@@ -629,7 +629,7 @@
 {"id": "gym-0636", "name": "Madras board", "city": "Chennai", "country": "India", "lat": 12.9691248, "lng": 80.2617669, "led": true},
 {"id": "gym-0637", "name": "Hall9", "city": "Vilvoorde", "country": "Belgium", "lat": 50.926454, "lng": 4.4258375, "led": true, "layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"},
 {"id": "gym-0639", "name": "Bloc Dublin", "city": "Dublin", "country": "Ireland", "lat": 53.3185426, "lng": -6.3456286, "led": true},
-{"id": "gym-0640", "name": "Klätterhuset Luleå", "city": "Luleå", "country": "Sweden", "lat": 65.6036398, "lng": 22.1386911, "led": true},
+{"id": "gym-0640", "name": "Klätterhuset Luleå", "city": "Luleå", "country": "Sweden", "lat": 65.6036398, "lng": 22.1386911, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
 {"id": "gym-0641", "name": "Antrebloc", "city": "Villejuif", "country": "France", "lat": 48.8040901, "lng": 2.3653312, "led": true, "layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016"},
 {"id": "gym-0642", "name": "Vertex Bouldering", "city": "Iloilo City", "country": "Philippines", "lat": 10.7069075, "lng": 122.547782, "led": true},
 {"id": "gym-0643", "name": "Southern Stone", "city": "Lafayette", "country": "United States", "lat": 30.1862645, "lng": -92.064216, "led": true},
