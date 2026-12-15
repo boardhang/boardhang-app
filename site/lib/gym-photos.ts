@@ -34,7 +34,7 @@ export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
   // Stuntwerk Senden
   'gym-0651': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Stuntwerk Senden, seen from the side' }],
   // urban apes Lübeck
-  'gym-0710': [{ file: 'board.jpg', alt: 'The MoonBoard at urban apes Lübeck, seen from the front' }],
+  'gym-0710': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2017 at urban apes Lübeck, seen from the front' }],
   // Gaia Boulderhalle, Marburg
   'gym-0759': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Gaia Boulderhalle, seen from the front' }],
   // Västerviks Klättercenter

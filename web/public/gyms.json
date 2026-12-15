@@ -699,7 +699,7 @@
 {"id": "gym-0707", "name": "MoonBoard Left", "city": "Hangzhou", "country": "China", "lat": 30.2741499, "lng": 120.15515, "led": true},
 {"id": "gym-0708", "name": "_dam_", "city": "Catamarca", "country": "Argentina", "lat": -28.4833298, "lng": -65.98332979999999, "led": true},
 {"id": "gym-0709", "name": "The West Climbing Center", "city": "Peniche", "country": "Portugal", "lat": 39.3643407, "lng": -9.3745488, "led": true, "layoutId": 3, "angle": 25, "boardName": "MoonBoard 2024"},
-{"id": "gym-0710", "name": "urban apes Lübeck", "city": "Lübeck", "country": "Germany", "lat": 53.84966989999999, "lng": 10.6761155, "led": true},
+{"id": "gym-0710", "name": "urban apes Lübeck", "city": "Lübeck", "country": "Germany", "lat": 53.84966989999999, "lng": 10.6761155, "led": true, "layoutId": 4, "angle": 40, "boardName": "MoonBoard Masters 2017"},
 {"id": "gym-0711", "name": "The Lab Climbing", "city": "Boulder", "country": "United States", "lat": 40.0166469, "lng": -105.2246372, "led": true},
 {"id": "gym-0712", "name": "Broomhill Climbing Works", "city": "Sheffield", "country": "United Kingdom", "lat": 53.3766167, "lng": -1.5018419, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
 {"id": "gym-0713", "name": "Limassol Climbing Club", "city": "Limassol", "country": "Cyprus", "lat": 34.6912057, "lng": 33.0574943, "led": true},
