@@ -21,7 +21,10 @@ export const PHOTO_TYPES = ['.jpg', '.jpeg', '.png', '.webp', '.avif']
 
 /** Gym id to its photos, in the order they are shown. The first is the gym's picture in a
  *  list of gyms. */
-export const GYM_PHOTOS: Record<string, GymPhoto[]> = {}
+export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
+  // Palpa Roca, Castelló de la Plana
+  'gym-0758': [{ file: 'board.jpg', alt: 'The MoonBoard at Palpa Roca, beside the gym’s spray wall' }],
+}
 
 export interface ShownPhoto {
   src: string
