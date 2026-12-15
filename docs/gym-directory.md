@@ -568,8 +568,10 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
 - **When two setups match.** The same board and angle, and hold sets that do not
   contradict: they are compared as sets, and only when both sides know them.
 - **The gym step of the add flow** (`AddBoardSetup.tsx`, `GymPicker.tsx`). Step 2 has an
-  optional row, "Is this board at a gym?", that opens a search over the gym list. Only a
-  gym on the list can be chosen. The row is hidden when the list cannot be loaded. On "Add
+  optional row, "Is this board at a gym?", that opens a search over the gym list, as a list
+  or on a map of every gym (a tapped pin shows a card with "Choose"; no position is asked
+  for, and the map loads only when that view is opened). Only a gym on the list can be
+  chosen. The row is hidden when the list cannot be loaded. On "Add
   board" the board is added on the device first, exactly as with no gym chosen, and then,
   without being waited for:
   - a gym with no listed setup gets a report of the climber's setup;

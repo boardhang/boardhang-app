@@ -39,10 +39,11 @@ export default function Privacy() {
 
       <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
       <p className="mt-3 text-[var(--muted)]">
-        The <Link href="/gyms">gym pages</Link> on this site show a small map, and the app has
-        a “Find a gym” map. On both, the map tiles are loaded from{' '}
+        The <Link href="/gyms">gym pages</Link> on this site show a small map. The app has a
+        “Find a gym” map, and a map you can use to choose your gym when you add a board. On all
+        of them, the map tiles are loaded from{' '}
         <a href="https://openfreemap.org">OpenFreeMap</a>, a third party: on this site when the
-        map scrolls into view, in the app when you open the map. Like any server your browser
+        map scrolls into view, in the app when you open a map. Like any server your browser
         fetches from, it sees your IP address and which area of the map you are looking at. We
         send it nothing else, and it sets no cookies.
       </p>

@@ -188,7 +188,8 @@ manage boards. It renders nothing while no board is added.
 - **The gym row** sits under the setup fields on step 2: "Is this board at a gym?
   (optional)". It is part of step 2, not a third step, and with no gym chosen "Add board"
   does exactly what it does without the row. "Choose a gym" opens the picker sheet
-  (`GymPicker`): a search over the gym list that starts on a prompt with no list. The sheet
+  (`GymPicker`): a search over the gym list that starts on a prompt with no list, with a
+  switch to a map of every gym. The sheet
   takes one history entry (`useHistoryBackClose`, key `gymPicker`), so Back closes it and
   stays on step 2. Focus moves to the search field when it opens and back to the row when
   it closes. A chosen gym shows in the row with its listed setup and a remove control;
