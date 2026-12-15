@@ -33,6 +33,12 @@ shell. Content pages on www would be hijacked for returning users. The apex is a
 different origin the SW cannot reach — that is the safety mechanism. **Never serve
 content routes from www.**
 
+**Local development:** the site's links into the app use `APP_URL` (`site/lib/urls.ts`),
+which is the production app. To follow them to a local app server, put
+`NEXT_PUBLIC_APP_URL=http://localhost:5173` (the port of your `web/` dev server) in
+`site/.env.development.local`. Only `next dev` reads it; a build always links to
+production.
+
 ### The split is permanent (decided 2026-07-26)
 
 Two hosts is the end state, not a staging post. The strategy doc's Phase 2 — moving
