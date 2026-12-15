@@ -146,12 +146,18 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
                 onFailed={() => setMapFailed(true)}
               />
             )}
-            <div
-              aria-live="polite"
-              className="pointer-events-none absolute inset-x-0 bottom-0 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
-            >
-              {tapped ? (
-                <div className="pointer-events-auto flex items-center gap-3 rounded-xl border bg-background p-3 shadow">
+            {/* Over the map's own controls: the hint at the top, the tapped gym's card at the
+                bottom, where the map's credit line is. */}
+            <div aria-live="polite" className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3">
+              {!tapped && !loading ? (
+                <p className="mx-auto w-fit rounded-full bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow">
+                  {searching && matches.length === 0 ? 'No gym matches.' : 'Tap a gym on the map.'}
+                </p>
+              ) : (
+                <span />
+              )}
+              {tapped && (
+                <div className="pointer-events-auto mb-[env(safe-area-inset-bottom)] flex items-center gap-3 rounded-xl border bg-background p-3 shadow">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{tapped.name}</div>
                     <div className="truncate text-xs text-muted-foreground">
@@ -165,12 +171,6 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
                     Choose
                   </Button>
                 </div>
-              ) : (
-                !loading && (
-                  <p className="mx-auto w-fit rounded-full bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow">
-                    {searching && matches.length === 0 ? 'No gym matches.' : 'Tap a gym on the map.'}
-                  </p>
-                )
               )}
             </div>
           </div>
