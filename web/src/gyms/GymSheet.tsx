@@ -69,7 +69,7 @@ function GymSheetBody({ gym }: { gym: Gym }) {
               )}
               {/* The public list's word from May 2026, so a "no" is worded as what is listed. */}
               {gym.led === true && (
-                <Badge className="mt-2">
+                <Badge variant="secondary" className="mt-2">
                   <Lightbulb /> LED lights
                 </Badge>
               )}
