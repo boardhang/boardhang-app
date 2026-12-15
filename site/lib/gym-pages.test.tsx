@@ -75,6 +75,7 @@ const countryPage = await import('@/app/gyms/[country]/page')
 const frontPage = await import('@/app/gyms/page')
 const { gymSitemapPaths } = await import('./gym-indexing')
 const { directory } = await import('./gyms')
+const { hasAppleMaps } = await import('@/components/gym-directions')
 
 const NOINDEX = { index: false, follow: true }
 
@@ -291,12 +292,14 @@ describe('photos of a gym', () => {
 })
 
 describe('directions to a gym', () => {
-  it('a listed gym links to directions to its pin in Google Maps and in Apple Maps', async () => {
+  it('a listed gym has one button, a link to Google Maps, and a chooser that also offers Apple Maps', async () => {
     for (const slug of ['confirmed-gym', 'reported-gym', 'unconfirmed-gym']) {
       const page = await gym(slug)
       expect(page.text).toContain('Get directions')
       expect(page.html).toContain('href="https://www.google.com/maps/dir/?api=1&amp;destination=59.3,18"')
       expect(page.html).toContain('href="https://maps.apple.com/?daddr=59.3,18&amp;dirflg=d"')
+      // The chooser is a dialog, closed until the button opens it on an Apple device.
+      expect(page.html).toMatch(/<dialog(?![^>]*\sopen)[^>]*aria-label="Directions to /)
     }
   })
 
@@ -304,5 +307,15 @@ describe('directions to a gym', () => {
     const page = await gym('closed-gym')
     expect(page.text).not.toContain('Get directions')
     expect(page.html).not.toContain('maps.apple.com')
+  })
+})
+
+describe('which devices are offered Apple Maps', () => {
+  it('an iPhone, an iPad and a Mac are; Android and Windows are not', () => {
+    expect(hasAppleMaps('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1')).toBe(true)
+    expect(hasAppleMaps('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) Safari/604.1')).toBe(true)
+    expect(hasAppleMaps('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15')).toBe(true)
+    expect(hasAppleMaps('Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/131.0 Mobile Safari/537.36')).toBe(false)
+    expect(hasAppleMaps('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36')).toBe(false)
   })
 })

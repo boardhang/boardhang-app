@@ -211,9 +211,11 @@ for the site as a whole:
   takes every directory page out of search engines and out of the sitemap. The same
   module decides which directory pages are indexable at all (a gym's own page only once
   it is confirmed), and `sitemap.ts` reads its entries from it.
-- **The first client component.** `site/components/gym-map.tsx` is a map that mounts when
-  it scrolls into view. It is an enhancement only: the page's facts and links are
-  server-rendered beside it, so the "readable in raw HTML" rule below still holds.
+- **Two client components.** `site/components/gym-map.tsx` is a map that mounts when
+  it scrolls into view, and `site/components/gym-directions.tsx` is the "Get directions"
+  button, a plain link that opens a chooser of map apps on an Apple device. Both are
+  enhancements only: the page's facts and links are server-rendered, so the "readable in
+  raw HTML" rule below still holds.
 - **A test runner.** `npm run test` in `site/` runs Vitest over the pure functions in
   `site/lib/`, and renders the gym directory's pages over a fixture with one gym of each
   state (`site/lib/gym-pages.test.tsx`). That the real pages build is proved by
@@ -222,8 +224,9 @@ for the site as a whole:
 ## Editorial conventions (`/guides`)
 
 - Server components only; near-zero client JS — every page must be fully readable in
-  the raw HTML response (AI crawlers do not execute JavaScript). The one client component
-  is the gym directory's map, which adds nothing the HTML does not already say.
+  the raw HTML response (AI crawlers do not execute JavaScript). The two client components
+  are the gym directory's map and its directions button, which add nothing the HTML does
+  not already say.
 - Articles are MDX (`page.mdx`) with `metadata` + canonical, an Article JSON-LD
   block, a visible "Last updated" date, and — where a FAQ exists — a FAQPage JSON-LD
   block driven by the same array as the rendered FAQ so schema and text never drift
