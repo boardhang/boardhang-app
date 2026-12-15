@@ -340,7 +340,7 @@
 {"id": "gym-0344", "name": "SICC Moonboard", "city": "Kota Kinabalu", "country": "Malaysia", "lat": 5.980408, "lng": 116.0734568, "led": false},
 {"id": "gym-0345", "name": "Rock'N'Bloc", "city": "Granada", "country": "Spain", "lat": 37.21716, "lng": -3.623567, "led": true},
 {"id": "gym-0346", "name": "Beyond Bouldering", "city": "Adelaide", "country": "Australia", "lat": -34.92046380000001, "lng": 138.620384, "led": true},
-{"id": "gym-0347", "name": "blöckle Moonboard", "city": "Ravensburg", "country": "Germany", "lat": 47.79186079999999, "lng": 9.6080275, "led": true},
+{"id": "gym-0347", "name": "Blöckle Boulderhalle", "city": "Ravensburg", "country": "Germany", "lat": 47.79186079999999, "lng": 9.6080275, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
 {"id": "gym-0348", "name": "A BLOC MOONBOARD", "city": "Brussels", "country": "Belgium", "lat": 50.8503396, "lng": 4.3517103, "led": true, "layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016"},
 {"id": "gym-0349", "name": "Totally Stoked! - Awesome Walls Stoke", "city": "Stoke-on-Trent", "country": "United Kingdom", "lat": 52.98182990000001, "lng": -2.1149566, "led": true},
 {"id": "gym-0350", "name": "Boulder Corp", "city": "Cancún", "country": "Mexico", "lat": 21.1305471, "lng": -86.860124, "led": true},
