@@ -66,9 +66,29 @@ export function Status({ gym }: { gym: Gym }) {
   )
 }
 
+/** The gyms whose board is known come first; the rest follow under their own label, so a
+ *  page leads with what a climber can rely on. */
 export function GymList({ gyms }: { gyms: Gym[] }) {
+  const known = gyms.filter(boardKnown)
+  const unknown = gyms.filter((gym) => !boardKnown(gym))
+  if (known.length === 0 || unknown.length === 0) return <GymRows gyms={gyms} />
   return (
-    <ul className="mt-6 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+    <>
+      <GymRows gyms={known} />
+      <p className="mt-10 text-sm font-semibold tracking-wide text-[var(--muted)] uppercase">
+        Board not known yet ({unknown.length})
+      </p>
+      <p className="mt-1 text-sm text-[var(--muted)]">
+        From a public list of MoonBoard locations. If you climb at one, add its board in Boardhang.
+      </p>
+      <GymRows gyms={unknown} className="mt-3" />
+    </>
+  )
+}
+
+function GymRows({ gyms, className = 'mt-6' }: { gyms: Gym[]; className?: string }) {
+  return (
+    <ul className={`${className} divide-y divide-[var(--border)] border-y border-[var(--border)]`}>
       {gyms.map((gym) => (
         <li key={gym.id} className="py-4">
           <Link

@@ -188,3 +188,48 @@ describe('the list pages', () => {
     expect(gymPaths).toEqual(['/gyms/sweden/stockholm/bare-confirmed-gym', '/gyms/sweden/stockholm/confirmed-gym'])
   })
 })
+
+describe('links into the app, by what the app shows', () => {
+  it('a gym with no board links to the add-board flow with it chosen, and not to the map', async () => {
+    const page = await gym('unconfirmed-gym')
+    expect(page.html).toContain('href="https://www.boardhang.app/boards/add?gym=gym-0001"')
+    expect(page.text).toContain('Do you climb here?')
+    expect(page.text).toContain('Add this gym’s board in Boardhang')
+    expect(page.text).not.toContain('See it on the map in Boardhang')
+    expect(page.html).not.toContain('/boards/find?gym=gym-0001')
+  })
+
+  it('a gym with a board links to itself on the map, and not to the add-board flow', async () => {
+    for (const slug of ['reported-gym', 'confirmed-gym']) {
+      const page = await gym(slug)
+      expect(page.text).toContain('See it on the map in Boardhang')
+      expect(page.html).toMatch(/href="https:\/\/www\.boardhang\.app\/boards\/find\?gym=gym-000[23]"/)
+      expect(page.html).not.toContain('/boards/add?gym=')
+    }
+  })
+
+  it('a closed gym links to neither', async () => {
+    const page = await gym('closed-gym')
+    expect(page.html).not.toContain('/boards/add?gym=')
+    expect(page.html).not.toContain('/boards/find?gym=')
+  })
+})
+
+describe('a list of gyms', () => {
+  it('puts the gyms with a known board first and the rest under their own label', async () => {
+    const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
+    const out = text(renderToStaticMarkup(await cityPage.default({ params })))
+    const label = out.indexOf('Board not known yet (1)')
+    expect(label).toBeGreaterThan(-1)
+    for (const name of ['Reported Gym', 'Confirmed Gym', 'Bare Confirmed Gym', 'Bare Reported Gym']) {
+      expect(out.lastIndexOf(name)).toBeLessThan(label)
+    }
+    expect(out.lastIndexOf('Unconfirmed Gym')).toBeGreaterThan(label)
+  })
+
+  it('has no label when every gym has a board', async () => {
+    const params = Promise.resolve({ country: 'sweden', city: 'umea' })
+    const out = text(renderToStaticMarkup(await cityPage.default({ params })))
+    expect(out).not.toContain('Board not known yet')
+  })
+})

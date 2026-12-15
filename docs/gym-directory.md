@@ -451,7 +451,15 @@ of the last pull, publish and deploy.
   suggests that a gym or Moon Climbing endorses Boardhang.
 - Lists, counts and the legend treat reported and confirmed alike as "board known": a
   filled pin, the board and angle in the list row (with "Reported by a climber" on a
-  reported one) and "board known for N" counts.
+  reported one) and "board known for N" counts. A list puts the gyms with a known board
+  first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
+  app's map: a city or country page is indexable only when it lists a gym, and most have
+  none with a known board yet.
+- Links into the app follow what the app shows. A gym with a known board links to itself
+  on the app's map, and a city or country to the region of its gyms with a known board
+  (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
+  gym chosen (`/boards/add?gym={id}`), under "Do you climb here?". All of them wait for
+  `APP_MAP_LIVE`.
 - "Open this board" on a reported or confirmed gym is the app's canonical board link,
   `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
   [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the

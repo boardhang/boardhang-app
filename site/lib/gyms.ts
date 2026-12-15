@@ -188,16 +188,25 @@ export function appMapUrl(live: boolean = APP_MAP_LIVE): string | null {
   return live ? APP_MAP : null
 }
 
-/** The app's map with this gym's sheet open. */
+/** The app's map with this gym's sheet open. Only a gym with a known board is on that map. */
 export function appMapGymUrl(gym: Gym, live: boolean = APP_MAP_LIVE): string | null {
-  if (!live || gym.state === 'closed') return null
+  if (!live || !boardKnown(gym)) return null
   return `${APP_MAP}?gym=${gym.id}`
 }
 
-/** The app's map on the region these gyms cover: `?ll={lat},{lng}&z={zoom}`. */
+/** The app's add-board flow with this gym chosen: how a climber tells us the board of a gym
+ *  that has none listed. Null for any other gym, and until the app with that flow has shipped. */
+export function appAddBoardUrl(gym: Gym, live: boolean = APP_MAP_LIVE): string | null {
+  if (!live || gym.state !== 'unconfirmed') return null
+  return `${APP_URL}/boards/add?gym=${gym.id}`
+}
+
+/** The app's map on the region these gyms cover: `?ll={lat},{lng}&z={zoom}`. The region is
+ *  that of the gyms with a known board, the only ones on that map; null when there is none. */
 export function appMapRegionUrl(gyms: Gym[], live: boolean = APP_MAP_LIVE): string | null {
-  if (!live || gyms.length === 0) return null
-  const { lat, lng, zoom } = regionView(gyms)
+  const onMap = gyms.filter(boardKnown)
+  if (!live || onMap.length === 0) return null
+  const { lat, lng, zoom } = regionView(onMap)
   return `${APP_MAP}?ll=${lat},${lng}&z=${zoom}`
 }
 

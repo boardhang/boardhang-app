@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapGymUrl, boardUrl, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import { appAddBoardUrl, appMapGymUrl, boardUrl, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
 type Params = { country: string; city: string; gym: string }
@@ -62,6 +62,7 @@ function LedLine({ gym }: { gym: Gym }) {
 
 function BoardBlock({ gym }: { gym: Gym }) {
   const board = boardUrl(gym)
+  const addBoard = appAddBoardUrl(gym)
   if ((gym.state === 'confirmed' || gym.state === 'reported') && board) {
     const holdSets = holdSetLine(gym)
     return (
@@ -110,12 +111,27 @@ function BoardBlock({ gym }: { gym: Gym }) {
         board it has, or that it is still there.
       </p>
       <LedLine gym={gym} />
+      {addBoard ? (
+        <>
+          <p className="mt-4 font-medium">Do you climb here?</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Add its board in Boardhang and it shows here for other climbers. It takes a minute and
+            needs no account.
+          </p>
+          <p className="mt-4">
+            <a href={addBoard} className={primary}>
+              Add this gym’s board in Boardhang
+            </a>
+          </p>
+        </>
+      ) : (
+        <p className="mt-4">
+          <a href={APP_URL} className={primary}>
+            Open Boardhang
+          </a>
+        </p>
+      )}
       <TellUs gym={gym} />
-      <p className="mt-4">
-        <a href={APP_URL} className={primary}>
-          Open Boardhang
-        </a>
-      </p>
     </section>
   )
 }

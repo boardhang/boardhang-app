@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appAddBoardUrl,
   appMapGymUrl,
   appMapRegionUrl,
   appMapUrl,
@@ -195,24 +196,43 @@ describe('boardUrl', () => {
 describe('map links', () => {
   it('return nothing while the app map is not live', () => {
     expect(appMapUrl(false)).toBeNull()
-    expect(appMapGymUrl(gym(1), false)).toBeNull()
-    expect(appMapRegionUrl([gym(1)], false)).toBeNull()
+    expect(appMapGymUrl(confirmed(1), false)).toBeNull()
+    expect(appMapRegionUrl([confirmed(1)], false)).toBeNull()
+    expect(appAddBoardUrl(gym(1), false)).toBeNull()
   })
 
   it('are on in this build', () => {
     expect(appMapUrl()).toBe('https://www.boardhang.app/boards/find')
-    expect(appMapGymUrl(gym(1))).toBe('https://www.boardhang.app/boards/find?gym=gym-0001')
-    expect(appMapRegionUrl([gym(1)])).toMatch(/\/boards\/find\?ll=59\.3,18&z=12$/)
+    expect(appMapGymUrl(confirmed(1))).toBe('https://www.boardhang.app/boards/find?gym=gym-0001')
+    expect(appMapRegionUrl([confirmed(1)])).toMatch(/\/boards\/find\?ll=59\.3,18&z=12$/)
+    expect(appAddBoardUrl(gym(1))).toBe('https://www.boardhang.app/boards/add?gym=gym-0001')
   })
 
   it('open the map on a gym, or on a region by centre and zoom', () => {
     expect(appMapUrl(true)).toBe('https://www.boardhang.app/boards/find')
-    expect(appMapGymUrl(gym(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
+    expect(appMapGymUrl(confirmed(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
+    expect(appMapGymUrl(reported(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
     expect(appMapGymUrl(gym(12, { state: 'closed' }), true)).toBeNull()
-    expect(appMapRegionUrl([gym(1, { lat: 59.3, lng: 18.06 })], true)).toBe(
+    expect(appMapRegionUrl([confirmed(1, { lat: 59.3, lng: 18.06 })], true)).toBe(
       'https://www.boardhang.app/boards/find?ll=59.3,18.06&z=12',
     )
     expect(appMapRegionUrl([], true)).toBeNull()
+  })
+
+  it('leave out a gym with no known board: the app map does not show it', () => {
+    expect(appMapGymUrl(gym(12), true)).toBeNull()
+    expect(appMapRegionUrl([gym(1), gym(2)], true)).toBeNull()
+    // The region is that of the gyms with a board, not of all of them.
+    expect(appMapRegionUrl([confirmed(1, { lat: 59.3, lng: 18.06 }), gym(2, { lat: 10, lng: 10 })], true)).toBe(
+      'https://www.boardhang.app/boards/find?ll=59.3,18.06&z=12',
+    )
+  })
+
+  it('link a gym with no board to the add-board flow with it chosen, and no other gym', () => {
+    expect(appAddBoardUrl(gym(7), true)).toBe('https://www.boardhang.app/boards/add?gym=gym-0007')
+    expect(appAddBoardUrl(confirmed(7), true)).toBeNull()
+    expect(appAddBoardUrl(reported(7), true)).toBeNull()
+    expect(appAddBoardUrl(gym(7, { state: 'closed' }), true)).toBeNull()
   })
 
   it('zooms out as the gyms spread', () => {
