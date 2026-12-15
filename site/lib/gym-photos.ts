@@ -1,0 +1,48 @@
+// Photos of the gyms, added by hand (runbook: docs/gym-directory.md, "Add photos of a
+// gym"). The site alone shows them: they are not in gym-data/gyms.json, the database or
+// the app. A gym with no entry simply has no gallery.
+//
+// Each file lives at `site/public/gym-photos/<gym id>/<file>`. Only add a photo we took
+// ourselves or have the owner's permission to show, and say whose it is in `credit` when it
+// is not ours. `gym-photos.test.ts` fails on an unknown gym id, a missing file or an empty
+// description.
+
+export interface GymPhoto {
+  /** The file's name inside the gym's folder, for example `board.jpg`. */
+  file: string
+  /** What the photo shows, for a visitor who cannot see it. */
+  alt: string
+  /** Whose photo it is, when it is not ours. Shown under the gallery. */
+  credit?: string
+}
+
+/** The file types a photo may have. */
+export const PHOTO_TYPES = ['.jpg', '.jpeg', '.png', '.webp', '.avif']
+
+/** Gym id to its photos, in the order they are shown. The first is the gym's picture in a
+ *  list of gyms. */
+export const GYM_PHOTOS: Record<string, GymPhoto[]> = {}
+
+export interface ShownPhoto {
+  src: string
+  alt: string
+  credit: string | null
+}
+
+export function photoSrc(gymId: string, file: string): string {
+  return `/gym-photos/${gymId}/${file}`
+}
+
+/** A gym's photos with their addresses on the site; empty when it has none. */
+export function photosFor(gymId: string): ShownPhoto[] {
+  return (GYM_PHOTOS[gymId] ?? []).map((photo) => ({
+    src: photoSrc(gymId, photo.file),
+    alt: photo.alt,
+    credit: photo.credit ?? null,
+  }))
+}
+
+/** The distinct credits of a set of photos, in the order they first appear. */
+export function credits(photos: ShownPhoto[]): string[] {
+  return [...new Set(photos.flatMap((photo) => (photo.credit ? [photo.credit] : [])))]
+}

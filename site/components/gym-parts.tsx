@@ -5,8 +5,10 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { robotsFor, type DirectoryPage } from '@/lib/gym-indexing'
+import { photosFor } from '@/lib/gym-photos'
 import { boardKnown, directory, type Gym } from '@/lib/gyms'
 import { og } from '@/lib/og'
+import { GymThumb } from './gym-gallery'
 import type { MapPin } from './gym-map'
 
 /** Metadata every directory page shares: canonical, Open Graph and the robots value. */
@@ -90,17 +92,20 @@ function GymRows({ gyms, className = 'mt-6' }: { gyms: Gym[]; className?: string
   return (
     <ul className={`${className} divide-y divide-[var(--border)] border-y border-[var(--border)]`}>
       {gyms.map((gym) => (
-        <li key={gym.id} className="py-4">
-          <Link
-            href={directory.gymPath(gym)}
-            className="text-lg font-semibold !text-[var(--foreground)] hover:underline"
-          >
-            {gym.name}
-          </Link>
-          {gym.address && <p className="mt-0.5 text-sm text-[var(--muted)]">{gym.address}</p>}
-          <p className="mt-1.5 text-sm">
-            <Status gym={gym} />
-          </p>
+        <li key={gym.id} className="flex items-center justify-between gap-4 py-4">
+          <div className="min-w-0">
+            <Link
+              href={directory.gymPath(gym)}
+              className="text-lg font-semibold !text-[var(--foreground)] hover:underline"
+            >
+              {gym.name}
+            </Link>
+            {gym.address && <p className="mt-0.5 text-sm text-[var(--muted)]">{gym.address}</p>}
+            <p className="mt-1.5 text-sm">
+              <Status gym={gym} />
+            </p>
+          </div>
+          <GymThumb photo={photosFor(gym.id)[0]} />
         </li>
       ))}
     </ul>

@@ -1,8 +1,10 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
+import { GymGallery } from '@/components/gym-gallery'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
 import { appAddBoardUrl, appMapGymUrl, boardUrl, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import { photosFor } from '@/lib/gym-photos'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
 type Params = { country: string; city: string; gym: string }
@@ -158,6 +160,7 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
         {closed ? 'Was a gym with a MoonBoard' : 'MoonBoard'} in {gym.city}, {gym.country}
       </p>
 
+      {!closed && <GymGallery className="mt-6" photos={photosFor(gym.id)} />}
       {!closed && <GymMap className="mt-6 h-64" pins={pinsFor([gym], false)} />}
 
       <BoardBlock gym={gym} />
