@@ -62,18 +62,30 @@ afterEach(() => {
   window.history.replaceState({}, '')
 })
 
-const FLAG_TITLE = 'What is not correct?'
+// The flag sheet opens on a question; each answer is a step with its own title.
+const FLAG_TITLE = 'What is wrong?'
+const FLAG_TITLES = /^(What is wrong\?|Which board does it have\?|The board is gone or the gym is closed|Something else)$/
+const WRONG_BOARD = 'The board or the angle is wrong'
+const SOMETHING_ELSE = 'Something else'
 const FLAG_ACTION = 'Something not right? Tell us'
 const FLAG_SENT = 'Thanks, sent'
 const flagAction = () => screen.getByRole('button', { name: FLAG_ACTION, hidden: true })
 /** The hold sets drawn on the board's picture, by id. */
 const drawnHoldSets = () => [...document.querySelectorAll('[data-holdset]')].map((el) => Number(el.getAttribute('data-holdset')))
-const flagDialog = () => screen.queryByRole('dialog', { name: FLAG_TITLE })
+const flagDialog = () => screen.queryByRole('dialog', { name: FLAG_TITLES })
 const gymDialog = (name: string) => screen.queryByRole('dialog', { name, hidden: true })
 
-async function openFlagSheet() {
+const FLAG_NOTE = 'The lights are out'
+
+/** Open the flag sheet and answer its question, which shows the step with "Send". Under
+ *  "Something else" a note is written too: a flag that says nothing cannot be sent. */
+async function openFlagSheet(answer = SOMETHING_ELSE) {
   fireEvent.click(await screen.findByRole('button', { name: FLAG_ACTION }))
-  return screen.findByRole('dialog', { name: FLAG_TITLE })
+  const sheet = await screen.findByRole('dialog', { name: FLAG_TITLE })
+  fireEvent.click(screen.getByRole('button', { name: answer }))
+  await screen.findByRole('button', { name: 'Send' })
+  if (answer === SOMETHING_ELSE) fireEvent.change(screen.getByRole('textbox'), { target: { value: FLAG_NOTE } })
+  return sheet
 }
 
 /** Go back one history entry, as the browser would: the entry under the top one lacks `key`. */
@@ -287,12 +299,13 @@ describe('GymSheet', () => {
 
   it('opens the flag sheet over the gym sheet and sends nothing until "Send"', async () => {
     render(<GymSheet gym={AT_25} onClose={() => {}} />)
-    await openFlagSheet()
+    const flag = await openFlagSheet()
+    expect(flag).toHaveTextContent('Listed now: MoonBoard 2024 at 25°')
     expect(gymDialog('Karbin')).not.toBeNull()
     expect(h.flag).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(h.flag).toHaveBeenCalledTimes(1))
-    expect(h.flag).toHaveBeenCalledWith('gym-0002', { suggestion: { layoutId: null, angle: null }, note: '' })
+    expect(h.flag).toHaveBeenCalledWith('gym-0002', { suggestion: { layoutId: null, angle: null }, note: FLAG_NOTE })
   })
 
   it.each([
@@ -347,7 +360,7 @@ describe('GymSheet', () => {
 
   it('does not change the gym’s shown setup after a flag that suggests another one', async () => {
     render(<GymSheet gym={REPORTED} onClose={() => {}} />)
-    await openFlagSheet()
+    await openFlagSheet(WRONG_BOARD)
     // A Mini has one angle, so choosing the board chooses it.
     fireEvent.click(screen.getByRole('button', { name: 'Mini MoonBoard 2025' }))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))

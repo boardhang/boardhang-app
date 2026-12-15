@@ -582,10 +582,21 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   chosen. The tap sends nothing. A board the climber has already added opens its edit page,
   and nothing is reported from there.
 - **"Something not right? Tell us"** on the sheet of a gym with a setup opens the flag sheet
-  (`GymFlagSheet.tsx`): an optional board, its angle and an optional note of at most 280
-  characters. A chosen board needs an angle before "Send" is enabled; a board with one angle
-  takes it. After a flag is sent, or found already sent, the action reads "Sent" until the
-  next page load. Any other answer shows a line in the sheet and keeps it open.
+  (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three answers, and
+  each answer shows only what it needs, with "Back" to the question:
+  - **The board or the angle is wrong:** the boards as pictures to tap, the listed one
+    marked, and the angle under them. The listed board starts chosen when it has more than
+    one angle. A chosen board needs an angle before "Send" is enabled; a board with one
+    angle takes it. The listed board at the listed angle cannot be sent.
+  - **The board is gone or the gym is closed:** a note that starts "Board gone or gym
+    closed. ". A flag has no reason field, so this text is how the owner tells such a flag
+    apart; the climber can edit it.
+  - **Something else:** a note.
+
+  A note is at most 280 characters and optional beside a board. A flag with neither a board
+  nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
+  "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
+  keeps it open.
 - **The server's answer is the truth.** After `applied` and after `already_known` the gym
   is updated in the loaded list and in the saved copy, so the map is right without a
   reload. A live read that was already under way when the answer came does not undo it:

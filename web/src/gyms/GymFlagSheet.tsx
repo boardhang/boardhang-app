@@ -1,19 +1,23 @@
-// "Something not right? Tell us" for a gym's listed board: a small sheet over the gym sheet that
-// sends a flag, with an optional board and angle the climber believes is right and an
-// optional note. A flag changes nothing anyone sees; it is stored for the owner.
+// "Something not right? Tell us" for a gym's listed board: a small sheet over the gym sheet
+// that sends a flag. It opens on one question, "What is wrong?", and each answer shows only
+// what it needs: the board and its angle, or just a note. A flag changes nothing anyone
+// sees; it is stored for the owner.
 //
 // The sheet takes one history entry while open (useHistoryBackClose), so Back closes it
 // and leaves the gym sheet open.
 
-import { useRef, useState, type RefObject } from 'react'
-import { Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Ban, Check, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
 import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
 import { Toggle } from '@/components/ui/toggle'
+import { cn } from '@/lib/utils'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
-import { BOARDS, boardByLayoutId } from '../board/boards'
+import { BOARDS, boardByLayoutId, type CatalogBoardDef } from '../board/boards'
+import { BoardPicture } from '../boards/BoardPicture'
 import { flagGymSetup, markGymFlagged, type FlagOutcome } from './gymReports'
 import { hasSetup, type Gym } from './gymsStore'
 
@@ -23,8 +27,28 @@ const HISTORY_KEY = 'gymFlag'
 /** The longest note. The database cuts a note at the same length. */
 const NOTE_MAX = 280
 
-/** Every angle any board has, shown disabled while no board is chosen. */
-const ALL_ANGLES = [...new Set(BOARDS.flatMap((board) => board.angles))]
+/** What the climber says is wrong. `null` is the question itself. */
+type Answer = 'setup' | 'gone' | 'other'
+
+/** A flag has no reason field: a "gone" flag is told apart by how its note starts. */
+const GONE_NOTE = 'Board gone or gym closed. '
+
+const ANSWERS: { answer: Answer; label: string; title: string; icon: ReactNode }[] = [
+  { answer: 'setup', label: 'The board or the angle is wrong', title: 'Which board does it have?', icon: <LayoutGrid /> },
+  {
+    answer: 'gone',
+    label: 'The board is gone or the gym is closed',
+    title: 'The board is gone or the gym is closed',
+    icon: <Ban />,
+  },
+  { answer: 'other', label: 'Something else', title: 'Something else', icon: <MessageSquare /> },
+]
+
+const NOTE_COPY: Record<Answer, { label: string; placeholder: string }> = {
+  setup: { label: 'Add a note', placeholder: 'Anything that helps us check' },
+  gone: { label: 'Tell us more', placeholder: 'When did it go, if you know' },
+  other: { label: 'What is not right?', placeholder: 'Like the lights, the address or the hold sets' },
+}
 
 /** The line shown in the sheet when a flag was not sent. */
 function notSentLine(result: Exclude<FlagOutcome['result'], 'sent' | 'already-sent'>): string {
@@ -48,6 +72,11 @@ function show(kind: 'success' | 'info', text: string): void {
   }
 }
 
+/** The name under a board's picture: "Mini 2025", "Masters 2019", "2024". */
+function tileName(board: CatalogBoardDef): string {
+  return board.name.replace('MoonBoard ', '')
+}
+
 interface GymFlagSheetProps {
   gym: Gym
   open: boolean
@@ -59,6 +88,7 @@ interface GymFlagSheetProps {
 }
 
 export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }: GymFlagSheetProps) {
+  const [answer, setAnswer] = useState<Answer | null>(null)
   const [layoutId, setLayoutId] = useState<number | null>(null)
   const [angle, setAngle] = useState<number | null>(null)
   const [note, setNote] = useState('')
@@ -69,19 +99,31 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   // was closed can tell it belongs to an earlier one.
   const visit = useRef(0)
 
+  /** Back to the question, with nothing filled in. */
+  const clearForm = () => {
+    setAnswer(null)
+    setLayoutId(null)
+    setAngle(null)
+    setNote('')
+    setProblem(null)
+  }
+
   const close = (next: boolean) => {
-    // What was filled in belongs to one visit: the next one starts empty.
+    // What was filled in belongs to one visit: the next one starts on the question.
     if (!next) {
       visit.current += 1
-      setLayoutId(null)
-      setAngle(null)
-      setNote('')
-      setProblem(null)
+      clearForm()
     }
     onOpenChange(next)
   }
   useHistoryBackClose(open, () => close(false), HISTORY_KEY)
 
+  // A new step has a new title: move focus there so a screen reader reads it.
+  useEffect(() => {
+    if (open) title.current?.focus()
+  }, [answer, open])
+
+  const listed = hasSetup(gym) ? { layoutId: gym.layoutId, angle: gym.angle } : null
   const board = layoutId === null ? undefined : boardByLayoutId(layoutId)
 
   function chooseBoard(id: number) {
@@ -94,11 +136,33 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     else if (angle !== null && !nextAngles.includes(angle)) setAngle(null)
   }
 
+  function openAnswer(next: Answer) {
+    // "Only the angle is wrong" is the common case: the listed board starts chosen, when it
+    // has more than one angle to choose from.
+    if (next === 'setup' && listed && (boardByLayoutId(listed.layoutId)?.angles.length ?? 0) > 1) {
+      setLayoutId(listed.layoutId)
+    }
+    if (next === 'gone') setNote(GONE_NOTE)
+    setAnswer(next)
+  }
+
   /** A board is only a suggestion together with its angle. */
   const needsAngle = board !== undefined && angle === null
+  /** The board and angle chosen are the ones listed: there is nothing to tell us. */
+  const sameAsListed = listed !== null && layoutId === listed.layoutId && angle === listed.angle
+  /** Neither a board nor a note: a flag that says nothing. */
+  const empty = layoutId === null && note.trim() === ''
+  const blocked = needsAngle || sameAsListed || empty
+  const blockedLine = needsAngle
+    ? 'Choose the angle to send.'
+    : sameAsListed
+      ? 'That is what is listed now. Choose another board or angle.'
+      : answer === 'setup'
+        ? 'Choose a board or write a note to send.'
+        : 'Write a note to send.'
 
   async function send() {
-    if (sending || needsAngle) return
+    if (sending || blocked) return
     setSending(true)
     setProblem(null)
     const sentIn = visit.current
@@ -125,94 +189,186 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     if (visit.current === sentIn) setProblem(notSentLine(result))
   }
 
+  const step = ANSWERS.find((a) => a.answer === answer)
+
   return (
     <Drawer open={open} onOpenChange={close} showSwipeHandle>
       <DrawerContent initialFocus={title} finalFocus={returnFocusTo}>
-        <DrawerHeader className="pb-2">
+        <DrawerHeader className="pb-2 group-data-[swipe-axis=y]/drawer-popup:text-left">
+          {answer !== null && (
+            <Button variant="ghost" size="sm" className="mb-1 -ml-2 self-start" disabled={sending} onClick={clearForm}>
+              <ChevronLeft aria-hidden="true" />
+              Back
+            </Button>
+          )}
           <DrawerTitle ref={title} tabIndex={-1} className="outline-none">
-            What is not correct?
+            {step?.title ?? 'What is wrong?'}
           </DrawerTitle>
           <DrawerDescription>
-            {hasSetup(gym)
-              ? `${gym.name} is listed with a ${gym.boardName} at ${gym.angle}°.`
-              : `${gym.name} has no board listed.`}{' '}
-            Tell us what it has if you know. Every field is optional.
+            {hasSetup(gym) ? `Listed now: ${gym.boardName} at ${gym.angle}°` : `${gym.name} has no board listed.`}
           </DrawerDescription>
         </DrawerHeader>
 
         <div className="space-y-4 overflow-y-auto px-4 pt-2 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-          <div role="group" aria-label="The right board" className="space-y-1.5">
-            <div className="text-xs font-medium text-muted-foreground">The right board</div>
-            <div className="flex flex-wrap gap-1.5">
-              {BOARDS.map((b) => (
-                <Toggle
-                  key={b.layoutId}
-                  variant="outline"
-                  pressed={layoutId === b.layoutId}
-                  onPressedChange={() => chooseBoard(b.layoutId)}
-                >
-                  {b.name}
-                </Toggle>
+          {answer === null ? (
+            <ul className="space-y-2">
+              {ANSWERS.map(({ answer: a, label, icon }) => (
+                <li key={a}>
+                  <Button
+                    variant="outline"
+                    className="h-auto w-full justify-start gap-3 px-3 py-2.5 text-left whitespace-normal"
+                    onClick={() => openAnswer(a)}
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      {icon}
+                    </span>
+                    <span className="flex-1">{label}</span>
+                    <ChevronRight aria-hidden="true" className="text-muted-foreground" />
+                  </Button>
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          ) : (
+            <>
+              {answer === 'setup' && (
+                <>
+                  <div role="group" aria-label="The right board" className="grid grid-cols-3 gap-2 pt-2">
+                    {BOARDS.map((b) => (
+                      <PictureTile
+                        key={b.layoutId}
+                        board={b}
+                        chosen={layoutId === b.layoutId}
+                        listed={listed?.layoutId === b.layoutId}
+                        onChoose={() => chooseBoard(b.layoutId)}
+                      />
+                    ))}
+                  </div>
+                  {board && board.angles.length > 1 && (
+                    <div role="group" aria-label="The right angle" className="space-y-1.5">
+                      <div className="text-xs font-medium text-muted-foreground">At which angle?</div>
+                      <div className="flex gap-2">
+                        {board.angles.map((a) => {
+                          const isListed = listed?.layoutId === board.layoutId && listed.angle === a
+                          return (
+                            <Toggle
+                              key={a}
+                              variant="outline"
+                              size="lg"
+                              aria-label={isListed ? `${a}°, listed now` : `${a}°`}
+                              pressed={angle === a}
+                              onPressedChange={() => setAngle(angle === a ? null : a)}
+                              className="h-12 flex-1 gap-2 text-base"
+                            >
+                              {a}°
+                              {isListed && <span className="text-xs font-normal text-muted-foreground">Listed now</span>}
+                            </Toggle>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {board && board.angles.length === 1 && (
+                    <p className="text-sm text-muted-foreground">
+                      {board.name} is always {board.angles[0]}°.
+                    </p>
+                  )}
+                </>
+              )}
 
-          <div role="group" aria-label="The right angle" className="space-y-1.5">
-            <div className="text-xs font-medium text-muted-foreground">The right angle</div>
-            <div className="flex items-center gap-1.5">
-              {(board?.angles ?? ALL_ANGLES).map((a) => (
-                <Toggle
-                  key={a}
-                  variant="outline"
-                  disabled={!board}
-                  pressed={board !== undefined && angle === a}
-                  onPressedChange={() => setAngle(angle === a ? null : a)}
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between text-xs text-muted-foreground">
+                  <label htmlFor="gym-flag-note" className="font-medium">
+                    {NOTE_COPY[answer].label} <span className="font-normal">(optional)</span>
+                  </label>
+                  <span>
+                    {note.length}/{NOTE_MAX}
+                  </span>
+                </div>
+                <Textarea
+                  id="gym-flag-note"
+                  value={note}
+                  maxLength={NOTE_MAX}
+                  rows={2}
+                  onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
+                  placeholder={NOTE_COPY[answer].placeholder}
+                  className="min-h-14 text-base md:text-sm"
+                />
+              </div>
+
+              {problem && (
+                <p role="alert" className="text-sm text-destructive">
+                  {problem}
+                </p>
+              )}
+
+              <div className="space-y-1.5">
+                {blocked && (
+                  <p id="gym-flag-why" className="text-center text-xs text-muted-foreground">
+                    {blockedLine}
+                  </p>
+                )}
+                <Button
+                  className="w-full"
+                  size="lg"
+                  disabled={sending || blocked}
+                  aria-describedby={blocked ? 'gym-flag-why' : undefined}
+                  onClick={() => void send()}
                 >
-                  {a}°
-                </Toggle>
-              ))}
-              {!board && <span className="text-xs text-muted-foreground">Choose a board first.</span>}
-              {needsAngle && <span className="text-xs text-muted-foreground">Choose its angle too.</span>}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-xs text-muted-foreground">
-              <label htmlFor="gym-flag-note" className="font-medium">
-                Note
-              </label>
-              <span>
-                {note.length}/{NOTE_MAX}
-              </span>
-            </div>
-            <Textarea
-              id="gym-flag-note"
-              value={note}
-              maxLength={NOTE_MAX}
-              onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
-              placeholder="Anything that helps us check"
-              className="text-base md:text-sm"
-            />
-          </div>
-
-          {problem && (
-            <p role="alert" className="text-sm text-destructive">
-              {problem}
-            </p>
+                  {sending ? (
+                    <>
+                      <Loader2 className="animate-spin" aria-hidden="true" />
+                      Sending
+                    </>
+                  ) : (
+                    'Send'
+                  )}
+                </Button>
+              </div>
+            </>
           )}
-
-          <Button className="w-full" size="lg" disabled={sending || needsAngle} onClick={() => void send()}>
-            {sending ? (
-              <>
-                <Loader2 className="animate-spin" aria-hidden="true" />
-                Sending
-              </>
-            ) : (
-              'Send'
-            )}
-          </Button>
         </div>
       </DrawerContent>
     </Drawer>
+  )
+}
+
+interface PictureTileProps {
+  board: CatalogBoardDef
+  chosen: boolean
+  listed: boolean
+  onChoose: () => void
+}
+
+/** A board to tap, as its picture: climbers know a board by how it looks. */
+function PictureTile({ board, chosen, listed, onChoose }: PictureTileProps) {
+  const { width, height } = board.geometry
+  return (
+    <button
+      type="button"
+      aria-pressed={chosen}
+      aria-label={listed ? `${board.name}, listed now` : board.name}
+      onClick={onChoose}
+      className={cn(
+        'relative flex flex-col items-center rounded-xl border p-1.5 pt-2 transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
+        chosen && 'border-primary bg-primary/5 ring-2 ring-primary hover:bg-primary/10',
+      )}
+    >
+      {/* Every picture gets the same height, so a Mini looks wider than a full board, as it
+          does on the wall. */}
+      <div className="h-20" style={{ aspectRatio: `${width} / ${height}` }}>
+        <BoardPicture board={board} className="w-full" />
+      </div>
+      <span className="mt-1.5 w-full truncate text-center text-xs font-medium">{tileName(board)}</span>
+      {listed && (
+        <Badge variant="secondary" className="absolute -top-2 left-1/2 h-4 -translate-x-1/2 px-1.5 text-[10px]">
+          Listed now
+        </Badge>
+      )}
+      {chosen && (
+        <span className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-background">
+          <Check className="size-3" strokeWidth={3} aria-hidden="true" />
+        </span>
+      )}
+    </button>
   )
 }
