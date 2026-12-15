@@ -539,7 +539,6 @@
 {"id": "gym-0545", "name": "Chiodo fisso", "city": "Tolmezzo", "country": "Italy", "lat": 46.4090018, "lng": 13.0144271, "led": true},
 {"id": "gym-0546", "name": "HANGAR climbing playground by Adam Ondra", "city": "Brno", "country": "Czechia", "lat": 49.1757401, "lng": 16.6051193, "led": true},
 {"id": "gym-0547", "name": "BaseCamp Reno", "city": "Reno", "country": "United States", "lat": 39.5278562, "lng": -119.8143409, "led": true},
-{"id": "gym-0548", "name": "Moon board", "city": "Alicante", "country": "Spain", "lat": 38.34201590000001, "lng": -0.5246663, "led": true, "layoutId": 4, "angle": 40, "boardName": "MoonBoard Masters 2017"},
 {"id": "gym-0549", "name": "Awesome walls Stockport", "city": "Stockport", "country": "United Kingdom", "lat": 53.4139403, "lng": -2.1341615, "led": true},
 {"id": "gym-0550", "name": "Sportrock - Sterling", "city": "Sterling", "country": "United States", "lat": 40.6255415, "lng": -103.207709, "led": true, "layoutId": 4, "angle": 40, "boardName": "MoonBoard Masters 2017"},
 {"id": "gym-0551", "name": "La Roca Boulders", "city": "Melbourne", "country": "Australia", "lat": -37.9255978, "lng": 145.0951545, "led": true},
