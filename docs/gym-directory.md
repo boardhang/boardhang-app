@@ -466,6 +466,9 @@ of the last pull, publish and deploy.
   under its board box, as a strip to swipe through, each photo a link to the full file,
   with the credits underneath; a lone photo is as wide as the page. A list of gyms shows the first photo small beside its
   gym. A gym without photos, and a closed gym, shows none.
+- Under its map, a gym that is not closed has "Get directions" with two links, Google Maps
+  and Apple Maps, each to directions to the gym's pin (`directionsUrls` in
+  `site/lib/gyms.ts`).
 - A gym page has four renderings, one per state. A confirmed gym shows its board, angle
   and, when known, its hold sets. A reported gym shows the same with "Reported by a
   climber. We have not checked it ourselves yet." An unconfirmed gym says nothing about

@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation'
 import { GymGallery } from '@/components/gym-gallery'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appAddBoardUrl, appMapGymUrl, boardUrl, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import { appAddBoardUrl, appMapGymUrl, boardUrl, directionsUrls, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
 import { photosFor } from '@/lib/gym-photos'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
@@ -60,6 +60,28 @@ function TellUs({ gym }: { gym: Gym }) {
 function LedLine({ gym }: { gym: Gym }) {
   if (gym.led !== true) return null
   return <p className="mt-3 text-sm text-[var(--muted)]">LED lights: yes, according to the public list.</p>
+}
+
+const mapApp =
+  'inline-flex items-center rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-medium !text-[var(--foreground)] no-underline hover:bg-[var(--border)]/30'
+
+/** "Get directions", in the visitor's choice of map app. Two plain links: the page cannot
+ *  know which app the device has, and a link works with scripting off. */
+function Directions({ gym }: { gym: Gym }) {
+  const to = directionsUrls(gym)
+  return (
+    <div className="mt-4">
+      <p className="text-sm font-medium">Get directions</p>
+      <p className="mt-2 grid grid-cols-2 gap-2 sm:flex">
+        <a href={to.google} rel="noopener" className={`${mapApp} justify-center`}>
+          Google Maps
+        </a>
+        <a href={to.apple} rel="noopener" className={`${mapApp} justify-center`}>
+          Apple Maps
+        </a>
+      </p>
+    </div>
+  )
 }
 
 function BoardBlock({ gym }: { gym: Gym }) {
@@ -161,6 +183,7 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
       </p>
 
       {!closed && <GymMap className="mt-6 h-64" pins={pinsFor([gym], false)} />}
+      {!closed && <Directions gym={gym} />}
 
       <BoardBlock gym={gym} />
       {!closed && <GymGallery className="mt-8" photos={photosFor(gym.id)} />}

@@ -235,3 +235,13 @@ function round(value: number, places: number): number {
   const f = 10 ** places
   return Math.round(value * f) / f
 }
+
+/** Directions to the gym's pin in the two map apps people have. By position, not by name:
+ *  the pin is what we have checked, and a name search can land on another gym. */
+export function directionsUrls(gym: Gym): { google: string; apple: string } {
+  const at = `${gym.lat},${gym.lng}`
+  return {
+    google: `https://www.google.com/maps/dir/?api=1&destination=${at}`,
+    apple: `https://maps.apple.com/?daddr=${at}&dirflg=d`,
+  }
+}

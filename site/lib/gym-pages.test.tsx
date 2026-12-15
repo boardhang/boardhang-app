@@ -289,3 +289,20 @@ describe('photos of a gym', () => {
     expect(html).not.toContain('gym-0003%2Froom.jpg')
   })
 })
+
+describe('directions to a gym', () => {
+  it('a listed gym links to directions to its pin in Google Maps and in Apple Maps', async () => {
+    for (const slug of ['confirmed-gym', 'reported-gym', 'unconfirmed-gym']) {
+      const page = await gym(slug)
+      expect(page.text).toContain('Get directions')
+      expect(page.html).toContain('href="https://www.google.com/maps/dir/?api=1&amp;destination=59.3,18"')
+      expect(page.html).toContain('href="https://maps.apple.com/?daddr=59.3,18&amp;dirflg=d"')
+    }
+  })
+
+  it('a closed gym has none', async () => {
+    const page = await gym('closed-gym')
+    expect(page.text).not.toContain('Get directions')
+    expect(page.html).not.toContain('maps.apple.com')
+  })
+})
