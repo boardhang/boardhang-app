@@ -594,7 +594,7 @@ describe('sending', () => {
     expect(hasFlaggedGym('gym-0002')).toBe(false)
     fireEvent.click(send())
     await waitFor(() => expect(dialog()).toBeNull())
-    expect(toast.success).toHaveBeenCalledWith('Thanks. We will check the setup listed for Karbin.')
+    expect(toast.success).toHaveBeenCalledWith("Thanks. We'll check Karbin.")
     expect(onSent).toHaveBeenCalledTimes(1)
     expect(hasFlaggedGym('gym-0002')).toBe(true)
     expect(hasFlaggedGym('gym-0005')).toBe(false)
@@ -740,7 +740,7 @@ describe('the next visit', () => {
 
     // The flag did go out: it is remembered and confirmed, whatever the sheet shows now.
     expect(hasFlaggedGym('gym-0002')).toBe(true)
-    expect(toast.success).toHaveBeenCalledWith('Thanks. We will check the setup listed for Karbin.')
+    expect(toast.success).toHaveBeenCalledWith("Thanks. We'll check Karbin.")
     expect(onSent).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('dialog', { name: STEPS.gone.title })).toBeInTheDocument()
     expect(note()).toHaveValue('Board gone or gym closed. ')

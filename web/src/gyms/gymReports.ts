@@ -299,25 +299,48 @@ export function resetFlaggedGyms(): void {
 // Raised here, not by the page that sent the report: the add flow has navigated to the
 // catalog by the time the answer arrives.
 
-type Message = { kind: 'success' | 'info'; text: string }
+interface Message {
+  kind: 'success' | 'info'
+  text: string
+  /** The message gets a "See it" button that opens this gym on the map. */
+  seeGymId?: string
+}
+
+/** A board's name in a message: "MoonBoard Masters 2019" is "Masters 2019" there. */
+function shortName(name: string): string {
+  return name.replace('MoonBoard ', '')
+}
+
+// "See it" opens the gym on the map. This module has no router (the router imports it), so
+// the app shell hands the way in.
+let openGymOnMap: ((gymId: string) => void) | null = null
+
+/** Tell this module how to open a gym on the map; null takes it away again. */
+export function setOpenGymOnMap(open: ((gymId: string) => void) | null): void {
+  openGymOnMap = open
+}
 
 /** What to tell the climber after a report sent while adding a board, or null for nothing. */
 export function reportMessage(gym: GymRef, outcome: ReportOutcome): Message | null {
   switch (outcome.result) {
     case 'applied':
-      return { kind: 'success', text: `${gym.name} now shows on the map as reported by a climber.` }
+      return {
+        kind: 'success',
+        text: `Thanks. Other climbers can now find this board at ${gym.name}.`,
+        seeGymId: gym.id,
+      }
     case 'already-known': {
       const board = boardByLayoutId(outcome.setup.layoutId)
       return {
         kind: 'info',
         text: board
-          ? `${gym.name} is already listed with a ${board.name} at ${outcome.setup.angle}°.`
+          ? `${gym.name} is listed with a ${shortName(board.name)} at ${outcome.setup.angle}°.`
           : `${gym.name} already has a board listed.`,
+        seeGymId: gym.id,
       }
     }
-    case 'limit':
-    case 'unavailable':
-      return { kind: 'info', text: 'Board added. The gym report was not sent.' }
+    // Not sent (the limit, no connection, sending off): nothing. The board was added, which
+    // is what the climber came for, and there is no retry to offer from a message.
     default:
       return null
   }
@@ -327,10 +350,8 @@ export function reportMessage(gym: GymRef, outcome: ReportOutcome): Message | nu
 export function addFlowFlagMessage(gym: GymRef, outcome: FlagOutcome): Message | null {
   switch (outcome.result) {
     case 'sent':
-      return { kind: 'success', text: `Thanks. We will check the setup listed for ${gym.name}.` }
-    case 'limit':
-    case 'unavailable':
-      return { kind: 'info', text: 'Board added. Your note about the gym was not sent.' }
+      return { kind: 'success', text: `Thanks. We'll check ${gym.name}.` }
+    // Not sent: nothing, as for a report.
     default:
       return null
   }
@@ -339,7 +360,11 @@ export function addFlowFlagMessage(gym: GymRef, outcome: FlagOutcome): Message |
 function show(message: Message | null): void {
   if (!message) return
   try {
-    toast[message.kind](message.text)
+    const open = openGymOnMap
+    const gymId = message.seeGymId
+    toast[message.kind](message.text, {
+      action: open && gymId ? { label: 'See it', onClick: () => open(gymId) } : undefined,
+    })
   } catch {
     // A message that cannot be shown must not fail the add flow.
   }

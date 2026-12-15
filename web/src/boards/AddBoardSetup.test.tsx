@@ -377,8 +377,11 @@ describe('AddBoardSetup: the gym step', () => {
     await waitFor(() => expect(h.rpc).toHaveLength(1))
     expect(h.rpc[0].fn).toBe('report_gym_setup')
     expect(h.rpc[0].args).toMatchObject({ p_gym_id: 'gym-0295', p_layout_id: 5, p_angle: 25, p_hold_sets: null })
+    // No "See it" here: the app shell, which opens the map for it, is not mounted.
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('IKSU Sport now shows on the map as reported by a climber.'),
+      expect(toast.success).toHaveBeenCalledWith('Thanks. Other climbers can now find this board at IKSU Sport.', {
+        action: undefined,
+      }),
     )
     // This device's copy of the gym list has the report at once.
     const saved = JSON.parse(localStorage.getItem(GYMS_SAVED_KEY)!) as { gyms: Gym[] }
@@ -453,7 +456,7 @@ describe('AddBoardSetup: the gym step', () => {
     expect(localStorage.getItem('activeHoldSets_5')).toBe('18|19')
   })
 
-  it('adds the board and says so when the report cannot be sent', async () => {
+  it('adds the board and says nothing when the report cannot be sent', async () => {
     withGyms()
     h.throws = new Error('offline')
     renderSetup()
@@ -465,7 +468,9 @@ describe('AddBoardSetup: the gym step', () => {
     expect(h.navigate).toHaveBeenCalledWith(
       expect.objectContaining({ to: '/board/$layoutId/catalog', params: { layoutId: '5' }, replace: true }),
     )
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('Board added. The gym report was not sent.'))
+    await waitFor(() => expect(vi.mocked(sendReportWithMessages).mock.results[0]?.type).toBe('return'))
+    await expect(vi.mocked(sendReportWithMessages).mock.results[0].value).resolves.toEqual({ result: 'unavailable' })
+    expect(toast.info).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
   })
 
@@ -552,9 +557,7 @@ describe('AddBoardSetup: the gym step', () => {
       p_hold_sets: null,
       p_note: null,
     })
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('Thanks. We will check the setup listed for Karbin.'),
-    )
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Thanks. We'll check Karbin.", { action: undefined }))
   })
 
   it('a box ticked and then made moot by a matching draft sends nothing', async () => {
@@ -584,7 +587,9 @@ describe('AddBoardSetup: the gym step', () => {
     await waitFor(() => expect(sent()).toEqual(['flag_gym_setup', 'report_gym_setup']))
     expect(h.rpc[1].args).toMatchObject({ p_gym_id: 'gym-0002', p_layout_id: 5, p_angle: 40, p_hold_sets: null })
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('Karbin now shows on the map as reported by a climber.'),
+      expect(toast.success).toHaveBeenCalledWith('Thanks. Other climbers can now find this board at Karbin.', {
+        action: undefined,
+      }),
     )
   })
 

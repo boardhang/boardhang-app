@@ -309,7 +309,7 @@ describe('GymSheet', () => {
   })
 
   it.each([
-    ['sent', 'success', 'Thanks. We will check the setup listed for Karbin.'],
+    ['sent', 'success', "Thanks. We'll check Karbin."],
     ['already-sent', 'info', 'You have already told us about Karbin.'],
   ] as const)('after %s the flag sheet closes, a message shows and the action reads "Thanks, sent"', async (result, kind, line) => {
     h.flag.mockResolvedValue({ result })

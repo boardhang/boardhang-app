@@ -11,6 +11,7 @@ import {
   reportHoldSets,
   sendFlagOrReportWithMessages,
   sendReportWithMessages,
+  setOpenGymOnMap,
   setupsMatch,
 } from './gymReports'
 import { ensureGymsLoaded, GYMS_SAVED_KEY, resetGymsStore, useGyms, type Gym } from './gymsStore'
@@ -453,25 +454,80 @@ describe('setupsMatch', () => {
 describe('report messages', () => {
   const place = { id: GYM, name: 'Klatreverket' }
   const draft = { layoutId: 3, angle: 25 }
+  const APPLIED = { result: 'applied', state: 'reported', layout_id: 3, angle: 25, hold_sets: null }
+  const KNOWN = { result: 'already_known', state: 'confirmed', layout_id: 5, angle: 40, hold_sets: null }
+  /** The "See it" button of the one message shown, or undefined when it has none. */
+  const action = () => (toasts()[0][1] as { action?: { label: string; onClick: () => void } }).action
 
-  it('applied says the gym now shows on the map as reported by a climber', async () => {
-    answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 3, angle: 25, hold_sets: null })
+  afterEach(() => setOpenGymOnMap(null))
+
+  it('applied says other climbers can now find the board at the gym', async () => {
+    answer('report_gym_setup', APPLIED)
     expect((await sendReportWithMessages(place, draft)).result).toBe('applied')
-    expect(toast.success).toHaveBeenCalledWith('Klatreverket now shows on the map as reported by a climber.')
     expect(toasts()).toHaveLength(1)
+    expect(vi.mocked(toast.success).mock.calls[0][0]).toBe('Thanks. Other climbers can now find this board at Klatreverket.')
   })
 
-  it('already known says what the gym is listed as', async () => {
-    answer('report_gym_setup', { result: 'already_known', state: 'confirmed', layout_id: 5, angle: 40, hold_sets: null })
+  it('already known says what the gym is listed as, with the board’s short name', async () => {
+    answer('report_gym_setup', KNOWN)
     await sendReportWithMessages(place, draft)
-    expect(toast.info).toHaveBeenCalledWith('Klatreverket is already listed with a MoonBoard Masters 2019 at 40°.')
     expect(toasts()).toHaveLength(1)
+    expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket is listed with a Masters 2019 at 40°.')
   })
 
   it('already known with a board the app does not have still says it is listed', async () => {
-    answer('report_gym_setup', { result: 'already_known', state: 'reported', layout_id: 99, angle: 40, hold_sets: null })
+    answer('report_gym_setup', { ...KNOWN, layout_id: 99 })
     await sendReportWithMessages(place, draft)
-    expect(toast.info).toHaveBeenCalledWith('Klatreverket already has a board listed.')
+    expect(toasts()).toHaveLength(1)
+    expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket already has a board listed.')
+  })
+
+  it.each([
+    ['applied', APPLIED],
+    ['already known', KNOWN],
+    ['already known with a board the app lacks', { ...KNOWN, layout_id: 99 }],
+  ])('%s has a "See it" button that opens the gym on the map', async (_name, answered) => {
+    const open = vi.fn()
+    setOpenGymOnMap(open)
+    answer('report_gym_setup', answered)
+    await sendReportWithMessages(place, draft)
+    expect(action()?.label).toBe('See it')
+    // Nothing opens until it is pressed.
+    expect(open).not.toHaveBeenCalled()
+    action()!.onClick()
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith(GYM)
+  })
+
+  it('has no button when nothing can open the map', async () => {
+    answer('report_gym_setup', APPLIED)
+    await sendReportWithMessages(place, draft)
+    answer('report_gym_setup', KNOWN)
+    await sendReportWithMessages(place, draft)
+    expect(toasts()).toEqual([
+      ['Thanks. Other climbers can now find this board at Klatreverket.', { action: undefined }],
+      ['Klatreverket is listed with a Masters 2019 at 40°.', { action: undefined }],
+    ])
+  })
+
+  it('has no button once the way to open the map is taken away again', async () => {
+    setOpenGymOnMap(vi.fn())
+    setOpenGymOnMap(null)
+    answer('report_gym_setup', APPLIED)
+    await sendReportWithMessages(place, draft)
+    expect(action()).toBeUndefined()
+  })
+
+  it('uses the way to open the map that is registered when the message shows', async () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    setOpenGymOnMap(first)
+    answer('report_gym_setup', APPLIED)
+    await sendReportWithMessages(place, draft)
+    setOpenGymOnMap(second)
+    action()!.onClick()
+    expect(first).toHaveBeenCalledWith(GYM)
+    expect(second).not.toHaveBeenCalled()
   })
 
   it('already sent and invalid say nothing', async () => {
@@ -482,15 +538,16 @@ describe('report messages', () => {
     expect(toasts()).toEqual([])
   })
 
-  it('limit and unavailable say the board was added and the report was not sent', async () => {
+  it('a report that was not sent says nothing: the limit, no connection, sending off', async () => {
+    setOpenGymOnMap(vi.fn())
     answer('report_gym_setup', { result: 'limit' })
-    await sendReportWithMessages(place, draft)
+    expect((await sendReportWithMessages(place, draft)).result).toBe('limit')
+    h.throws = new TypeError('Failed to fetch')
+    expect((await sendReportWithMessages(place, draft)).result).toBe('unavailable')
+    h.throws = null
     onHost('localhost')
     expect((await sendReportWithMessages(place, draft)).result).toBe('unavailable')
-    expect(vi.mocked(toast.info).mock.calls).toEqual([
-      ['Board added. The gym report was not sent.'],
-      ['Board added. The gym report was not sent.'],
-    ])
+    expect(toasts()).toEqual([])
   })
 })
 
@@ -528,11 +585,16 @@ describe('a flag from the add flow', () => {
     expect(h.rpc.every((call) => call.fn === 'flag_gym_setup')).toBe(true)
   })
 
-  it('says so when the flag was sent', async () => {
-    answer('flag_gym_setup', { result: 'sent' })
-    await sendFlagOrReportWithMessages(place, draft)
-    expect(toast.success).toHaveBeenCalledWith('Thanks. We will check the setup listed for Klatreverket.')
-    expect(toasts()).toHaveLength(1)
+  it('says so when the flag was sent, with no "See it": nothing on the map has changed', async () => {
+    setOpenGymOnMap(vi.fn())
+    try {
+      answer('flag_gym_setup', { result: 'sent' })
+      await sendFlagOrReportWithMessages(place, draft)
+      expect(toast.success).toHaveBeenCalledWith("Thanks. We'll check Klatreverket.", { action: undefined })
+      expect(toasts()).toHaveLength(1)
+    } finally {
+      setOpenGymOnMap(null)
+    }
   })
 
   it('says nothing when it was already sent or invalid', async () => {
@@ -543,22 +605,29 @@ describe('a flag from the add flow', () => {
     expect(toasts()).toEqual([])
   })
 
-  it('says the board was added when the flag could not be sent', async () => {
+  it('says nothing when the flag could not be sent', async () => {
     answer('flag_gym_setup', { result: 'limit' })
-    await sendFlagOrReportWithMessages(place, draft)
+    expect((await sendFlagOrReportWithMessages(place, draft)).outcome.result).toBe('limit')
     h.throws = new TypeError('Failed to fetch')
-    await sendFlagOrReportWithMessages(place, draft)
-    expect(vi.mocked(toast.info).mock.calls).toEqual([
-      ['Board added. Your note about the gym was not sent.'],
-      ['Board added. Your note about the gym was not sent.'],
-    ])
+    expect((await sendFlagOrReportWithMessages(place, draft)).outcome.result).toBe('unavailable')
+    expect(toasts()).toEqual([])
   })
 
   it('shows the report message when the flag fell back to a report', async () => {
     answer('flag_gym_setup', { result: 'no_setup' })
     answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null })
-    await sendFlagOrReportWithMessages(place, draft)
-    expect(toast.success).toHaveBeenCalledWith('Klatreverket now shows on the map as reported by a climber.')
-    expect(toasts()).toHaveLength(1)
+    const open = vi.fn()
+    setOpenGymOnMap(open)
+    try {
+      await sendFlagOrReportWithMessages(place, draft)
+      expect(toasts()).toHaveLength(1)
+      const [text, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, { action: { label: string; onClick: () => void } }]
+      expect(text).toBe('Thanks. Other climbers can now find this board at Klatreverket.')
+      expect(options.action.label).toBe('See it')
+      options.action.onClick()
+      expect(open).toHaveBeenCalledWith(GYM)
+    } finally {
+      setOpenGymOnMap(null)
+    }
   })
 })

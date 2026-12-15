@@ -604,10 +604,13 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   reload. A live read that was already under way when the answer came does not undo it:
   the store lays such setups over every list it shows until a read that started later
   completes.
-- **Messages after adding a board.** Applied: the gym now shows on the map as reported by a
-  climber. Already known: what the gym is listed with. Limit or unavailable: the board was
-  added and the report was not sent. Already sent and invalid say nothing. They are raised
-  from `gymReports.ts`, because the add flow has moved on to the catalog by then.
+- **Messages after adding a board.** Applied: a thank-you that other climbers can now find
+  the board at the gym. Already known: what the gym is listed with. Both carry a "See it"
+  button that opens the gym on the map (the app shell hands `gymReports.ts` the way in with
+  `setOpenGymOnMap`). A stored flag: "Thanks. We'll check {gym}." Anything that was not
+  sent (the limit, no connection, sending off, already sent, invalid) says nothing: the
+  board was added, and a message offers no retry. They are raised from `gymReports.ts`,
+  because the add flow has moved on to the catalog by then.
 
 ## The import (already run)
 

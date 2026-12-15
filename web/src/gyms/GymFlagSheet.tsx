@@ -176,7 +176,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
       show(
         result === 'sent' ? 'success' : 'info',
         result === 'sent'
-          ? `Thanks. We will check the setup listed for ${gym.name}.`
+          ? `Thanks. We'll check ${gym.name}.`
           : `You have already told us about ${gym.name}.`,
       )
       onSent()

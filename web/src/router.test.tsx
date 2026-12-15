@@ -20,6 +20,7 @@ import { resetLastOpened } from './catalog/lastOpenedStore'
 import { loadSeed } from './catalog/filterSeed'
 import type { CatalogProblem } from './catalog/catalogSync'
 import { GYMS_SAVED_KEY, resetGymsStore, type Gym } from './gyms/gymsStore'
+import { GYM_REPORTS_DEV_KEY } from './gyms/gymReports'
 
 // Keep the slab deterministic and network-free so route behavior is what's tested.
 function problem(id: string, name: string): CatalogProblem {
@@ -45,10 +46,18 @@ vi.mock('./catalog/useSlab', () => ({
 }))
 
 // No Supabase: the gym list is whatever copy a test puts on the device, and nothing here
-// reaches a network. Signed out is what every test in this file assumes anyway.
-vi.mock('./supabase/client', () => ({ supabase: null, isConfigured: false }))
+// reaches a network. Signed out is what every test in this file assumes anyway. One test
+// puts a stand-in client here for the length of a single call (`sb.client`).
+const sb = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('./supabase/client', () => ({
+  get supabase() {
+    return sb.client
+  },
+  isConfigured: false,
+}))
 
 beforeEach(() => {
+  sb.client = null
   localStorage.clear()
   resetGymsStore()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
@@ -709,7 +718,7 @@ describe('adding a board at a gym', () => {
     expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
   })
 
-  it('adds the board, opens its catalog and shows there that the report was not sent', async () => {
+  it('adds the board and opens its catalog, with no message when the report was not sent', async () => {
     // Off the production host with the developer flag unset, nothing is sent: the report
     // ends as "unavailable".
     const { router } = renderWithRouter('/boards/add/5?gym=gym-0295')
@@ -721,8 +730,50 @@ describe('adding a board at a gym', () => {
     expect(router.state.location.pathname).toBe('/board/5/catalog')
     expect(getAddedBoardIds()).toEqual([5])
     expect(getActiveBoardId()).toBe(5)
-    expect(await screen.findByText('Board added. The gym report was not sent.')).toBeInTheDocument()
+    // Long enough for the answer, which comes without a network, to have shown a message.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(screen.queryByText(/not sent/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'See it' })).toBeNull()
     expect(router.state.location.pathname).toBe('/board/5/catalog')
+  })
+
+  it('after a report that was taken, "See it" on the message opens the gym on the map', async () => {
+    localStorage.setItem(GYM_REPORTS_DEV_KEY, '1') // sending is off outside production without it
+    const calls: { fn: string; args: Record<string, unknown> }[] = []
+    const { router } = renderWithRouter('/boards/add/5?gym=gym-0295')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(chosen(IKSU)).toBeInTheDocument()
+    // A database that takes the report. It is there for this one call only, so that
+    // nothing else on the page finds a client.
+    sb.client = {
+      rpc: (fn: string, args: Record<string, unknown>) => ({
+        abortSignal: async () => {
+          calls.push({ fn, args })
+          sb.client = null
+          return { data: { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }, error: null }
+        },
+      }),
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+
+    await screen.findByText('Alpha')
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({ fn: 'report_gym_setup', args: { p_gym_id: 'gym-0295', p_layout_id: 5 } })
+    expect(await screen.findByText('Thanks. Other climbers can now find this board at IKSU Sport.')).toBeInTheDocument()
+    // The message does not move the page by itself.
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+
+    fireEvent.click(screen.getByRole('button', { name: 'See it' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/find'))
+    expect(router.state.location.search).toMatchObject({ gym: 'gym-0295' })
+    // The gym's sheet, with the board this device just reported.
+    const sheet = await screen.findByRole('dialog', { name: 'IKSU Sport' })
+    expect(sheet).toHaveTextContent('MoonBoard Masters 2019')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(within(sheet).getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
   })
 
   it('Back closes the gym picker and stays on step 2', async () => {
