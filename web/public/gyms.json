@@ -743,5 +743,6 @@
 {"id": "gym-0754", "name": "climb pamoja", "city": "Watamu", "country": "Kenya", "lat": -3.3446354, "lng": 40.0291505, "led": true, "layoutId": 3, "angle": 25, "boardName": "MoonBoard 2024"},
 {"id": "gym-0755", "name": "NewBee Climbing Gym", "city": "Daegu", "country": "South Korea", "lat": 35.8386262, "lng": 128.6124429, "led": true},
 {"id": "gym-0756", "name": "Rocky Climb Moon", "city": "Rockhampton", "country": "Australia", "lat": -23.3750142, "lng": 150.5090838, "led": true},
-{"id": "gym-0757", "name": "BALVANIJA MOONBOARD", "city": "Ljubljana", "country": "Slovenia", "lat": 46.0682733, "lng": 14.5194972, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"}
+{"id": "gym-0757", "name": "BALVANIJA MOONBOARD", "city": "Ljubljana", "country": "Slovenia", "lat": 46.0682733, "lng": 14.5194972, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
+{"id": "gym-0758", "name": "Palpa Roca", "city": "Castelló de la Plana", "country": "Spain", "lat": 39.9755458, "lng": -0.0687896, "layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016"}
 ]
