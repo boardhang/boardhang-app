@@ -595,7 +595,7 @@
 {"id": "gym-0601", "name": "Social Climbing Moonboard", "city": "Leicester", "country": "United Kingdom", "lat": 52.6373107, "lng": -1.1361376, "led": true},
 {"id": "gym-0602", "name": "Guelph Grotto Moon Board (2016)", "city": "Guelph", "country": "Canada", "lat": 43.55231939999999, "lng": -80.2248005, "led": true},
 {"id": "gym-0603", "name": "I rampicanti climbing farm", "city": "Crispiano", "country": "Italy", "lat": 40.6031306, "lng": 17.2146724, "led": false},
-{"id": "gym-0604", "name": "IKSU Sport", "city": "Umeå", "country": "Sweden", "lat": 63.81858999999999, "lng": 20.3192457, "led": true},
+{"id": "gym-0604", "name": "IKSU Sport", "city": "Umeå", "country": "Sweden", "lat": 63.81858999999999, "lng": 20.3192457, "led": true, "layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"},
 {"id": "gym-0605", "name": "One Move Arad", "city": "Arad", "country": "Romania", "lat": 46.1620524, "lng": 21.3183886, "led": false},
 {"id": "gym-0606", "name": "Rock Solid Climbing + Fitness MoonBoard", "city": "Marana", "country": "United States", "lat": 32.330193, "lng": -111.0493008, "led": true},
 {"id": "gym-0607", "name": "Trepa: La Casa de la Escalada", "city": "Bogota", "country": "Colombia", "lat": 4.63383571788038, "lng": -74.07124612184957, "led": true},
