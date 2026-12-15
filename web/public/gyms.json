@@ -315,7 +315,7 @@
 {"id": "gym-0317", "name": "TRC Morrisville", "city": "Morrisville", "country": "United States", "lat": 35.8109137, "lng": -78.82097739999999, "led": true},
 {"id": "gym-0318", "name": "Milho Ventura", "city": "Serro", "country": "Brazil", "lat": -18.4730894, "lng": -43.4985413, "led": true},
 {"id": "gym-0319", "name": "KraftSenteret", "city": "Steinkjer", "country": "Norway", "lat": 64.0855357, "lng": 11.3614997, "led": true},
-{"id": "gym-0320", "name": "Klätterhallen i Norrköping", "city": "Norrköping", "country": "Sweden", "lat": 58.59750709999999, "lng": 16.2015297, "led": true},
+{"id": "gym-0320", "name": "Klätterhallen i Norrköping", "city": "Norrköping", "country": "Sweden", "lat": 58.59750709999999, "lng": 16.2015297, "led": true, "layoutId": 4, "angle": 40, "boardName": "MoonBoard Masters 2017"},
 {"id": "gym-0321", "name": "Sorbonne University Climbing Gym", "city": "Abu Dhabi", "country": "United Arab Emirates", "lat": 24.453884, "lng": 54.3773438, "led": false},
 {"id": "gym-0322", "name": "ROCK TIME CENTER Pistoia", "city": "Pistoia", "country": "Italy", "lat": 43.9303475, "lng": 10.9078587, "led": true},
 {"id": "gym-0323", "name": "KLETTERKITZ", "city": "Kitzbühel", "country": "Austria", "lat": 47.4435946, "lng": 12.3996585, "led": true, "layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"},
