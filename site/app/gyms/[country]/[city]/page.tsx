@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
-import { Crumbs, GymList, gymMetadata, Legend, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
+import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
 import { appMapRegionUrl, boardKnownCount, directory, plural } from '@/lib/gyms'
 
 type Params = { country: string; city: string }
@@ -56,7 +56,6 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
               ? `${n === 1 ? 'Its board is not' : 'No board is'} known yet: if you climb here, tell us which board it is.`
               : `Board known for ${known} so far.`}
           </p>
-          <Legend />
           <GymMap className="mt-6 h-72" pins={pinsFor(city.listed)} />
           <GymList gyms={city.listed} />
           <p className="mt-6 empty:hidden">

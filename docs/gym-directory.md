@@ -449,7 +449,7 @@ of the last pull, publish and deploy.
   which board it has. The one board fact shown without our checking or a climber's word is
   "LED lights: yes, according to the public list", on gyms whose `led` is `true`. No page
   suggests that a gym or Moon Climbing endorses Boardhang.
-- Lists, counts and the legend treat reported and confirmed alike as "board known": a
+- Lists and counts treat reported and confirmed alike as "board known": a
   filled pin, the board and angle in the list row (with "Reported by a climber" on a
   reported one) and "board known for N" counts. A list puts the gyms with a known board
   first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
@@ -477,7 +477,8 @@ of the last pull, publish and deploy.
 ### The map
 
 Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for a
-gym whose board is known, hollow for not confirmed. It is an enhancement: the list beside
+gym whose board is known, hollow for not confirmed. The map has no legend: each list row
+shows the same dot beside its words. It is an enhancement: the list beside
 it carries the same facts, and with scripting off or the tile host unreachable the page
 reads the same.
 

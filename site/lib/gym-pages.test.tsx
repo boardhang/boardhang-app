@@ -160,7 +160,8 @@ describe('the list pages', () => {
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
     expect(out).toContain('5 gyms in Stockholm, Sweden have a MoonBoard. Board known for 4 so far.')
     expect(out).toContain('MoonBoard 2024 · 25° · Reported by a climber')
-    expect(out).toContain('Board known: confirmed by us, or reported by a climber')
+    // No legend above the map: the list rows carry the same dots, each with its words.
+    expect(out).not.toContain('Board known: confirmed by us')
     expect(out).not.toContain('Closed Gym')
   })
 

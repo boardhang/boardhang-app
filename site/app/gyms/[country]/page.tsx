@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
-import { Crumbs, gymMetadata, Legend, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
+import { Crumbs, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
 import { appMapRegionUrl, boardKnownCount, directory, plural } from '@/lib/gyms'
 
 type Params = { country: string }
@@ -47,7 +47,6 @@ export default async function CountryPage({ params }: { params: Promise<Params> 
             {plural(cities.length, 'town', 'towns and cities')}.{' '}
             {known === 0 ? 'No board is known yet.' : `Board known for ${known} so far.`}
           </p>
-          <Legend />
           <GymMap className="mt-6 h-80" pins={pinsFor(country.listed)} />
           <ul className="mt-6 divide-y divide-[var(--border)] border-y border-[var(--border)]">
             {cities.map((city) => (

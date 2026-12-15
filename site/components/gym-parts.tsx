@@ -107,19 +107,6 @@ function GymRows({ gyms, className = 'mt-6' }: { gyms: Gym[]; className?: string
   )
 }
 
-export function Legend() {
-  return (
-    <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-[var(--muted)]">
-      <span className="inline-flex items-center gap-1.5">
-        <Dot filled /> Board known: confirmed by us, or reported by a climber
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <Dot filled={false} /> Not confirmed: from a public list, nobody has checked it
-      </span>
-    </p>
-  )
-}
-
 /** A link to the map in the app. Renders nothing while the map page has not shipped
  *  (`href` is null then, see `APP_MAP_LIVE`). */
 export function MapLink({ href, children }: { href: string | null; children: ReactNode }) {

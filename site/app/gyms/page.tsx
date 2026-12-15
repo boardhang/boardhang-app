@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { GymMap } from '@/components/gym-map'
-import { gymMetadata, Legend, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
+import { gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
 import { byContinent } from '@/lib/continents'
 import { appMapUrl, directory, plural } from '@/lib/gyms'
 
@@ -21,7 +21,6 @@ export default function GymsIndex() {
         {plural(countries.length, 'country', 'countries')}. Find the nearest one. Where a gym’s board is known,
         you can open it in Boardhang to browse and light problems.
       </p>
-      <Legend />
       <GymMap className="mt-6 h-80" pins={pinsFor(directory.listed)} />
       <p className="mt-4 empty:hidden">
         <MapLink href={appMapUrl()}>Open the map in Boardhang</MapLink>
