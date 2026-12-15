@@ -9,7 +9,7 @@
 
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { FilterSpecification, GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
-import { boundsOf, type LatLng } from './gymSearch'
+import { areaHolds, boundsOf, type LatLng, type MapArea } from './gymSearch'
 import { hasSetup, type Gym } from './gymsStore'
 import { loadMapLibre, MAP_STYLE_DARK, MAP_STYLE_LIGHT, type MapLibreModule } from './mapLibre'
 
@@ -18,10 +18,23 @@ export interface MapView {
   zoom: number
 }
 
+function areaOf(map: MapLibreMap): MapArea {
+  const c = map.getCenter()
+  const b = map.getBounds()
+  return {
+    center: { lat: c.lat, lng: c.lng },
+    west: b.getWest(),
+    south: b.getSouth(),
+    east: b.getEast(),
+    north: b.getNorth(),
+  }
+}
+
 export interface GymMapHandle {
   flyTo(at: LatLng, zoom: number): void
-  /** Centre on a gym at the zoom the map has. If its pin is inside a cluster there, zoom in
-   *  just far enough for the pin to stand on its own. */
+  /** Bring a gym's pin into sight. A gym in view is not moved to; one outside is centred
+   *  at the zoom the map has. If its pin is inside a cluster, zoom in just far enough for
+   *  the pin to stand on its own. */
   showGym(gym: Gym): void
   /** Show all of these points; a single point is centred at `maxZoom`. */
   fitTo(points: LatLng[], maxZoom: number): void
@@ -38,8 +51,9 @@ interface Props {
   /** Where the map starts. Read once. */
   initialView: MapView
   onSelect: (id: string) => void
-  /** The map stopped moving. `byUser` is false for a move this component was asked to make. */
-  onMoveEnd: (center: LatLng, byUser: boolean) => void
+  /** The map stopped moving, and once when it first shows. `byUser` is false for a move
+   *  this component was asked to make. */
+  onMoveEnd?: (area: MapArea, byUser: boolean) => void
   onFailed: () => void
 }
 
@@ -48,6 +62,7 @@ const ME_SOURCE = 'me'
 // The theme's primary and background are CSS variables the canvas cannot read, so the
 // pins use the brand blue directly (brand/README.md), as the content site's map does.
 const BRAND = '#3b82f6'
+const ME_COLOR = '#f97316'
 const PIN_LAYERS = ['gym-pins-hollow', 'gym-pins-filled']
 
 /** What a GeoJSON source takes as data. */
@@ -150,15 +165,27 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
       'circle-stroke-width': 3,
     },
   })
+  // The user's own position: another colour than the gyms, in a soft halo, so it is not
+  // taken for a gym.
+  map.addLayer({
+    id: 'me-halo',
+    type: 'circle',
+    source: ME_SOURCE,
+    paint: {
+      'circle-color': ME_COLOR,
+      'circle-opacity': 0.22,
+      'circle-radius': 20,
+    },
+  })
   map.addLayer({
     id: 'me-dot',
     type: 'circle',
     source: ME_SOURCE,
     paint: {
-      'circle-color': '#0ea5e9',
-      'circle-radius': 7,
+      'circle-color': ME_COLOR,
+      'circle-radius': 6,
       'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 3,
+      'circle-stroke-width': 2.5,
     },
   })
 }
@@ -267,13 +294,15 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
           credit?.removeAttribute('open')
           setStyled((n) => n + 1)
         })
+        current.once('load', () => {
+          if (!dead) latest.current.onMoveEnd?.(areaOf(current), false)
+        })
         // The style did not load: no map. An error after that (one tile) leaves it up.
         current.on('error', () => {
           if (!everStyled) setTimeout(fail, 0)
         })
         current.on('moveend', (e) => {
-          const c = current.getCenter()
-          latest.current.onMoveEnd({ lat: c.lat, lng: c.lng }, 'originalEvent' in e && !!e.originalEvent)
+          latest.current.onMoveEnd?.(areaOf(current), 'originalEvent' in e && !!e.originalEvent)
         })
 
         const idOf = (feature: MapGeoJSONFeature | undefined) => String(feature?.properties?.id ?? '')
@@ -345,7 +374,9 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
       const mine = () => turn === showTurn.current && mapRef.current === map
       void zoomToUncluster(map, gym.id).then((zoom) => {
         if (!mine()) return
-        map.easeTo({ center, ...(zoom !== null && zoom > map.getZoom() ? { zoom } : {}), duration: 500 })
+        const closer = zoom !== null && zoom > map.getZoom()
+        const inView = areaHolds(areaOf(map), gym)
+        if (closer || !inView) map.easeTo({ center, ...(closer ? { zoom } : {}), duration: 500 })
         // The gym may have been outside the loaded tiles, so its cluster was not known:
         // look once more where the map has come to rest.
         if (zoom !== null) return

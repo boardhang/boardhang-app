@@ -100,7 +100,7 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `name`, `country`, `city` | What the pages show. Free to correct. |
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
-| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A page shows it only when `true`, worded as the list's claim. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true`, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
 | `state` | `unconfirmed`, `reported` (a climber sent the board in from the app), `confirmed` or `closed`. |
 | `layoutId`, `angle`, `boardName` | The board, for a reported or confirmed gym only; `null` otherwise. Validation rejects a board or angle the app lacks and a name that is not that board's. |
 | `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. `null` for a gym without a board. |
@@ -117,8 +117,8 @@ and stays on the old city's page; the page is named after what most of its gyms 
 | State | Means | Pin | Sheet and gym page | Board filters, "Open this board" | Indexed, in sitemap |
 | --- | --- | --- | --- | --- | --- |
 | Not confirmed | On the list, board unknown | Hollow | "Not confirmed" note; "I climb here" in the app | No | No |
-| Reported by a climber | The first climber's report | Filled | Setup, "Reported by a climber"; "This is not correct" in the app | Yes | No |
-| Confirmed | Set or checked by the owner | Filled | Setup; "This is not correct" in the app | Yes | Yes |
+| Reported by a climber | The first climber's report | Filled | Setup, "Reported by a climber"; "Something not right? Tell us" in the app | Yes | No |
+| Confirmed | Set or checked by the owner | Filled | Setup; "Something not right? Tell us" in the app | Yes | Yes |
 | Closed | Gym or board gone | None | "Closed" note, on the site only | No | No |
 
 ```
@@ -510,34 +510,40 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   confirmed, has no pin and no card, and search and "Near me" do not find it. It stays in
   the list for the add-board flow's gym picker, and a link with its id (`?gym=`) still
   opens its sheet.
-- **The cards** are the 20 gyms nearest the middle of the map, re-sorted each time the map
-  stops moving (not while a finger is on the strip). A search matches gym name, city and
-  country without case or accents; it shows every match, narrows the pins and fits the map
-  to them. The cards are the keyboard and screen-reader route to every gym, because the
-  pins are canvas. A reported gym's card says "Reported by a climber" under its board.
-- **Scrolling the cards moves the map.** When the user scrolls the strip and it comes to
-  rest, the card in the middle is marked, with its pin, and the map centres on it at the
-  zoom it has. If the pin is inside a cluster, the map zooms in just far enough for it to
-  stand alone. These moves do not re-sort the cards. A pin the user picks stays marked,
-  and its card first, after its sheet closes, until the user moves the map.
-- **Filters** sit under the search box: one per board that at least one gym has, with its
-  count ("MoonBoard 2019", without "Masters"). They narrow the pins and the cards and
-  combine with each other and with the search.
+- **The cards** are the gyms on the part of the map in view, nearest first: from the
+  user's position after "Near me", else from the middle of the map. They follow every move
+  of the map. With no gym in view the strip says so and offers "Go to the nearest". A
+  search matches gym name, city and country without case or accents; it shows every match,
+  wherever the map is, narrows the pins and fits the map to them. With no map the cards
+  are every gym, as a plain list. The cards are the keyboard and screen-reader route to
+  the gyms, because the pins are canvas. A reported gym's card says "Reported by a
+  climber" under its board.
+- **Scrolling the cards marks a pin.** When the user scrolls the strip and it comes to
+  rest, the card in the middle is marked, with its pin. The map moves only if it must: to
+  a gym outside the view, or closer in, just far enough, when the pin is inside a cluster.
+  Such a move does not change the cards. A pin the user picks stays marked after its sheet
+  closes.
+- **Filters** sit under the search box: one per board that at least one gym has
+  ("MoonBoard 2019", without "Masters"). Each shows how many gyms in view (or in the
+  search) have that board, 0 included, and keeps its place. They narrow the pins and the
+  cards and combine with each other and with the search.
 - **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
   clustered GeoJSON source, a filled circle for a gym with a setup (the hollow layer for
-  one without is unused on this page), a ring on the selected gym. The style follows the app theme. `mapLibre.ts` is the
+  one without is unused on this page), a ring on the selected gym. The user's position is an orange dot in a halo. The style follows the app theme. `mapLibre.ts` is the
   only import of the library and it is dynamic. The build names its chunk, stylesheet and
   worker `maplibre-gl-*`; those are kept out of the service worker's precache
   (`globIgnores`) and nothing caches them at runtime. Tiles are never cached either: the
   tile host's terms forbid it.
 - **No connection, or the map cannot load:** the page says "The map needs a connection",
   the map area goes away and the cards become a plain list. Search still works.
-- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, the list's LED line when
-  `led` is `true`, the "Tell us" mail link with the address as text, and the website when
-  there is one. A gym with a setup also shows its board, angle, known hold sets, "Reported
-  by a climber" when it is one, "Open this board" (which behaves like any board link,
-  `gymLinks.ts`) and "This is not correct". A gym without one shows the "Not confirmed"
-  note and "I climb here".
+- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, and the website when
+  there is one. A gym with a setup also shows a box with the board's picture, name, angle,
+  known hold sets, a badge for the list's `led` flag ("LED lights" for `true`, "No LED
+  lights listed" for `false`, nothing for unknown) and "Reported by a climber" when it is
+  one; then "Open this board" (which behaves like any board link, `gymLinks.ts`) and the
+  link "Something not right? Tell us", which opens the flag sheet. A gym without a setup,
+  reachable only by a link, shows the "Not confirmed" note, "I climb here" and the "Tell
+  us" mail link with the address as text.
 - **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
   success it centres the map, shows a dot and puts distances on the cards; when the nearest
   gym is more than about 200 km away it shows the user and that gym together. Denied,
@@ -575,7 +581,7 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
 - **"I climb here"** on the sheet of a gym with no setup opens the add flow with that gym
   chosen. The tap sends nothing. A board the climber has already added opens its edit page,
   and nothing is reported from there.
-- **"This is not correct"** on the sheet of a gym with a setup opens the flag sheet
+- **"Something not right? Tell us"** on the sheet of a gym with a setup opens the flag sheet
   (`GymFlagSheet.tsx`): an optional board, its angle and an optional note of at most 280
   characters. A chosen board needs an angle before "Send" is enabled; a board with one angle
   takes it. After a flag is sent, or found already sent, the action reads "Sent" until the

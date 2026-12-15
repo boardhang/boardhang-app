@@ -1,13 +1,16 @@
 // The sheet over the map for one gym: its name and place, what we know about its board,
-// "I climb here" for a gym with no known board, "This is not correct" for a gym with one,
+// "I climb here" for a gym with no known board, "Something not right? Tell us" for a gym with one,
 // the "Tell us" link and its website. Which gym is open lives in the URL (`?gym=`), so
 // this component only renders it; FindGym owns opening and closing.
 
 import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, Lightbulb, LightbulbOff } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
+import { boardByLayoutId } from '../board/boards'
+import { BoardPicture } from '../boards/BoardPicture'
 import { GymFlagSheet } from './GymFlagSheet'
 import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
 import { hasFlaggedGym } from './gymReports'
@@ -30,6 +33,7 @@ export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => voi
 function GymSheetBody({ gym }: { gym: Gym }) {
   const navigate = useNavigate()
   const holdSets = gymHoldSetNames(gym)
+  const board = gym.layoutId === undefined ? undefined : boardByLayoutId(gym.layoutId)
   const [flagOpen, setFlagOpen] = useState(false)
   // Read from the module's memory on every render, so a gym flagged earlier in this
   // page load still says "Sent"; the state only makes this sheet render again.
@@ -48,14 +52,34 @@ function GymSheetBody({ gym }: { gym: Gym }) {
 
       {hasSetup(gym) ? (
         <div className="space-y-3">
-          <div className="rounded-xl border p-3">
-            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Board</p>
-            <p className="mt-1 font-medium">{gym.boardName}</p>
-            <p className="text-sm text-muted-foreground">Set at {gym.angle}°</p>
-            {holdSets.length > 0 && (
-              <p className="mt-1 text-sm text-muted-foreground">Hold sets: {holdSets.join(', ')}</p>
+          <div className="flex items-center gap-3 rounded-xl border p-3">
+            {board && (
+              <BoardPicture
+                board={board}
+                visibleHoldSetIds={gym.holdSets ? new Set(gym.holdSets) : undefined}
+                className="w-16 shrink-0"
+              />
             )}
-            {isReported(gym) && <p className="mt-2 text-sm font-medium">{REPORTED_BY_CLIMBER}</p>}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Board</p>
+              <p className="mt-1 font-medium">{gym.boardName}</p>
+              <p className="text-sm text-muted-foreground">Set at {gym.angle}°</p>
+              {holdSets.length > 0 && (
+                <p className="mt-1 text-sm text-muted-foreground">Hold sets: {holdSets.join(', ')}</p>
+              )}
+              {/* The public list's word from May 2026, so a "no" is worded as what is listed. */}
+              {gym.led === true && (
+                <Badge className="mt-2">
+                  <Lightbulb /> LED lights
+                </Badge>
+              )}
+              {gym.led === false && (
+                <Badge variant="outline" className="mt-2 text-muted-foreground">
+                  <LightbulbOff /> No LED lights listed
+                </Badge>
+              )}
+              {isReported(gym) && <p className="mt-2 text-sm font-medium">{REPORTED_BY_CLIMBER}</p>}
+            </div>
           </div>
           <Button
             className="w-full"
@@ -70,17 +94,20 @@ function GymSheetBody({ gym }: { gym: Gym }) {
           </Button>
           {/* After a flag the action stays focusable (aria-disabled, not disabled), so focus
               has somewhere to return to when the flag sheet closes. */}
-          <Button
-            ref={flagAction}
-            variant="outline"
-            className="w-full aria-disabled:opacity-50"
-            aria-disabled={flagSent || undefined}
-            onClick={() => {
-              if (!flagSent) setFlagOpen(true)
-            }}
-          >
-            {flagSent ? 'Sent' : 'This is not correct'}
-          </Button>
+          <div className="text-center">
+            <Button
+              ref={flagAction}
+              variant="link"
+              size="sm"
+              className="text-muted-foreground aria-disabled:opacity-50"
+              aria-disabled={flagSent || undefined}
+              onClick={() => {
+                if (!flagSent) setFlagOpen(true)
+              }}
+            >
+              {flagSent ? 'Thanks, sent' : 'Something not right? Tell us'}
+            </Button>
+          </div>
           <GymFlagSheet
             gym={gym}
             open={flagOpen}
@@ -110,17 +137,15 @@ function GymSheetBody({ gym }: { gym: Gym }) {
         </div>
       )}
 
-      {/* The list's word, not ours, and only a yes: a "no" from May 2026 may be out of date. */}
-      {gym.led === true && (
-        <p className="text-sm text-muted-foreground">LED lights: yes, according to the public list.</p>
+      {/* A gym with a board has the flag link above for this; one without has only email. */}
+      {!hasSetup(gym) && (
+        <p className="text-sm">
+          <a href={tellUsHref(gym)} className="font-medium text-primary underline underline-offset-4">
+            {tellUsLabel(gym)}
+          </a>
+          <span className="text-muted-foreground"> or write to {CONTACT_EMAIL}</span>
+        </p>
       )}
-
-      <p className="text-sm">
-        <a href={tellUsHref(gym)} className="font-medium text-primary underline underline-offset-4">
-          {tellUsLabel(gym)}
-        </a>
-        <span className="text-muted-foreground"> or write to {CONTACT_EMAIL}</span>
-      </p>
 
       {gym.website && (
         <a

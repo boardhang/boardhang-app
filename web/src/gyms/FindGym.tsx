@@ -18,6 +18,7 @@ import { parseLatLng } from './findGymSearch'
 import { GymMap, type GymMapHandle, type MapView } from './GymMap'
 import { GymSheet } from './GymSheet'
 import {
+  areaHolds,
   boardsPresent,
   distanceKm,
   filterGyms,
@@ -28,6 +29,7 @@ import {
   searchGyms,
   type GymFilters,
   type LatLng,
+  type MapArea,
 } from './gymSearch'
 import {
   ensureGymsLoaded,
@@ -41,8 +43,6 @@ import {
 } from './gymsStore'
 import { describeNearMeIssue, useNearMe } from './useNearMe'
 
-/** How many cards the strip shows when nothing is searched. */
-const STRIP_SIZE = 20
 /** Europe, where most of the list is: the view with no link and no location. */
 const DEFAULT_VIEW: MapView = { center: { lat: 50, lng: 10 }, zoom: 3.3 }
 const GYM_ZOOM = 13
@@ -50,6 +50,8 @@ const REGION_ZOOM = 10
 const NEAR_ME_ZOOM = 9
 /** A scroll of the strip counts as the user's for this long after they last touched it. */
 const STRIP_TOUCH_MS = 3000
+/** How long after a strip scroll a map move still counts as caused by it. */
+const STRIP_MOVE_MS = 2500
 /** The strip has stopped scrolling when it has been still this long. */
 const SCROLL_SETTLE_MS = 140
 /** Beyond this, "Near me" shows the user and the nearest gym together. */
@@ -90,29 +92,11 @@ export function FindGym() {
   const loaded = state.status === 'loaded'
 
   const [query, setQuery] = useState('')
-  const [center, setCenter] = useState<LatLng | null>(null)
   const [me, setMe] = useState<LatLng | null>(null)
-  const [pinnedId, setPinnedId] = useState<string | null>(null)
   const [mapFailed, setMapFailed] = useState(false)
   const mapRef = useRef<GymMapHandle>(null)
   const strip = useRef<HTMLDivElement>(null)
   const searchBox = useRef<HTMLInputElement>(null)
-  // The strip is "in use" while a finger or the mouse button is down on it. Touch events,
-  // not pointer events: the browser cancels a pointer the moment a swipe becomes a scroll,
-  // with the finger still down. A map centre that arrives meanwhile waits in `heldCenter`.
-  const stripInUse = useRef(false)
-  const heldCenter = useRef<LatLng | null>(null)
-  const holdStrip = () => {
-    stripInUse.current = true
-  }
-  const releaseStrip = () => {
-    stripInUse.current = false
-    if (heldCenter.current) {
-      setCenter(heldCenter.current)
-      heldCenter.current = null
-    }
-  }
-
   // An unknown id opens the plain map: no sheet, no error.
   const selected = useMemo(
     () => (search.gym ? (gyms.find((gym) => gym.id === search.gym) ?? null) : null),
@@ -129,7 +113,11 @@ export function FindGym() {
     // Only the first loaded render counts; later URL changes must not move the map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
-  const origin = center ?? initialView.center
+  // What the map shows, as of the last move that counts for the cards (see onMoveEnd).
+  const [area, setArea] = useState<MapArea | null>(null)
+  // The cards' order: nearest first from the user's position once "Near me" has it, and
+  // from the middle of the map until then.
+  const origin = me ?? area?.center ?? initialView.center
 
   // The map is of gyms whose board is known (reported or confirmed). A gym without one
   // stays in the list for the add-board flow's picker, and a link with its id still opens
@@ -151,20 +139,29 @@ export function FindGym() {
   const matches = useMemo(() => searchGyms(filterGyms(shown, filters), query), [shown, filters, query])
   const searching = query.trim() !== ''
 
+  // The cards are the gyms on the part of the map in view; a search shows every match
+  // (and fits the map to them). With no map, or before it has shown, they are all the gyms.
   const cards = useMemo(() => {
-    const sorted = nearestGyms(matches, origin, searching ? undefined : STRIP_SIZE)
-    // A card the user just picked stays first; a gym picked on the map is always there.
-    const leadIds = [...new Set([pinnedId, selected?.id])].filter((id): id is string => !!id)
-    const front = leadIds
-      .map((id) => matches.find((gym) => gym.id === id))
-      .filter((gym): gym is Gym => gym !== undefined)
-    return [...front, ...sorted.filter((gym) => !leadIds.includes(gym.id))]
-  }, [matches, origin, searching, pinnedId, selected])
+    const inView = area && !searching && !mapFailed ? matches.filter((gym) => areaHolds(area, gym)) : matches
+    return nearestGyms(inView, origin)
+  }, [matches, origin, area, searching, mapFailed])
+
+  // Each pill's number: the gyms with that board among what the cards would show with no
+  // board filter on, so it follows the map and the search. The pills themselves stay put.
+  const boardCounts = useMemo(() => {
+    const found = searchGyms(shown, query)
+    const inView = area && !searching && !mapFailed ? found.filter((gym) => areaHolds(area, gym)) : found
+    const counts = new Map<number, number>()
+    for (const gym of inView) {
+      if (gym.layoutId !== undefined) counts.set(gym.layoutId, (counts.get(gym.layoutId) ?? 0) + 1)
+    }
+    return counts
+  }, [shown, query, area, searching, mapFailed])
 
   // A search moves the map to its matches.
   useEffect(() => {
     if (searching && matches.length > 0) {
-      movedByStrip.current = false
+      movedByStrip.current = 0
       mapRef.current?.fitTo(matches, GYM_ZOOM - 1)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -217,13 +214,14 @@ export function FindGym() {
   // ── Scrolling the cards moves the map ───────────────────────────────────────
   // When the user scrolls the strip and it comes to rest, the map centres on the card in
   // the middle and marks its pin. Only the user's own scrolls count: the strip also
-  // scrolls when a sheet opens and when the cards are re-sorted.
+  // scrolls when a sheet opens and when the cards change.
   const [focusId, setFocusId] = useState<string | null>(null)
   const stripTouchedAt = useRef(0)
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  // The map is where a strip scroll put it (one move, or two when it also zooms in): those
-  // moves must not re-sort the cards the user is scrolling through. Any other move ends it.
-  const movedByStrip = useRef(false)
+  // When a strip scroll last asked the map to show a gym. The map moves that follow (it
+  // zooms in on a cluster, say) must not change the cards the user is scrolling through.
+  // It lapses, so a later move the page did not ask for (a resize) is not dropped.
+  const movedByStrip = useRef(0)
   const touchStrip = () => {
     stripTouchedAt.current = Date.now()
   }
@@ -243,7 +241,7 @@ export function FindGym() {
     const gym = best && matches.find((g) => g.id === best.id)
     if (!gym || gym.id === focusId) return
     setFocusId(gym.id)
-    movedByStrip.current = true
+    movedByStrip.current = Date.now()
     mapRef.current?.showGym(gym)
   }
 
@@ -256,8 +254,7 @@ export function FindGym() {
 
   const pickCard = (gym: Gym) => {
     setFocusId(gym.id)
-    setPinnedId(gym.id)
-    movedByStrip.current = false
+    movedByStrip.current = 0
     mapRef.current?.flyTo(gym, GYM_ZOOM)
     openSheet(gym)
   }
@@ -265,33 +262,32 @@ export function FindGym() {
   const pickPin = (id: string) => {
     const gym = gyms.find((g) => g.id === id)
     if (!gym) return
-    // The pin stays the marked one, and its card first, after the sheet closes.
+    // The pin stays the marked one after the sheet closes.
     setFocusId(gym.id)
-    setPinnedId(gym.id)
     openSheet(gym)
   }
 
-  const onMoveEnd = (at: LatLng, byUser: boolean) => {
-    if (byUser) {
-      setPinnedId(null)
-      setFocusId(null)
-      movedByStrip.current = false
-    } else if (movedByStrip.current) {
-      return
-    }
-    // Re-sorting under a finger that is scrolling the strip would move the cards away, so
-    // the new centre waits until the strip is let go.
-    if (stripInUse.current) heldCenter.current = at
-    else setCenter(at)
+  const onMoveEnd = (next: MapArea, byUser: boolean) => {
+    if (byUser) movedByStrip.current = 0
+    else if (Date.now() - movedByStrip.current < STRIP_MOVE_MS) return
+    setArea(next)
+  }
+
+  // An empty part of the map: go to the gym nearest its middle.
+  const showNearest = () => {
+    const [nearest] = nearestGyms(matches, area?.center ?? origin, 1)
+    if (!nearest) return
+    movedByStrip.current = 0
+    mapRef.current?.flyTo(nearest, REGION_ZOOM)
   }
 
   // ── Near me ─────────────────────────────────────────────────────────────────
   const nearMe = useNearMe((at) => {
     setMe(at)
-    setCenter(at)
-    setPinnedId(null)
     setFocusId(null)
-    movedByStrip.current = false
+    movedByStrip.current = 0
+    // The cards are re-sorted from here: start at the nearest.
+    strip.current?.scrollTo?.({ left: 0 })
     const [nearest] = nearestGyms(shown, at, 1)
     if (nearest && distanceKm(at, nearest) > FAR_KM) mapRef.current?.fitTo([at, nearest], REGION_ZOOM)
     else mapRef.current?.flyTo(at, NEAR_ME_ZOOM)
@@ -362,7 +358,8 @@ export function FindGym() {
                 onPressedChange={() => toggleBoard(board.layoutId)}
                 className="shrink-0 bg-background shadow"
               >
-                {pillName(board.name)} <span className="text-muted-foreground">{board.count}</span>
+                {pillName(board.name)}{' '}
+                <span className="text-muted-foreground">{boardCounts.get(board.layoutId) ?? 0}</span>
               </Toggle>
             ))}
           </div>
@@ -396,21 +393,9 @@ export function FindGym() {
         onWheel={touchStrip}
         onTouchMove={touchStrip}
         onKeyDown={touchStrip}
-        onTouchStart={() => {
-          touchStrip()
-          holdStrip()
-        }}
-        onTouchEnd={() => {
-          touchStrip()
-          releaseStrip()
-        }}
-        onTouchCancel={releaseStrip}
-        onMouseDown={() => {
-          touchStrip()
-          holdStrip()
-        }}
-        onMouseUp={releaseStrip}
-        onMouseLeave={releaseStrip}
+        onTouchStart={touchStrip}
+        onTouchEnd={touchStrip}
+        onMouseDown={touchStrip}
         className={cn(
           'z-10 flex gap-2',
           showMap ? 'absolute inset-x-0 bottom-0 snap-x overflow-x-auto p-3' : 'flex-col',
@@ -420,7 +405,15 @@ export function FindGym() {
           [0, 1, 2].map((i) => (
             <Skeleton key={i} data-testid="gym-card-placeholder" className="h-24 w-60 shrink-0 rounded-xl" />
           ))}
-        {loaded && cards.length === 0 && (
+        {loaded && cards.length === 0 && matches.length > 0 && (
+          <div className="w-full rounded-xl border bg-background p-3 text-center text-sm shadow">
+            <p className="text-muted-foreground">No gyms in this part of the map.</p>
+            <Button className="mt-2" variant="secondary" size="sm" onClick={showNearest}>
+              Go to the nearest
+            </Button>
+          </div>
+        )}
+        {loaded && matches.length === 0 && (
           <div className="w-full rounded-xl border bg-background p-3 text-center text-sm shadow">
             <p className="text-muted-foreground">
               {searching

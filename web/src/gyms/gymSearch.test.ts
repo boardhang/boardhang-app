@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FIND_GYM_SEARCH_DEFAULTS, parseLatLng, validateFindGymSearch } from './findGymSearch'
 import {
+  areaHolds,
   boardsPresent,
   boundsOf,
   distanceKm,
@@ -11,6 +12,7 @@ import {
   nearestGyms,
   NO_FILTERS,
   searchGyms,
+  type MapArea,
 } from './gymSearch'
 import type { Gym } from './gymsStore'
 
@@ -132,6 +134,54 @@ describe('distance', () => {
       { lat: 53.386, lng: -1.476 },
       { lat: 63.818, lng: 20.318 },
     ])
+  })
+})
+
+describe('areaHolds', () => {
+  // Scandinavia and the Baltic.
+  const NORTH: MapArea = { center: { lat: 60, lng: 15 }, west: 5, south: 55, east: 25, north: 65 }
+
+  it('holds a point inside, edges included', () => {
+    expect(areaHolds(NORTH, { lat: 59.34, lng: 18.05 })).toBe(true)
+    expect(areaHolds(NORTH, { lat: 55, lng: 5 })).toBe(true)
+    expect(areaHolds(NORTH, { lat: 65, lng: 25 })).toBe(true)
+  })
+
+  it('does not hold a point north or south of it', () => {
+    expect(areaHolds(NORTH, { lat: 65.1, lng: 18 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 54.9, lng: 18 })).toBe(false)
+  })
+
+  it('does not hold a point east or west of it', () => {
+    expect(areaHolds(NORTH, { lat: 60, lng: 25.1 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 60, lng: 4.9 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 60, lng: -170 })).toBe(false)
+  })
+
+  it('holds points on both sides of the date line when the view crosses it', () => {
+    // The same view of the Pacific, as the map gives it from either side.
+    const eastPast180: MapArea = { center: { lat: 0, lng: 180 }, west: 170, south: -20, east: 190, north: 20 }
+    const westPastMinus180: MapArea = { center: { lat: 0, lng: -180 }, west: -190, south: -20, east: -170, north: 20 }
+    for (const area of [eastPast180, westPastMinus180]) {
+      expect(areaHolds(area, { lat: -17.7, lng: 178 })).toBe(true)
+      expect(areaHolds(area, { lat: -13.8, lng: -172 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: 180 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: -180 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: 165 })).toBe(false)
+      expect(areaHolds(area, { lat: 0, lng: -165 })).toBe(false)
+      expect(areaHolds(area, { lat: 0, lng: 0 })).toBe(false)
+    }
+  })
+
+  it('holds every longitude when the view is as wide as the world, and still checks the latitude', () => {
+    const world: MapArea = { center: { lat: 0, lng: 0 }, west: -200, south: -60, east: 200, north: 70 }
+    const exactly: MapArea = { center: { lat: 0, lng: 0 }, west: -180, south: -60, east: 180, north: 70 }
+    for (const area of [world, exactly]) {
+      expect(areaHolds(area, { lat: 59.34, lng: 18.05 })).toBe(true)
+      expect(areaHolds(area, { lat: -33.87, lng: 151.2 })).toBe(true)
+      expect(areaHolds(area, { lat: 21.3, lng: -157.8 })).toBe(true)
+      expect(areaHolds(area, { lat: 78, lng: 15 })).toBe(false)
+    }
   })
 })
 

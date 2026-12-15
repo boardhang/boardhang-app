@@ -1,4 +1,4 @@
-// "This is not correct" for a gym's listed board: a small sheet over the gym sheet that
+// "Something not right? Tell us" for a gym's listed board: a small sheet over the gym sheet that
 // sends a flag, with an optional board and angle the climber believes is right and an
 // optional note. A flag changes nothing anyone sees; it is stored for the owner.
 //

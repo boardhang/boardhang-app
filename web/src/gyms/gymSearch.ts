@@ -99,3 +99,21 @@ export function boundsOf(points: LatLng[]): [LatLng, LatLng] | null {
     { lat: Math.max(...lats), lng: Math.max(...lngs) },
   ]
 }
+
+/** The part of the world the map shows. `west` can be past -180 and `east` past 180 when
+ *  the view crosses the date line. */
+export interface MapArea {
+  center: LatLng
+  west: number
+  south: number
+  east: number
+  north: number
+}
+
+/** Is this point inside the area? Longitudes are compared around the globe. */
+export function areaHolds(area: MapArea, at: LatLng): boolean {
+  if (at.lat < area.south || at.lat > area.north) return false
+  const width = area.east - area.west
+  if (width >= 360) return true
+  return (((at.lng - area.west) % 360) + 360) % 360 <= width
+}

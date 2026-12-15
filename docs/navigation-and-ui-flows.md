@@ -225,12 +225,12 @@ this is what it does to navigation:
 - **"I climb here"** on the sheet of a gym with no known board navigates to
   `/boards/add?gym={id}`, the add flow with that gym chosen. A gym with a board listed has
   no such action.
-- **The flag sheet.** "This is not correct" on the sheet of a gym with a board listed opens
+- **The flag sheet.** "Something not right? Tell us" on the sheet of a gym with a board listed opens
   a second sheet over the gym sheet (`GymFlagSheet`). It takes its own history entry
   (`useHistoryBackClose`, key `gymFlag`) on top of the `?gym` entry, so Back closes only the
   flag sheet and a second Back closes the gym sheet. Focus moves to the sheet's title when
   it opens and back to the action when it closes. After a flag is sent the action reads
-  "Sent" and stays focusable.
+  "Thanks, sent" and stays focusable.
 - **"Open this board"** on a reported or confirmed gym navigates to that board's catalog at the gym's
   angle, like any board link: a board that is not added shows the ordinary preview, and an
   added board takes that angle as its saved angle (`gyms/gymLinks.ts` writes it to the store

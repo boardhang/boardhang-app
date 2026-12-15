@@ -58,7 +58,7 @@ export default function Privacy() {
         listed, adding the board sends us a report: the gym, the board and its angle, and the
         hold sets if you changed them on that page. If the gym already has a board listed,
         nothing is sent unless you tick the box that says the listed setup is wrong. Ticking it
-        sends us a flag with the same things a report has. “This is not correct” on a gym in
+        sends us a flag with the same things a report has. “Something not right? Tell us” on a gym in
         the map sends us a flag too: the gym, the board and angle you think is right if you
         give them, and a note if you write one.
       </p>

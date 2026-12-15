@@ -63,12 +63,16 @@ afterEach(() => {
 })
 
 const FLAG_TITLE = 'What is not correct?'
-const flagAction = () => screen.getByRole('button', { name: 'This is not correct', hidden: true })
+const FLAG_ACTION = 'Something not right? Tell us'
+const FLAG_SENT = 'Thanks, sent'
+const flagAction = () => screen.getByRole('button', { name: FLAG_ACTION, hidden: true })
+/** The hold sets drawn on the board's picture, by id. */
+const drawnHoldSets = () => [...document.querySelectorAll('[data-holdset]')].map((el) => Number(el.getAttribute('data-holdset')))
 const flagDialog = () => screen.queryByRole('dialog', { name: FLAG_TITLE })
 const gymDialog = (name: string) => screen.queryByRole('dialog', { name, hidden: true })
 
 async function openFlagSheet() {
-  fireEvent.click(await screen.findByRole('button', { name: 'This is not correct' }))
+  fireEvent.click(await screen.findByRole('button', { name: FLAG_ACTION }))
   return screen.findByRole('dialog', { name: FLAG_TITLE })
 }
 
@@ -108,12 +112,47 @@ describe('GymSheet', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
-  it('passes on the list’s LED flag only when it says yes', async () => {
+  it('passes on the list’s LED flag in the board box: yes, no as "not listed", and nothing when not known', async () => {
+    const yes = render(<GymSheet gym={{ ...AT_25, led: true }} onClose={() => {}} />)
+    const lit = await screen.findByRole('dialog')
+    expect(lit).toHaveTextContent('LED lights')
+    expect(lit).not.toHaveTextContent('No LED lights listed')
+    expect(lit).not.toHaveTextContent('according to the public list')
+    yes.unmount()
+    const no = render(<GymSheet gym={{ ...AT_25, led: false }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('No LED lights listed')
+    no.unmount()
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
+  })
+
+  it('says nothing about LED for a gym with no board, whatever the list says', async () => {
     const { unmount } = render(<GymSheet gym={{ ...UNCONFIRMED, led: true }} onClose={() => {}} />)
-    expect(await screen.findByRole('dialog')).toHaveTextContent('LED lights: yes, according to the public list.')
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
     unmount()
     render(<GymSheet gym={{ ...UNCONFIRMED, led: false }} onClose={() => {}} />)
-    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED lights')
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
+  })
+
+  it('pictures the board with all its hold sets, or only the gym’s when they are known', async () => {
+    const all = boardByLayoutId(3)!.holdSets.map((s) => s.id).sort((a, b) => a - b)
+    const unknown = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets().sort((a, b) => a - b)).toEqual(all)
+    unknown.unmount()
+    const known = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7] }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets().sort((a, b) => a - b)).toEqual([5, 7])
+    expect(all.length).toBeGreaterThan(2)
+    known.unmount()
+    // No picture without a board: an unconfirmed gym, or a board the app does not have.
+    const none = render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Rock & Klätter' })
+    expect(drawnHoldSets()).toEqual([])
+    none.unmount()
+    render(<GymSheet gym={{ ...AT_25, layoutId: 99 }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets()).toEqual([])
   })
 
   it('writes a mail draft that carries the gym id and survives an & in the name', async () => {
@@ -127,7 +166,7 @@ describe('GymSheet', () => {
     expect(query.get('body')).toContain('Gym: Rock & Klätter, Umeå, Sweden (gym-0007)')
   })
 
-  it('shows a confirmed gym with its board, the correction link and its website', async () => {
+  it('shows a confirmed gym with its board, the correction action and its website, and no email line', async () => {
     render(<GymSheet gym={AT_25} onClose={() => {}} />)
     const sheet = await screen.findByRole('dialog', { name: 'Karbin' })
     expect(sheet).toHaveTextContent('MoonBoard 2024')
@@ -135,21 +174,26 @@ describe('GymSheet', () => {
     expect(sheet).not.toHaveTextContent('Not confirmed')
     expect(sheet).not.toHaveTextContent('Reported by a climber')
     expect(sheet).not.toHaveTextContent('Hold sets')
-    expect(screen.getByRole('link', { name: 'Something wrong? Tell us' })).toBeInTheDocument()
+    expect(flagAction()).toBeEnabled()
     expect(screen.getByRole('link', { name: 'example.com/karbin' })).toHaveAttribute(
       'href',
       'https://www.example.com/karbin/',
     )
+    // The flag action stands in for the email line: the website is the only link.
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(sheet).not.toHaveTextContent('or write to')
   })
 
-  it('shows a reported gym with its board, "Reported by a climber" and the correction link', async () => {
+  it('shows a reported gym with its board, "Reported by a climber" and the correction action', async () => {
     render(<GymSheet gym={REPORTED} onClose={() => {}} />)
     const sheet = await screen.findByRole('dialog', { name: 'Klatreverket' })
     expect(sheet).toHaveTextContent('MoonBoard 2024')
     expect(sheet).toHaveTextContent('Set at 25°')
     expect(sheet).toHaveTextContent('Reported by a climber')
     expect(sheet).not.toHaveTextContent('Not confirmed')
-    expect(screen.getByRole('link', { name: 'Something wrong? Tell us' })).toBeInTheDocument()
+    expect(flagAction()).toBeEnabled()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(sheet).not.toHaveTextContent('or write to')
   })
 
   it('opens a reported gym’s board like a confirmed one', async () => {
@@ -224,7 +268,7 @@ describe('GymSheet', () => {
     expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
   })
 
-  it('has "This is not correct" on a reported and a confirmed gym, and not on an unconfirmed one', async () => {
+  it('has "Something not right? Tell us" under "Open this board" on a reported and a confirmed gym, and not on an unconfirmed one', async () => {
     const { unmount } = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Klatreverket' })
     expect(flagAction()).toBeEnabled()
@@ -232,10 +276,13 @@ describe('GymSheet', () => {
     const confirmed = render(<GymSheet gym={AT_25} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Karbin' })
     expect(flagAction()).toBeEnabled()
+    const openBoard = screen.getByRole('button', { name: 'Open this board' })
+    expect(openBoard.compareDocumentPosition(flagAction()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     confirmed.unmount()
     render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Rock & Klätter' })
-    expect(screen.queryByRole('button', { name: 'This is not correct' })).toBeNull()
+    expect(screen.queryByRole('button', { name: FLAG_ACTION })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Tell us/ })).toBeNull()
   })
 
   it('opens the flag sheet over the gym sheet and sends nothing until "Send"', async () => {
@@ -251,7 +298,7 @@ describe('GymSheet', () => {
   it.each([
     ['sent', 'success', 'Thanks. We will check the setup listed for Karbin.'],
     ['already-sent', 'info', 'You have already told us about Karbin.'],
-  ] as const)('after %s the flag sheet closes, a message shows and the action reads "Sent"', async (result, kind, line) => {
+  ] as const)('after %s the flag sheet closes, a message shows and the action reads "Thanks, sent"', async (result, kind, line) => {
     h.flag.mockResolvedValue({ result })
     const onClose = vi.fn()
     render(<GymSheet gym={AT_25} onClose={onClose} />)
@@ -261,26 +308,26 @@ describe('GymSheet', () => {
     expect(toast[kind]).toHaveBeenCalledWith(line)
     expect(gymDialog('Karbin')).not.toBeNull()
     expect(onClose).not.toHaveBeenCalled()
-    const sent = await screen.findByRole('button', { name: 'Sent' })
+    const sent = await screen.findByRole('button', { name: FLAG_SENT })
     expect(sent).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.queryByRole('button', { name: 'This is not correct' })).toBeNull()
+    expect(screen.queryByRole('button', { name: FLAG_ACTION })).toBeNull()
     await waitFor(() => expect(sent).toHaveFocus())
     fireEvent.click(sent)
     expect(flagDialog()).toBeNull()
     expect(h.flag).toHaveBeenCalledTimes(1)
   })
 
-  it('still reads "Sent" when the same gym is opened again, and not for another gym', async () => {
+  it('still reads "Thanks, sent" when the same gym is opened again, and not for another gym', async () => {
     const { unmount } = render(<GymSheet gym={AT_25} onClose={() => {}} />)
     await openFlagSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await screen.findByRole('button', { name: 'Sent' })
+    await screen.findByRole('button', { name: FLAG_SENT })
     unmount()
     const again = render(<GymSheet gym={AT_25} onClose={() => {}} />)
-    expect(await screen.findByRole('button', { name: 'Sent' })).toHaveAttribute('aria-disabled', 'true')
+    expect(await screen.findByRole('button', { name: FLAG_SENT })).toHaveAttribute('aria-disabled', 'true')
     again.rerender(<GymSheet gym={AT_40} onClose={() => {}} />)
-    expect(await screen.findByRole('button', { name: 'This is not correct' })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+    expect(await screen.findByRole('button', { name: FLAG_ACTION })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: FLAG_SENT })).toBeNull()
   })
 
   it('leaves the flag sheet open and the action as it was when the limit is reached', async () => {
@@ -295,7 +342,7 @@ describe('GymSheet', () => {
     fireEvent.keyDown(flag, { key: 'Escape' })
     await waitFor(() => expect(flagDialog()).toBeNull())
     expect(flagAction()).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+    expect(screen.queryByRole('button', { name: FLAG_SENT })).toBeNull()
   })
 
   it('does not change the gym’s shown setup after a flag that suggests another one', async () => {
