@@ -160,10 +160,10 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
         {closed ? 'Was a gym with a MoonBoard' : 'MoonBoard'} in {gym.city}, {gym.country}
       </p>
 
-      {!closed && <GymGallery className="mt-6" photos={photosFor(gym.id)} />}
       {!closed && <GymMap className="mt-6 h-64" pins={pinsFor([gym], false)} />}
 
       <BoardBlock gym={gym} />
+      {!closed && <GymGallery className="mt-8" photos={photosFor(gym.id)} />}
 
       {(gym.address || gym.website) && (
         <dl className="mt-8 grid grid-cols-[6rem_1fr] gap-y-2 text-sm">

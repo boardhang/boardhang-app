@@ -249,7 +249,7 @@ is involved.
    `.avif` also work), about 2000 pixels on its long side at most.
 3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
    photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
-   `credit`. The first photo is the large one, and the gym's picture in lists.
+   `credit`. The first photo leads the strip and is the gym's picture in lists.
 4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
    file or an empty `alt`), commit and deploy the site.
 
@@ -463,8 +463,8 @@ so an address that is not in the file is a 404. They show the table's states and
 of the last pull, publish and deploy.
 
 - A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
-  above its map: the first large, the rest as a row of squares, each a link to the full
-  file, with the credits underneath. A list of gyms shows the first photo small beside its
+  under its board box, as a strip to swipe through, each photo a link to the full file,
+  with the credits underneath; a lone photo is as wide as the page. A list of gyms shows the first photo small beside its
   gym. A gym without photos, and a closed gym, shows none.
 - A gym page has four renderings, one per state. A confirmed gym shows its board, angle
   and, when known, its hold sets. A reported gym shows the same with "Reported by a

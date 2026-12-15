@@ -266,6 +266,12 @@ describe('photos of a gym', () => {
     expect(page.text).toContain('Photos: Ada Example')
   })
 
+  it('the photos come after the board box, under their own heading with the number of photos', async () => {
+    const page = await gym('confirmed-gym')
+    expect(page.html.indexOf('<figure')).toBeGreaterThan(page.html.indexOf('</section>'))
+    expect(page.text).toContain('Photos 2')
+  })
+
   it('a gym with none has no gallery', async () => {
     const page = await gym('bare-confirmed-gym')
     expect(page.html).not.toContain('<figure')
