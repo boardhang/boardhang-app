@@ -281,7 +281,7 @@
 {"id": "gym-0330", "name": "Northside Boulders Northcote", "city": "Melbourne", "country": "Australia", "lat": -37.7695238, "lng": 144.997369, "led": true},
 {"id": "gym-0331", "name": "BoulderLab", "city": "Haifa", "country": "Israel", "lat": 32.78973879999999, "lng": 35.0409245, "led": true},
 {"id": "gym-0333", "name": "PowerBloc", "city": "Campinas", "country": "Brazil", "lat": -22.8896133, "lng": -47.0600126, "led": true},
-{"id": "gym-0334", "name": "Blocschokolade bouldern & backen", "city": "Trier", "country": "Germany", "lat": 49.7769583, "lng": 6.694437199999999, "led": true},
+{"id": "gym-0334", "name": "Blocschokolade bouldern & backen", "city": "Trier", "country": "Germany", "lat": 49.7769583, "lng": 6.694437199999999, "led": true, "boards": [{"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017"}, {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"}]},
 {"id": "gym-0335", "name": "Trondheims beste buldresenter", "city": "Trondheim", "country": "Norway", "lat": 63.4305149, "lng": 10.3950528, "led": true},
 {"id": "gym-0336", "name": "Edge Halfmoon", "city": "Albany", "country": "United States", "lat": 42.6525793, "lng": -73.7562317, "led": true},
 {"id": "gym-0337", "name": "SportStationMoon", "city": "Moscow", "country": "Russia", "lat": 55.72272899999999, "lng": 37.680711, "led": false},

@@ -495,7 +495,9 @@ python3 scripts/gym_admin.py resume --apply
 
   Setting both to `true` resumes.
 
-Reported gym pages are not indexed, so a burst does not reach search engines.
+Reported gym pages are not indexed, so a burst does not reach search engines. A board
+reported for a confirmed gym is left out of the site, whose page for that gym is indexed:
+it shows in the app only, until the owner promotes it.
 
 ### The signed-out smoke test
 
