@@ -57,6 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </p>
           <p className="mt-3 flex flex-wrap gap-4">
             <a href="https://www.boardhang.app">Open the app</a>
+            <Link href="/gyms">Gyms</Link>
             <Link href="/guides">MoonBoard guides</Link>
             <Link href="/about">About</Link>
             <Link href="/privacy">Privacy</Link>
