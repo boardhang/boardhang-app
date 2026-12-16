@@ -1,11 +1,11 @@
-// The gym directory's pages, rendered to HTML over a fixture with one gym of each state.
-// The committed list has no reported gym and no hold sets yet, so only a fixture can show
-// what those pages say, and what they tell search engines.
+// The gym directory's pages, rendered to HTML over a fixture with one gym of each state and
+// three gyms with two boards. The committed list has no reported gym and no hold sets yet,
+// so only a fixture can show what those pages say, and what they tell search engines.
 
 import type { Metadata } from 'next'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { Gym } from './gyms'
+import type { Gym, GymBoard } from './gyms'
 
 vi.mock('./gyms', async (importOriginal) => {
   const real = await importOriginal<typeof import('./gyms')>()
@@ -19,40 +19,102 @@ vi.mock('./gyms', async (importOriginal) => {
     address: null,
     website: null,
     led: null,
-    layoutId: null,
-    angle: null,
-    boardName: null,
-    holdSets: null,
-    holdSetNames: null,
+    boards: [],
   }
-  const board = { layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }
   const sets = { holdSets: [1, 2], holdSetNames: ['Hold Set D', 'Wooden Holds'] }
+  /** A MoonBoard 2024 at 25° unless `over` says otherwise. */
+  const board = (state: GymBoard['state'], over: Partial<GymBoard> = {}): GymBoard => ({
+    layoutId: 3,
+    angle: 25,
+    boardName: 'MoonBoard 2024',
+    holdSets: null,
+    state,
+    holdSetNames: null,
+    ...over,
+  })
+  const m2017 = { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017' }
+  const m2019 = { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' }
+  const m2016 = { layoutId: 2, boardName: 'MoonBoard 2016' }
+  const goteborg = { citySlug: 'goteborg', city: 'Göteborg' }
   const fixture: Gym[] = [
     { ...base, id: 'gym-0001', slug: 'unconfirmed-gym', name: 'Unconfirmed Gym', state: 'unconfirmed' },
-    { ...base, ...board, ...sets, id: 'gym-0002', slug: 'reported-gym', name: 'Reported Gym', state: 'reported' },
-    { ...base, ...board, ...sets, id: 'gym-0003', slug: 'confirmed-gym', name: 'Confirmed Gym', state: 'confirmed' },
-    { ...base, id: 'gym-0004', slug: 'closed-gym', name: 'Closed Gym', state: 'closed' },
-    // The one gym the public list says has LED lights.
     {
       ...base,
-      ...board,
+      id: 'gym-0002',
+      slug: 'reported-gym',
+      name: 'Reported Gym',
+      state: 'reported',
+      boards: [board('reported', sets)],
+    },
+    {
+      ...base,
+      id: 'gym-0003',
+      slug: 'confirmed-gym',
+      name: 'Confirmed Gym',
+      state: 'confirmed',
+      boards: [board('confirmed', sets)],
+    },
+    { ...base, id: 'gym-0004', slug: 'closed-gym', name: 'Closed Gym', state: 'closed' },
+    // The one Stockholm gym the public list says has LED lights.
+    {
+      ...base,
       id: 'gym-0005',
       slug: 'bare-confirmed-gym',
       name: 'Bare Confirmed Gym',
       state: 'confirmed',
       led: true,
+      boards: [board('confirmed')],
     },
-    { ...base, ...board, id: 'gym-0006', slug: 'bare-reported-gym', name: 'Bare Reported Gym', state: 'reported' },
+    {
+      ...base,
+      id: 'gym-0006',
+      slug: 'bare-reported-gym',
+      name: 'Bare Reported Gym',
+      state: 'reported',
+      boards: [board('reported')],
+    },
     // A city whose only gym is reported.
     {
       ...base,
-      ...board,
       id: 'gym-0007',
       slug: 'lone-gym',
       name: 'Lone Gym',
       state: 'reported',
       citySlug: 'umea',
       city: 'Umeå',
+      boards: [board('reported')],
+    },
+    // A city of gyms with two boards. Both confirmed:
+    {
+      ...base,
+      ...goteborg,
+      id: 'gym-0008',
+      slug: 'two-boards-gym',
+      name: 'Two Boards Gym',
+      state: 'confirmed',
+      led: true,
+      boards: [board('confirmed', m2017), board('confirmed', { ...m2019, ...sets })],
+    },
+    // One confirmed and one a climber reported. The publish script leaves the second out of
+    // the site copy; here it is in, to show the pages leave it out too.
+    {
+      ...base,
+      ...goteborg,
+      id: 'gym-0009',
+      slug: 'mixed-gym',
+      name: 'Mixed Gym',
+      state: 'confirmed',
+      boards: [board('reported', m2017), board('confirmed', m2019)],
+    },
+    // A wall that tilts, both angles reported.
+    {
+      ...base,
+      ...goteborg,
+      id: 'gym-0010',
+      slug: 'tilting-gym',
+      name: 'Tilting Gym',
+      state: 'reported',
+      boards: [board('reported', { ...m2016, angle: 40 }), board('reported', { ...m2016, angle: 25 })],
     },
   ]
   return { ...real, directory: real.createDirectory(fixture) }
@@ -85,6 +147,7 @@ const frontPage = await import('@/app/gyms/page')
 const { gymSitemapPaths } = await import('./gym-indexing')
 const { directory } = await import('./gyms')
 const { hasAppleMaps } = await import('@/components/gym-directions')
+const { pinsFor } = await import('@/components/gym-parts')
 
 const NOINDEX = { index: false, follow: true }
 
@@ -107,9 +170,14 @@ function aboveTheList(html: string): string {
   return html.slice(0, html.indexOf('<ul'))
 }
 
-/** The row of the gym with this name in Stockholm's list. */
-async function row(name: string): Promise<string> {
-  const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
+/** How many times `part` is in `whole`. */
+function count(whole: string, part: string): number {
+  return whole.split(part).length - 1
+}
+
+/** The row of the gym with this name in its city's list. */
+async function row(name: string, city = 'stockholm'): Promise<string> {
+  const params = Promise.resolve({ country: 'sweden', city })
   const html = renderToStaticMarkup(await cityPage.default({ params }))
   return html.split('<li').find((part) => part.includes(`>${name}</a>`)) ?? ''
 }
@@ -182,6 +250,97 @@ describe('a confirmed gym page', () => {
     expect(block).not.toContain('Reported by a climber')
     expect(block).not.toContain('We have not checked')
   })
+
+  it('with one board keeps everything in the one box, and its link needs no name', async () => {
+    const page = await gym('bare-confirmed-gym')
+    const own = aboveTheList(page.html)
+    expect(count(own, '<section')).toBe(1)
+    const block = text(ownBlock(page.html))
+    expect(block).toContain('Open this board in Boardhang')
+    expect(block).toContain('Browse the problems for this board and angle')
+    expect(block).toContain('LED lights: yes, according to the public list.')
+    expect(block).toContain('Something wrong? Tell us')
+    expect(own).not.toContain('aria-label="Open this board')
+    expect(page.text).toContain('MoonBoard in Stockholm, Sweden')
+    expect(page.meta.description).toBe(
+      'Bare Confirmed Gym in Stockholm, Sweden has a MoonBoard 2024 set at 25°. Open the board in Boardhang to browse its problems and light them.',
+    )
+  })
+})
+
+describe('a gym page with several boards', () => {
+  it('two confirmed boards: a box and a link each, with the right board and angle', async () => {
+    const page = await gym('two-boards-gym', 'goteborg')
+    const own = aboveTheList(page.html)
+    expect(count(own, '<section')).toBe(2)
+    expect(count(own, 'Open this board in Boardhang</a>')).toBe(2)
+    expect(own).toContain('href="https://www.boardhang.app/board/4/catalog?angle=25"')
+    expect(own).toContain('href="https://www.boardhang.app/board/5/catalog"')
+    // Each link says which board it opens.
+    expect(own).toContain('aria-label="Open this board in Boardhang: MoonBoard Masters 2017 at 25°"')
+    expect(own).toContain('aria-label="Open this board in Boardhang: MoonBoard Masters 2019 at 40°"')
+    const words = text(own)
+    expect(words.indexOf('MoonBoard Masters 2017')).toBeLessThan(words.indexOf('MoonBoard Masters 2019'))
+    expect(words).toContain('Set at 25°')
+    expect(words).toContain('Set at 40°')
+    // The hold sets are the second board's own.
+    expect(count(words, 'Hold sets: Hold Set D, Wooden Holds')).toBe(1)
+    expect(words).not.toContain('Reported by a climber')
+    expect(words).toContain('2 MoonBoards in Göteborg, Sweden')
+  })
+
+  it('says what is about the gym once: the LED line and "Tell us"', async () => {
+    const own = text(aboveTheList((await gym('two-boards-gym', 'goteborg')).html))
+    expect(count(own, 'LED lights: yes, according to the public list.')).toBe(1)
+    expect(count(own, 'Something wrong? Tell us')).toBe(1)
+    expect(count(own, 'Browse the problems for each board and angle')).toBe(1)
+  })
+
+  it('names both boards in its description, and is indexable and in the sitemap', async () => {
+    const page = await gym('two-boards-gym', 'goteborg')
+    expect(page.meta.description).toBe(
+      'Two Boards Gym in Göteborg, Sweden has a MoonBoard Masters 2017 set at 25° and a MoonBoard Masters 2019 set at 40°. Open a board in Boardhang to browse its problems and light them.',
+    )
+    expect(page.meta.robots).toBeUndefined()
+    expect(gymSitemapPaths(directory, true)).toContain('/gyms/sweden/goteborg/two-boards-gym')
+  })
+
+  it('AE10: a confirmed gym shows its confirmed board only, and is indexable', async () => {
+    const page = await gym('mixed-gym', 'goteborg')
+    const own = aboveTheList(page.html)
+    expect(count(own, '<section')).toBe(1)
+    expect(count(own, 'Open this board in Boardhang</a>')).toBe(1)
+    expect(own).toContain('href="https://www.boardhang.app/board/5/catalog"')
+    expect(own).not.toContain('/board/4/catalog')
+    expect(text(own)).not.toContain('Masters 2017')
+    expect(text(own)).not.toContain('Reported by a climber')
+    expect(text(own)).toContain('MoonBoard in Göteborg, Sweden')
+    expect(page.meta.description).toBe(
+      'Mixed Gym in Göteborg, Sweden has a MoonBoard Masters 2019 set at 40°. Open the board in Boardhang to browse its problems and light them.',
+    )
+    expect(page.meta.robots).toBeUndefined()
+    expect(gymSitemapPaths(directory, true)).toContain('/gyms/sweden/goteborg/mixed-gym')
+  })
+
+  it('two reported boards: a box and the label each, noindex and absent from the sitemap', async () => {
+    const page = await gym('tilting-gym', 'goteborg')
+    const own = aboveTheList(page.html)
+    expect(count(own, '<section')).toBe(2)
+    expect(count(own, 'Reported by a climber.')).toBe(2)
+    expect(own).toContain('href="https://www.boardhang.app/board/2/catalog"')
+    expect(own).toContain('href="https://www.boardhang.app/board/2/catalog?angle=25"')
+    // A wall that tilts is one MoonBoard: the line under the name does not count its angles,
+    // and the description names the board once.
+    expect(text(own)).toContain('MoonBoard in Göteborg, Sweden')
+    expect(text(own)).not.toContain('2 MoonBoards in Göteborg')
+    expect(page.meta.description).toBe(
+      'A climber reported that Tilting Gym in Göteborg, Sweden has a MoonBoard 2016 set at 40° and 25°. Open the board in Boardhang to browse its problems and light them.',
+    )
+    // The public list says nothing about LED lights here, so the page does not either.
+    expect(text(own)).not.toContain('LED lights')
+    expect(page.meta.robots).toEqual(NOINDEX)
+    expect(gymSitemapPaths(directory, true)).not.toContain('/gyms/sweden/goteborg/tilting-gym')
+  })
 })
 
 describe('the other two states', () => {
@@ -226,15 +385,28 @@ describe('the list pages', () => {
   it('a country counts reported and confirmed gyms together; the front page lists it under its continent', async () => {
     const params = Promise.resolve({ country: 'sweden' })
     const country = text(renderToStaticMarkup(await countryPage.default({ params })))
-    expect(country).toContain('Board known for 5 so far.')
+    expect(country).toContain('Board known for 8 so far.')
     const front = text(renderToStaticMarkup(frontPage.default()))
     // The front page lists each country under its continent, with its number of gyms.
-    expect(front).toContain('Europe 6 gyms Sweden 6')
+    expect(front).toContain('Europe 9 gyms Sweden 9')
   })
 
-  it('the sitemap holds the two confirmed gym pages and no other gym page', () => {
+  it('a gym with two boards counts once, and has one filled pin', async () => {
+    const params = Promise.resolve({ country: 'sweden', city: 'goteborg' })
+    const out = text(renderToStaticMarkup(await cityPage.default({ params })))
+    expect(out).toContain('3 gyms in Göteborg, Sweden have a MoonBoard. Board known for 3 so far.')
+    const city = directory.city('sweden', 'goteborg')
+    expect(pinsFor(city?.listed ?? []).map((pin) => pin.filled)).toEqual([true, true, true])
+  })
+
+  it('the sitemap holds the four confirmed gym pages and no other gym page', () => {
     const gymPaths = gymSitemapPaths(directory, true).filter((path) => path.split('/').length === 5)
-    expect(gymPaths).toEqual(['/gyms/sweden/stockholm/bare-confirmed-gym', '/gyms/sweden/stockholm/confirmed-gym'])
+    expect(gymPaths).toEqual([
+      '/gyms/sweden/goteborg/mixed-gym',
+      '/gyms/sweden/goteborg/two-boards-gym',
+      '/gyms/sweden/stockholm/bare-confirmed-gym',
+      '/gyms/sweden/stockholm/confirmed-gym',
+    ])
   })
 })
 
@@ -301,6 +473,35 @@ describe('a gym in a list', () => {
       expect(html).toContain('href="https://www.boardhang.app/board/3/catalog?angle=25"')
       expect(html).not.toContain('/boards/add?gym=')
     }
+  })
+
+  it('with two boards names both, each on its own line, and opens each by name', async () => {
+    const html = await row('Two Boards Gym', 'goteborg')
+    const words = text(html)
+    expect(words).toContain('MoonBoard Masters 2017 · 25°')
+    expect(words).toContain('MoonBoard Masters 2019 · 40°')
+    expect(html).toMatch(/<p[^>]*>MoonBoard Masters 2017 · 25°<\/p>/)
+    expect(html).toContain('<a href="https://www.boardhang.app/board/4/catalog?angle=25">Open Masters 2017 · 25°</a>')
+    expect(html).toContain('<a href="https://www.boardhang.app/board/5/catalog">Open Masters 2019 · 40°</a>')
+    expect(words).not.toContain('Open board')
+    // The LED badge is the gym's: once, after the last board.
+    expect(count(words, 'LED')).toBe(1)
+    expect(words.indexOf('LED')).toBeGreaterThan(words.indexOf('MoonBoard Masters 2019 · 40°'))
+  })
+
+  it('with a confirmed and a reported board names the confirmed one only', async () => {
+    const html = await row('Mixed Gym', 'goteborg')
+    expect(text(html)).toContain('MoonBoard Masters 2019 · 40°')
+    expect(text(html)).not.toContain('Masters 2017')
+    expect(text(html)).not.toContain('Reported by a climber')
+    expect(text(html)).toContain('Open board')
+    expect(html).not.toContain('/board/4/catalog')
+  })
+
+  it('with two reported boards carries the label on each', async () => {
+    const words = text(await row('Tilting Gym', 'goteborg'))
+    expect(words).toContain('MoonBoard 2016 · 40° · Reported by a climber')
+    expect(words).toContain('MoonBoard 2016 · 25° · Reported by a climber')
   })
 
   it('with no known board says so, and links to the add-board flow with it chosen', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { gymSitemapPaths, isIndexable, robotsFor } from './gym-indexing'
-import { createDirectory, type Gym } from './gyms'
+import { createDirectory, type Gym, type GymBoard } from './gyms'
 
 function gym(n: number, over: Partial<Gym> = {}): Gym {
   return {
@@ -17,19 +17,26 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     website: null,
     led: null,
     state: 'unconfirmed',
-    layoutId: null,
-    angle: null,
-    boardName: null,
+    boards: [],
+    ...over,
+  }
+}
+
+function board(over: Partial<GymBoard> = {}): GymBoard {
+  return {
+    layoutId: 3,
+    angle: 40,
+    boardName: 'MoonBoard 2024',
     holdSets: null,
+    state: 'confirmed',
     holdSetNames: null,
     ...over,
   }
 }
 
-const confirmed = (n: number, over: Partial<Gym> = {}) =>
-  gym(n, { state: 'confirmed', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+const confirmed = (n: number, over: Partial<Gym> = {}) => gym(n, { state: 'confirmed', boards: [board()], ...over })
 const reported = (n: number, over: Partial<Gym> = {}) =>
-  gym(n, { state: 'reported', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+  gym(n, { state: 'reported', boards: [board({ state: 'reported' })], ...over })
 const closed = (n: number, over: Partial<Gym> = {}) => gym(n, { state: 'closed', ...over })
 
 describe('isIndexable, switch on', () => {

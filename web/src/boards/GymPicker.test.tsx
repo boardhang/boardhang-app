@@ -23,9 +23,7 @@ const KARBIN: Gym = {
   country: 'Sweden',
   lat: 59.34,
   lng: 18.05,
-  layoutId: 3,
-  angle: 25,
-  boardName: 'MoonBoard 2024',
+  boards: [{ layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }],
 }
 const REPORTED: Gym = {
   id: 'gym-0006',
@@ -35,9 +33,20 @@ const REPORTED: Gym = {
   lat: 59.95,
   lng: 10.78,
   state: 'reported',
-  layoutId: 5,
-  angle: 40,
-  boardName: 'MoonBoard Masters 2019',
+  boards: [{ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019', state: 'reported' }],
+}
+/** Two boards, the first one a climber's report. */
+const BLOC: Gym = {
+  id: 'gym-0009',
+  name: 'Blocschokolade',
+  city: 'Trier',
+  country: 'Germany',
+  lat: 49.75,
+  lng: 6.64,
+  boards: [
+    { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017', state: 'reported' },
+    { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' },
+  ],
 }
 const GYMS = [IKSU, ROCK, KARBIN, REPORTED]
 
@@ -111,6 +120,20 @@ describe('GymPicker', () => {
     )
     type('iksu')
     expect(results()[0]).toHaveAccessibleName('IKSU Sport, Umeå, Sweden')
+  })
+
+  it('gives each board of a match a line of its own', async () => {
+    await openPicker({ gyms: [...GYMS, BLOC] })
+    type('blocschokolade')
+    expect(results()[0]).toHaveAccessibleName(
+      'Blocschokolade, Trier, Germany. MoonBoard Masters 2017 · 25°. Reported by a climber. MoonBoard Masters 2019 · 40°',
+    )
+    const lines = [...results()[0].querySelectorAll('span.text-xs')].map((line) => line.textContent)
+    expect(lines).toEqual([
+      'Trier, Germany',
+      'MoonBoard Masters 2017 · 25° · Reported by a climber',
+      'MoonBoard Masters 2019 · 40°',
+    ])
   })
 
   it('says that only listed gyms can be chosen when nothing matches', async () => {
@@ -209,7 +232,7 @@ describe('GymPicker on the map', () => {
     return (filter?.at(-1) as unknown[] | undefined)?.at(-1)
   }
   const tap = (map: FakeMap, gym: Gym) =>
-    act(() => map.fire(`click:gym-pins-${gym.layoutId === undefined ? 'hollow' : 'filled'}`, { features: [{ properties: { id: gym.id } }] }))
+    act(() => map.fire(`click:gym-pins-${gym.boards ? 'filled' : 'hollow'}`, { features: [{ properties: { id: gym.id } }] }))
   const TAP_HINT = 'Tap a gym on the map.'
 
   /** Switch the open sheet to the map and wait for the map and its style. */
@@ -326,6 +349,15 @@ describe('GymPicker on the map', () => {
     expect(sheet.queryByText('Karbin')).toBeNull()
     expect(sheet.getAllByRole('button', { name: 'Choose' })).toHaveLength(1)
     expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('the card names every board of a gym with several', async () => {
+    const { sheet, map } = await openOnMap({ gyms: [...GYMS, BLOC] })
+    tap(map, BLOC)
+    expect(sheet.getByText('Blocschokolade')).toBeInTheDocument()
+    expect(sheet.getByText('MoonBoard Masters 2017 · 25°')).toBeInTheDocument()
+    expect(sheet.getByText('MoonBoard Masters 2019 · 40°')).toBeInTheDocument()
+    expect(sheet.queryByText('No board listed yet')).toBeNull()
   })
 
   it('"Choose" on the card hands the gym over and closes', async () => {

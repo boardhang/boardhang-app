@@ -9,11 +9,14 @@ are in [`docs/gym-directory.md`](../docs/gym-directory.md).
   git is the record of every change. `python3 scripts/sync_gyms.py push` carries them to the
   database. The list was imported once (`scripts/import_gyms.py`, which refuses to run
   again).
-- **State and setup are mastered in the database.** `state`, `layoutId`, `angle`,
-  `holdSets` and `boardName` in this file are a copy, refreshed by
-  `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push does not send them for
-  a gym the database already has, and the next pull overwrites them. Change them with
-  `scripts/gym_admin.py`.
+- **State and boards are mastered in the database.** `state` and `boards` in this file are
+  a copy, refreshed by `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push
+  does not send them for a gym the database already has, and the next pull overwrites them.
+  Change them with `scripts/gym_admin.py`.
+- **`boards` is the list of every board a gym has**, empty for a gym without one. An entry
+  is one board at one angle, with its hold sets when known and its own status (`reported` by
+  a climber, or `confirmed`). The entries are ordered by layout id, then by angle from steep
+  to shallow.
 - **Nothing is ever deleted.** A gym that has closed, or whose board is gone, is closed
   with `gym_admin.py close`. Its line stays and its id is never reused.
 - **`id`, `slug`, `countrySlug` and `citySlug` are frozen.** They are the gym's address on

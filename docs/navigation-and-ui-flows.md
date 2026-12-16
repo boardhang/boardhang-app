@@ -192,9 +192,11 @@ manage boards. It renders nothing while no board is added.
   switch to a map of every gym. The sheet
   takes one history entry (`useHistoryBackClose`, key `gymPicker`), so Back closes it and
   stays on step 2. Focus moves to the search field when it opens and back to the row when
-  it closes. A chosen gym shows in the row with its listed setup and a remove control;
+  it closes. A chosen gym shows in the row with the boards it lists and a remove control;
   tapping the gym reopens the picker. The row is hidden when the gym list cannot be loaded.
-  What "Add board" sends for a chosen gym is in
+  For a gym that lists other boards, a signed-out climber gets "Sign in to add yours": it
+  opens the sign-in dialog over step 2, which stays mounted with its draft and its gym.
+  What the row offers and what "Add board" sends for a chosen gym is in
   [gym-directory.md](gym-directory.md#reporting-and-flagging-from-the-app).
 - **`?gym={id}` on both add routes** (`boards/addBoardSearch.ts`) names the gym the row
   starts on. Step 1 carries it to step 2, and the redirect from an unknown layout id back to
@@ -229,13 +231,23 @@ this is what it does to navigation:
 - **The flag sheet.** "Something not right? Tell us" on the sheet of a gym with a board listed opens
   a second sheet over the gym sheet (`GymFlagSheet`). It takes its own history entry
   (`useHistoryBackClose`, key `gymFlag`) on top of the `?gym` entry, so Back closes only the
-  flag sheet and a second Back closes the gym sheet. Focus moves to the sheet's title when
-  it opens and back to the action when it closes. After a flag is sent the action reads
-  "Thanks, sent" and stays focusable.
-- **"Open this board"** on a reported or confirmed gym navigates to that board's catalog at the gym's
-  angle, like any board link: a board that is not added shows the ordinary preview, and an
-  added board takes that angle as its saved angle (`gyms/gymLinks.ts` writes it to the store
-  before navigating, see `boards/angleEdited.ts`).
+  flag sheet and a second Back closes the gym sheet. Its steps ("What is wrong?", "Which
+  board?" for a gym with several boards, then the form) are not history entries: the
+  sheet's own "Back" button goes one step back. Focus moves to the sheet's title when
+  it opens and on every step, and back to the action when it closes. After a flag is sent
+  the action reads "Thanks, sent" and stays focusable.
+- **The add-a-board sheet.** "Another board here? Add it" on the sheet of a gym with a
+  board listed opens a second sheet over the gym sheet (`GymAddBoardSheet`), for a
+  signed-in climber; signed out, the sign-in dialog opens first and the sheet follows when
+  the session lands. Like the flag sheet it takes its own history entry
+  (`useHistoryBackClose`, key `gymAddBoard`), so Back closes only this sheet. Focus moves
+  to its title when it opens and back to the action when it closes. It navigates nowhere
+  and changes no board on the device.
+- **"Open this board"** sits under each board a gym lists, reported or confirmed, and
+  navigates to that board's catalog at the angle the gym has it, like any board link: a
+  board that is not added shows the ordinary preview, and an added board takes that angle as
+  its saved angle (`gyms/gymLinks.ts` writes it to the store before navigating, see
+  `boards/angleEdited.ts`).
 - **Back** from the page returns to where it was opened from; opened from the drawer, that
   reopens the drawer.
 

@@ -1,4 +1,4 @@
-"""Tests for scripts/sync_gyms.py (push the gym file to the `gyms` table, pull state and setup
+"""Tests for scripts/sync_gyms.py (push the gym file to the `gyms` table, pull state and boards
 back) and for the table-generic REST helpers in catalog_lib it is built on. No network, no DB:
 `ClampingServer` stands in for hosted PostgREST.
 
@@ -14,8 +14,9 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
-from catalog_fakes import ClampingServer, http_error
+from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -31,21 +32,40 @@ SERVICE_ENV = {"SUPABASE_URL": BASE, "SUPABASE_SERVICE_ROLE_KEY": "service", "SU
 ANON_ENV = {"SUPABASE_URL": BASE, "SUPABASE_SERVICE_ROLE_KEY": "", "SUPABASE_ANON_KEY": "anon"}
 
 
-def gym(n, state=lib.UNCONFIRMED, **over):
+def board(layout_id=3, angle=25, hold_sets=None, state=lib.CONFIRMED):
+    """One board as the file holds it."""
+    return lib.board_entry(layout_id, angle, hold_sets, state)
+
+
+def gym(n, state=lib.UNCONFIRMED, hold_sets=None, **over):
+    """A gym in the file's shape. A reported or confirmed one has one board, a MoonBoard 2024
+    at 25° with that status and these hold sets, unless `boards` is given."""
     g = lib.new_gym(lib.format_id(n), f"Gym {n}", 59.3, round(18.0 + n / 1000, 3), "Sweden", "Stockholm")
     g["state"] = state
     if state in lib.BOARD_STATES:
-        g.update(layoutId=3, angle=25, boardName="MoonBoard 2024")
+        g["boards"] = [board(hold_sets=hold_sets, state=state)]
     lib.assign_slugs([g])  # the slugs come from "Gym n"; a renamed gym keeps them, as in the file
     g.update(over)
     return g
 
 
-def table_row(g, **over):
-    """The `gyms` row a push of `g` inserts, as PostgREST returns it."""
-    row = dict(mod.row_from_gym(g), reported_at=None, updated_at="2026-12-14T00:00:00+00:00")
+def row_board(layout_id=3, angle=25, hold_sets=None, state=lib.CONFIRMED):
+    """One board as the table holds it."""
+    return {"layout_id": layout_id, "angle": angle, "hold_sets": hold_sets, "state": state}
+
+
+def table_row(g, board=None, **over):
+    """The `gyms` row a push of `g` inserts, as PostgREST returns it. `board` replaces keys of
+    the row's first board, to build what the file could not hold."""
+    row = dict(mod.row_from_gym(g), updated_at="2026-12-14T00:00:00+00:00")
+    if board:
+        row["boards"] = [dict(row["boards"][0], **board)] + row["boards"][1:]
     row.update(over)
     return row
+
+
+def owned(row):
+    return {k: row[k] for k in ("state", "boards")}
 
 
 class SyncCase(unittest.TestCase):
@@ -64,7 +84,9 @@ class SyncCase(unittest.TestCase):
         return pathlib.Path(self.path).read_text(encoding="utf-8")
 
     def server(self, rows=(), **kw):
-        return ClampingServer([], tables={"gyms": rows}, **kw)
+        """A project whose `gyms` table behaves like the real one: its columns and no other,
+        and an `updated_at` that every write changes."""
+        return ClampingServer([], tables={"gyms": rows}, stamped=("gyms",), columns={"gyms": GYMS_COLUMNS}, **kw)
 
     def run_cli(self, argv, server, env=SERVICE_ENV, path=None):
         """Run the script; (stdout + exit message, exit code)."""
@@ -83,21 +105,25 @@ class SyncCase(unittest.TestCase):
 
 
 class PushTests(SyncCase):
-    def test_push_into_an_empty_table_inserts_every_gym_with_the_files_state_and_setup(self):
-        gyms = [gym(1), gym(2, lib.CONFIRMED, holdSets=[5, 6]), gym(3, lib.REPORTED), gym(4, lib.CLOSED)]
+    def test_push_into_an_empty_table_inserts_every_gym_with_the_files_state_and_boards(self):
+        two = [board(4, 25, [11, 12], lib.REPORTED), board(5, 40)]
+        gyms = [gym(1), gym(2, lib.CONFIRMED, hold_sets=[5, 6]), gym(3, lib.REPORTED), gym(4, lib.CLOSED),
+                gym(5, lib.CONFIRMED, boards=two)]
         self.write(gyms)
         server = self.server()
         out, code = self.run_cli(["push", "--apply"], server)
         self.assertEqual(code, 0, out)
-        self.assertIn("4 inserted", out)
+        self.assertIn("5 inserted", out)
         rows = {r["id"]: r for r in server.tables["gyms"]}
-        self.assertEqual(sorted(rows), ["gym-0001", "gym-0002", "gym-0003", "gym-0004"])
-        self.assertEqual({k: rows["gym-0002"][k] for k in ("state", "layout_id", "angle", "hold_sets")},
-                         {"state": "confirmed", "layout_id": 3, "angle": 25, "hold_sets": [5, 6]})
-        self.assertEqual({k: rows["gym-0001"][k] for k in ("state", "layout_id", "angle", "hold_sets")},
-                         {"state": "unconfirmed", "layout_id": None, "angle": None, "hold_sets": None})
-        self.assertEqual(rows["gym-0003"]["state"], "reported")
-        self.assertEqual(rows["gym-0004"]["state"], "closed")
+        self.assertEqual(sorted(rows), ["gym-0001", "gym-0002", "gym-0003", "gym-0004", "gym-0005"])
+        self.assertEqual(owned(rows["gym-0002"]), {"state": "confirmed", "boards": [row_board(hold_sets=[5, 6])]})
+        self.assertEqual(owned(rows["gym-0001"]), {"state": "unconfirmed", "boards": []})
+        self.assertEqual(owned(rows["gym-0003"]), {"state": "reported", "boards": [row_board(state="reported")]})
+        self.assertEqual(owned(rows["gym-0004"]), {"state": "closed", "boards": []})
+        # a gym with two boards: both, in the file's order, each with its own status
+        self.assertEqual(owned(rows["gym-0005"]),
+                         {"state": "confirmed", "boards": [row_board(4, 25, [11, 12], "reported"), row_board(5, 40)]})
+        self.assertEqual([list(b) for b in rows["gym-0005"]["boards"]], [list(lib.ROW_BOARD_KEYS)] * 2)
         self.assertEqual({k: rows["gym-0001"][k] for k in ("slug", "country_slug", "city_slug", "name", "country",
                                                            "city", "lat", "lng", "address", "website", "led")},
                          {"slug": "gym-1", "country_slug": "sweden", "city_slug": "stockholm", "name": "Gym 1",
@@ -110,8 +136,8 @@ class PushTests(SyncCase):
         self.run_cli(["push", "--apply"], server)
         (_, _, body), = server.writes
         self.assertEqual(set(body[0]), {"id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat",
-                                        "lng", "address", "website", "led", "state", "layout_id", "angle",
-                                        "hold_sets"})
+                                        "lng", "address", "website", "led", "state", "boards"})
+        self.assertEqual([set(b) for b in body[0]["boards"]], [{"layout_id", "angle", "hold_sets", "state"}])
 
     def test_a_second_push_changes_nothing(self):
         self.write([gym(1), gym(2, lib.CONFIRMED)])
@@ -158,6 +184,8 @@ class PushTests(SyncCase):
         self.assertTrue(url.endswith("/rest/v1/gyms?id=eq.gym-0002"), url)
         self.assertEqual(body, {"name": "Renamed"})
         before[1]["name"] = "Renamed"
+        self.assertNotEqual(server.tables["gyms"][1]["updated_at"], before[1]["updated_at"])  # the table's trigger
+        before[1]["updated_at"] = server.tables["gyms"][1]["updated_at"]
         self.assertEqual(server.tables["gyms"], before)
         self.assertIn("0 inserted, 1 updated", out)
 
@@ -172,17 +200,15 @@ class PushTests(SyncCase):
 
     def test_a_reported_row_is_not_touched_when_the_file_says_unconfirmed(self):
         self.write([gym(1, name="New name"), gym(2)])
-        reported = table_row(gym(1, lib.REPORTED, holdSets=[5]), reported_at="2026-12-14T10:00:00+00:00")
+        reported = table_row(gym(1, lib.REPORTED, hold_sets=[5]))
         server = self.server([reported, table_row(gym(2))])
         out, code = self.run_cli(["push", "--apply"], server)
         self.assertEqual(code, 0, out)
-        # the rename still goes through, by column name; state and setup stay the table's
+        # the rename still goes through, by column name; state and boards stay the table's
         (method, url, body), = server.writes
         self.assertEqual((method, body), ("PATCH", {"name": "New name"}))
-        row = server.row("gym-0001", "gyms")
-        self.assertEqual({k: row[k] for k in ("state", "layout_id", "angle", "hold_sets", "reported_at")},
-                         {"state": "reported", "layout_id": 3, "angle": 25, "hold_sets": [5],
-                          "reported_at": "2026-12-14T10:00:00+00:00"})
+        self.assertEqual(owned(server.row("gym-0001", "gyms")),
+                         {"state": "reported", "boards": [row_board(hold_sets=[5], state="reported")]})
         self.assertIn("not pushed, use gym_admin.py", out)
         listed = [line for line in out.splitlines() if "gym-0001" in line and "unconfirmed" in line]
         self.assertTrue(listed, out)
@@ -190,29 +216,45 @@ class PushTests(SyncCase):
         self.assertNotIn("gym-0002", out)
         self.assertIn("1 not pushed", out)
 
-    def test_no_write_ever_names_a_state_or_setup_column_on_an_existing_row(self):
-        file_gyms = [gym(1, lib.CONFIRMED, layoutId=2, angle=40, boardName="MoonBoard 2016"),
-                     gym(2, lib.CLOSED), gym(3, lib.CONFIRMED, holdSets=[5, 6]), gym(4, name="Renamed")]
+    def test_no_write_ever_names_state_or_boards_on_an_existing_row(self):
+        file_gyms = [gym(1, lib.CONFIRMED, boards=[board(2, 40)]),
+                     gym(2, lib.CLOSED), gym(3, lib.CONFIRMED, hold_sets=[5, 6]), gym(4, name="Renamed"),
+                     gym(5, lib.CONFIRMED, boards=[board(4, 25), board(5, 40)], name="Two boards")]
         self.write(file_gyms)
         server = self.server([table_row(gym(1, lib.REPORTED)), table_row(gym(2, lib.REPORTED)),
-                              table_row(gym(3, lib.CONFIRMED, holdSets=[5])), table_row(gym(4))])
-        before = {r["id"]: {k: r[k] for k in ("state", "layout_id", "angle", "hold_sets")}
-                  for r in server.tables["gyms"]}
+                              table_row(gym(3, lib.CONFIRMED, hold_sets=[5])), table_row(gym(4)),
+                              table_row(gym(5, lib.CONFIRMED, boards=[board(5, 40)]))])
+        before = {r["id"]: owned(r) for r in server.tables["gyms"]}
         out, _ = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(len(server.writes), 2)  # the two renames
         for method, _, body in server.writes:
             self.assertEqual(method, "PATCH")
-            self.assertFalse({"state", "layout_id", "angle", "hold_sets", "reported_at", "id"} & set(body))
-        after = {r["id"]: {k: r[k] for k in ("state", "layout_id", "angle", "hold_sets")}
-                 for r in server.tables["gyms"]}
+            self.assertFalse({"state", "boards", "updated_at", "id"} & set(body))
+        after = {r["id"]: owned(r) for r in server.tables["gyms"]}
         self.assertEqual(after, before)
-        self.assertIn("3 not pushed", out)
-        for gym_id in ("gym-0001", "gym-0002", "gym-0003"):
+        self.assertIn("4 not pushed", out)
+        for gym_id in ("gym-0001", "gym-0002", "gym-0003", "gym-0005"):
             self.assertIn(gym_id, out)
+
+    def test_a_gym_whose_boards_differ_is_listed_as_not_pushed_with_both_lists(self):
+        # the same state on both sides: only the boards differ
+        self.write([gym(1, lib.CONFIRMED, boards=[board(5, 40)]), gym(2, lib.CONFIRMED)])
+        theirs = gym(1, lib.CONFIRMED, boards=[board(4, 25, [11, 12], lib.REPORTED), board(5, 40)])
+        server = self.server([table_row(theirs), table_row(gym(2, lib.CONFIRMED))])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.writes, [])
+        self.assertIn("State or boards differ: not pushed, use gym_admin.py (1):", out)
+        self.assertIn("gym-0001 (Gym 1): the file says confirmed, MoonBoard Masters 2019 at 40°, hold sets not known; "
+                      "the table says confirmed, MoonBoard Masters 2017 at 25° (reported), hold sets 11, 12; "
+                      "MoonBoard Masters 2019 at 40°, hold sets not known", out)
+        self.assertNotIn("gym-0002", out)
+        self.assertEqual(owned(server.row("gym-0001", "gyms")), owned(table_row(theirs)))
 
     def test_a_hold_set_the_board_does_not_have_is_not_a_difference(self):
         # the pull drops such an id, so the file can never carry it
-        self.write([gym(1, lib.REPORTED, holdSets=[5, 6])])
-        server = self.server([table_row(gym(1, lib.REPORTED), hold_sets=[6, 5, 99])])
+        self.write([gym(1, lib.REPORTED, hold_sets=[5, 6])])
+        server = self.server([table_row(gym(1, lib.REPORTED), board={"hold_sets": [6, 5, 99]})])
         out, _ = self.run_cli(["push"], server)
         self.assertIn("0 not pushed", out)
 
@@ -241,8 +283,9 @@ class PushTests(SyncCase):
         """A gym's name, from the file or from the table, never reaches the terminal raw."""
         esc, rlo = chr(27), chr(0x202e)
         self.write([gym(1), gym(3, name=f"Bad{esc}[2J name")])
+        odd = row_board(None, f"4{esc}0", f"5{esc}", f"new{esc}")
         server = self.server([table_row(gym(1)), table_row(gym(2), name=f"Evil{esc}[31m{rlo}gym\nsecond line",
-                                                           state=f"odd{esc}", angle=f"4{esc}0")])
+                                                           state=f"odd{esc}", boards=[odd, f"junk{esc}"])])
         out, code = self.run_cli(["push"], server)
         self.assertEqual(code, 0, out)
         self.assertNotIn(esc, out)
@@ -250,9 +293,10 @@ class PushTests(SyncCase):
         self.assertIn(r"insert  gym-0003 (Bad\x1b[2J name): unconfirmed", out)
         self.assertIn(r"gym-0002 (Evil\x1b[31m" + chr(92) + r"u202egym\nsecond line)", out)
         self.write([gym(1), gym(2)])
-        out, code = self.run_cli(["push"], server)  # the odd state and angle, in a "not pushed" line
+        out, code = self.run_cli(["push"], server)  # the odd state and boards, in a "not pushed" line
         self.assertNotIn(esc, out)
-        self.assertIn(r"the table says odd\x1b, layout None at 4\x1b0°", out)
+        self.assertIn(r"the table says odd\x1b, layout None at 4\x1b0° (new\x1b), hold sets '5\\x1b'; "
+                      r"board 'junk\\x1b'", out)
         out, code = self.run_cli(["pull"], server)  # and in the pull's refusal
         self.assertEqual(code, 1)
         self.assertNotIn(esc, out)
@@ -304,48 +348,86 @@ class PushTests(SyncCase):
 
 
 class PullTests(SyncCase):
-    def test_pull_writes_a_reported_setup_and_leaves_the_file_owned_fields_alone(self):
+    def test_hold_set_ids_a_board_lacks_are_left_out_and_none_left_is_not_known(self):
+        """A report can carry ids its board does not have. The file never holds them, and it
+        does not say "no hold sets" for a list that was only such ids."""
+        for sent, kept in (([1], None), ([1, 5], [5]), ([5, 6], [5, 6]), (None, None), ([], [])):
+            row = {"state": "reported", "boards": [row_board(hold_sets=sent, state="reported")]}
+            self.assertEqual(mod.setup_from_row(row), ("reported", [board(hold_sets=kept, state="reported")]), sent)
+
+    def test_pull_writes_a_reported_board_and_leaves_the_file_owned_fields_alone(self):
         mine = gym(1, name="File name", address="1 Road", website="https://gym.example", led=True)
         self.write([mine, gym(2)])
         # the table's copy of the file-owned fields is stale on purpose: a pull must not take them
-        row = table_row(gym(1, lib.REPORTED, layoutId=2, angle=40), hold_sets=[3, 2], name="Table name",
+        row = table_row(gym(1), state="reported", boards=[row_board(2, 40, [3, 2], "reported")], name="Table name",
                         slug="other", country_slug="x", city_slug="y", lat=1.0, lng=2.0, address=None,
                         website=None, led=None, country="Norway", city="Oslo")
         server = self.server([row, table_row(gym(2))])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 0, out)
         got = self.file()
-        self.assertEqual(got["gym-0001"], dict(mine, state="reported", layoutId=2, angle=40,
-                                               boardName="MoonBoard 2016", holdSets=[2, 3]))
+        self.assertEqual(got["gym-0001"], dict(mine, state="reported", boards=[board(2, 40, [2, 3], lib.REPORTED)]))
+        self.assertEqual(got["gym-0001"]["boards"][0]["boardName"], "MoonBoard 2016")
         self.assertEqual(got["gym-0002"], gym(2))
         self.assertEqual(server.writes, [])
         self.assertIn("1 changed", out)
 
+    def test_pull_writes_a_two_board_gym_with_names_derived_and_order_kept(self):
+        self.write([gym(1, lib.CONFIRMED, boards=[board(5, 40)]), gym(2), gym(3, lib.REPORTED)])
+        server = self.server([
+            # a climber added a second board to a confirmed gym
+            table_row(gym(1), state="confirmed", boards=[row_board(4, 25, [12, 11], "reported"), row_board(5, 40)]),
+            # one wall that tilts: the same board type at both angles, 40 first
+            table_row(gym(2), state="confirmed", boards=[row_board(2, 40), row_board(2, 25, [2])]),
+            table_row(gym(3, lib.REPORTED))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        got = self.file()
+        self.assertEqual(got["gym-0001"]["state"], "confirmed")
+        self.assertEqual(got["gym-0001"]["boards"], [
+            {"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017", "holdSets": [11, 12],
+             "state": "reported"},
+            {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019", "holdSets": None,
+             "state": "confirmed"}])
+        self.assertEqual([list(b) for b in got["gym-0001"]["boards"]], [list(lib.BOARD_ENTRY_KEYS)] * 2)
+        self.assertEqual(got["gym-0002"]["boards"], [board(2, 40), board(2, 25, [2])])
+        self.assertEqual(got["gym-0003"], gym(3, lib.REPORTED))
+        self.assertIn("2 changed", out)
+        self.assertEqual(lib.validate(lib.load_gyms(self.path)), [])
+        # and the next pull of the same table changes nothing
+        before = self.text()
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual((code, self.text()), (0, before))
+        self.assertIn("0 changed", out)
+
     def test_pull_drops_a_hold_set_the_board_does_not_have_and_keeps_not_known_as_null(self):
-        self.write([gym(1), gym(2)])
-        server = self.server([table_row(gym(1, lib.REPORTED), hold_sets=[99, 6, 5, 5]),
-                              table_row(gym(2, lib.CONFIRMED), hold_sets=None)])
+        self.write([gym(1), gym(2), gym(3)])
+        server = self.server([table_row(gym(1, lib.REPORTED), board={"hold_sets": [99, 6, 5, 5]}),
+                              table_row(gym(2, lib.CONFIRMED)),
+                              # each board is filtered by its own sets: 11 is a Masters 2017 set
+                              table_row(gym(3), state="confirmed",
+                                        boards=[row_board(4, 25, [11, 17]), row_board(5, 40, [11, 17])])])
         self.run_cli(["pull", "--apply"], server)
         got = self.file()
-        self.assertEqual(got["gym-0001"]["holdSets"], [5, 6])
-        self.assertIsNone(got["gym-0002"]["holdSets"])
-        self.assertEqual(got["gym-0002"]["boardName"], "MoonBoard 2024")
+        self.assertEqual(got["gym-0001"]["boards"][0]["holdSets"], [5, 6])
+        self.assertIsNone(got["gym-0002"]["boards"][0]["holdSets"])
+        self.assertEqual(got["gym-0002"]["boards"][0]["boardName"], "MoonBoard 2024")
+        self.assertEqual([b["holdSets"] for b in got["gym-0003"]["boards"]], [[11], [17]])
 
-    def test_pull_of_an_undone_report_returns_the_gym_to_unconfirmed_with_no_setup(self):
-        self.write([gym(1, lib.REPORTED, holdSets=[5, 6])])
+    def test_pull_of_an_undone_report_returns_the_gym_to_unconfirmed_with_no_board(self):
+        self.write([gym(1, lib.REPORTED, hold_sets=[5, 6])])
         server = self.server([table_row(gym(1))])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.file()["gym-0001"], gym(1))
 
-    def test_pull_writes_a_gym_closed_in_the_table_as_closed_with_no_setup(self):
-        self.write([gym(1, lib.CONFIRMED, holdSets=[5])])
+    def test_pull_writes_a_gym_closed_in_the_table_as_closed_with_no_board(self):
+        self.write([gym(1, lib.CONFIRMED, hold_sets=[5])])
         server = self.server([table_row(gym(1, lib.CLOSED))])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 0, out)
         got = self.file()["gym-0001"]
-        self.assertEqual((got["state"], got["layoutId"], got["angle"], got["boardName"], got["holdSets"]),
-                         ("closed", None, None, None, None))
+        self.assertEqual((got["state"], got["boards"]), ("closed", []))
 
     def test_pull_reads_a_table_of_1200_rows_past_the_clamp(self):
         gyms = [gym(n) for n in range(1, 1201)]
@@ -364,7 +446,7 @@ class PullTests(SyncCase):
 
     def test_pull_output_is_canonical_and_validates(self):
         self.write([gym(n) for n in (1, 2, 3)])
-        server = self.server([table_row(gym(3, lib.CONFIRMED, layoutId=7, angle=40), hold_sets=[31, 28]),
+        server = self.server([table_row(gym(3), state="confirmed", boards=[row_board(7, 40, [31, 28])]),
                               table_row(gym(1, lib.REPORTED)), table_row(gym(2, lib.CLOSED))])
         self.run_cli(["pull", "--apply"], server)
         gyms = lib.load_gyms(self.path)
@@ -374,9 +456,9 @@ class PullTests(SyncCase):
         self.assertEqual([list(g) for g in gyms], [list(lib.GYM_KEYS)] * 3)
 
     def test_a_pull_that_changes_nothing_leaves_the_file_byte_identical(self):
-        self.write([gym(1), gym(2, lib.CONFIRMED, holdSets=[5])])
+        self.write([gym(1), gym(2, lib.CONFIRMED, hold_sets=[5])])
         before = self.text()
-        server = self.server([table_row(gym(1)), table_row(gym(2, lib.CONFIRMED, holdSets=[5]))])
+        server = self.server([table_row(gym(1)), table_row(gym(2, lib.CONFIRMED, hold_sets=[5]))])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.text(), before)
@@ -386,7 +468,7 @@ class PullTests(SyncCase):
         self.write([gym(1), gym(2)])
         before = self.text()
         server = self.server([table_row(gym(1, lib.REPORTED)),
-                              table_row(gym(2, lib.REPORTED), layout_id=99)])
+                              table_row(gym(2, lib.REPORTED), board={"layout_id": 99})])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 1)
         self.assertIn("gym-0002 (Gym 2)", out)
@@ -394,21 +476,60 @@ class PullTests(SyncCase):
         self.assertEqual(self.text(), before)  # not even the good gym is written
 
     def test_other_rows_that_break_the_contract_stop_the_write_too(self):
+        r, c = row_board(state="reported"), row_board()
         cases = {
-            "an angle the board has no catalog for": dict(table_row(gym(1, lib.REPORTED)), layout_id=6, angle=25),
-            "a reported row with no board": dict(table_row(gym(1)), state="reported"),
-            "an unknown state": dict(table_row(gym(1)), state="verified"),
-            "an unconfirmed row that carries a board": dict(table_row(gym(1)), layout_id=3, angle=40),
-            "hold sets that are not a list of integers": dict(table_row(gym(1, lib.REPORTED)), hold_sets="5,6"),
+            "an angle the board has no catalog for":
+                (table_row(gym(1, lib.REPORTED), board={"layout_id": 6, "angle": 25}), "has no catalog at angle 25"),
+            "a reported row with no board": (table_row(gym(1), state="reported"), "reported gym with no board"),
+            "an unknown state": (table_row(gym(1), state="verified"), "state 'verified' is not one of"),
+            "an unconfirmed row that carries a board":
+                (table_row(gym(1), boards=[r]), "unconfirmed gym still has a board"),
+            "a closed row that carries a board": (table_row(gym(1), state="closed", boards=[c]),
+                                                  "closed gym still has a board"),
+            "hold sets that are not a list of integers":
+                (table_row(gym(1, lib.REPORTED), board={"hold_sets": "5,6"}), "is not a list of integers"),
+            "boards that is null": (table_row(gym(1), boards=None), "boards None is not a list"),
+            "boards that is one board, not a list": (table_row(gym(1), state="reported", boards=r), "is not a list"),
+            "an entry that is not a record": (table_row(gym(1), state="reported", boards=[3]), "does not have exactly"),
+            "an entry with an unknown key":
+                (table_row(gym(1, lib.REPORTED), board={"board_name": "MoonBoard 2024"}), "does not have exactly"),
+            "an entry with a key missing":
+                (table_row(gym(1), state="reported", boards=[{"layout_id": 3, "angle": 25, "state": "reported"}]),
+                 "does not have exactly"),
+            "an entry in the file's spelling":
+                (table_row(gym(1), state="reported", boards=[board(state=lib.REPORTED)]), "does not have exactly"),
+            "a board with a status the list does not have":
+                (table_row(gym(1, lib.REPORTED), board={"state": "unconfirmed"}), "is not one of reported, confirmed"),
+            "a list out of order":
+                (table_row(gym(1), state="confirmed", boards=[row_board(5, 40), row_board(4, 25)]),
+                 "boards out of order"),
+            "one board type with 25 before 40":
+                (table_row(gym(1), state="confirmed", boards=[row_board(2, 25), row_board(2, 40)]),
+                 "boards out of order"),
+            "the same board and angle twice":
+                (table_row(gym(1), state="confirmed", boards=[row_board(5, 40), row_board(5, 40, [17])]),
+                 "is listed twice"),
+            "a confirmed row with only reported boards":
+                (table_row(gym(1), state="confirmed", boards=[r]), "confirmed gym with no confirmed board"),
+            "a reported row with a confirmed board":
+                (table_row(gym(1), state="reported", boards=[c]), "reported gym with a confirmed board"),
+            "an unknown layout in a second board":
+                (table_row(gym(1), state="confirmed", boards=[row_board(3, 40), row_board(99, 40)]),
+                 "layout_id 99 is not a board the app has"),
         }
-        for name, row in cases.items():
+        for name, (row, said) in cases.items():
             with self.subTest(name):
                 self.write([gym(1)])
                 before = self.text()
                 out, code = self.run_cli(["pull", "--apply"], self.server([row]))
                 self.assertEqual(code, 1, out)
                 self.assertIn("gym-0001", out)
+                self.assertIn(said, out)
                 self.assertEqual(self.text(), before)
+                # the same row is a difference, never an error, for a push
+                out, code = self.run_cli(["push"], self.server([row]))
+                self.assertEqual(code, 0, out)
+                self.assertIn("1 not pushed", out)
 
     def test_a_gym_in_the_table_and_missing_from_the_file_is_an_error(self):
         self.write([gym(1)])
@@ -433,24 +554,30 @@ class PullTests(SyncCase):
         self.assertIn("gym-0002", out)
 
     def test_the_dry_run_lists_what_it_would_overwrite_and_writes_nothing(self):
-        self.write([gym(1), gym(2, lib.CONFIRMED, holdSets=[5]), gym(3), gym(4, lib.REPORTED)])
+        self.write([gym(1), gym(2, lib.CONFIRMED, hold_sets=[5]), gym(3), gym(4, lib.REPORTED),
+                    gym(5, lib.CONFIRMED, boards=[board(5, 40, [17, 18])])])
         before = self.text()
-        server = self.server([table_row(gym(1, lib.REPORTED, layoutId=2, angle=40), hold_sets=[2, 3]),
-                              table_row(gym(2, lib.CONFIRMED, holdSets=[5, 6])),
+        server = self.server([table_row(gym(1), state="reported", boards=[row_board(2, 40, [2, 3], "reported")]),
+                              table_row(gym(2, lib.CONFIRMED, hold_sets=[5, 6])),
                               table_row(gym(3)),
-                              table_row(gym(4, lib.CLOSED))])
+                              table_row(gym(4, lib.CLOSED)),
+                              table_row(gym(5), state="confirmed",
+                                        boards=[row_board(4, 25, None, "reported"), row_board(5, 40, [17, 18])])])
         out, code = self.run_cli(["pull"], server)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.text(), before)
         self.assertEqual(server.writes, [])
         self.assertIn("DRY RUN", out)
         lines = {gym_id: [l for l in out.splitlines() if l.strip().startswith(gym_id)] for gym_id in
-                 ("gym-0001", "gym-0002", "gym-0003", "gym-0004")}
-        self.assertEqual([len(v) for v in lines.values()], [1, 1, 0, 1], out)
+                 ("gym-0001", "gym-0002", "gym-0003", "gym-0004", "gym-0005")}
+        self.assertEqual([len(v) for v in lines.values()], [1, 1, 0, 1, 1], out)
         self.assertIn("unconfirmed -> reported, MoonBoard 2016 at 40°, hold sets 2, 3", lines["gym-0001"][0])
         self.assertIn("hold sets 5 -> confirmed, MoonBoard 2024 at 25°, hold sets 5, 6", lines["gym-0002"][0])
         self.assertIn("-> closed", lines["gym-0004"][0])
-        self.assertIn("3 would change", out)
+        self.assertIn("confirmed, MoonBoard Masters 2019 at 40°, hold sets 17, 18 -> "
+                      "confirmed, MoonBoard Masters 2017 at 25° (reported), hold sets not known; "
+                      "MoonBoard Masters 2019 at 40°, hold sets 17, 18", lines["gym-0005"][0])
+        self.assertIn("4 would change", out)
 
     def test_pull_never_writes_to_the_table(self):
         self.write([gym(1)])
@@ -479,6 +606,96 @@ class CredentialTests(SyncCase):
         server = self.server()
         self.run_cli(["push", "--apply"], server)
         self.assertEqual({r.get_header("Apikey") for r in server.requests}, {"service"})
+
+
+class FakeTableTests(unittest.TestCase):
+    """The two behaviours of a real table that the gym suites switch on in the fake: a write
+    changes the row's `updated_at`, and a column the table lacks is an error."""
+    ROWS = [{"id": "gym-0001", "name": "A", "state": "unconfirmed", "boards": [],
+             "updated_at": "2026-12-14T00:00:00+00:00"},
+            {"id": "gym-0002", "name": "B", "state": "unconfirmed", "boards": [],
+             "updated_at": "2026-12-14T00:00:00+00:00"}]
+
+    def like_the_table(self):
+        return ClampingServer([], tables={"gyms": self.ROWS, "gym_reports": []}, stamped=("gyms",),
+                              columns={"gyms": GYMS_COLUMNS})
+
+    def call(self, server, fn, *args, **kw):
+        with mock.patch.object(rest, "urlopen", server):
+            return fn(BASE, "k", *args, **kw)
+
+    def test_a_write_changes_updated_at_and_a_second_write_with_the_first_token_changes_nothing(self):
+        server = self.like_the_table()
+        (read,) = self.call(server, rest.table_rows, "gyms", filters=[("id", "eq", "gym-0001")])
+        token = read["updated_at"]
+        as_read = [("id", "eq", "gym-0001"), ("updated_at", "eq", token)]
+        first = self.call(server, rest.sb_patch, "gyms", as_read, {"name": "First"}, returning=True)
+        self.assertEqual([r["name"] for r in first], ["First"])
+        self.assertNotEqual(first[0]["updated_at"], token)
+        self.assertGreater(first[0]["updated_at"], token)
+        # the same token again: the row is no longer as it was read
+        second = self.call(server, rest.sb_patch, "gyms", as_read, {"name": "Second"}, returning=True)
+        self.assertEqual(second, [])
+        self.assertEqual(server.row("gym-0001", "gyms")["name"], "First")
+        # with the token of the first write the next one lands, and moves it again
+        again = [("id", "eq", "gym-0001"), ("updated_at", "eq", first[0]["updated_at"])]
+        third = self.call(server, rest.sb_patch, "gyms", again, {"name": "Third"}, returning=True)
+        self.assertEqual([r["name"] for r in third], ["Third"])
+        self.assertGreater(third[0]["updated_at"], first[0]["updated_at"])
+        self.assertEqual(server.row("gym-0002", "gyms")["updated_at"], token)  # only the row written
+
+    def test_an_insert_is_stamped_too_and_change_row_moves_the_stamp(self):
+        server = self.like_the_table()
+        got = self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0003", "name": "C"}], returning=True)
+        self.assertTrue(got[0]["updated_at"].startswith("2030-01-01T"))
+        before = server.row("gym-0001", "gyms")["updated_at"]
+        row = server.change_row("gym-0001", "gyms", state="closed")
+        self.assertEqual(row["state"], "closed")
+        self.assertGreater(row["updated_at"], before)
+        self.assertGreater(row["updated_at"], got[0]["updated_at"])  # every stamp is later than the last
+
+    def test_a_filter_on_a_column_the_table_lacks_is_an_error(self):
+        server = self.like_the_table()
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001"), ("opened_at", "is", None)],
+                      {"name": "X"}, returning=True)
+        self.assertIn("400", str(ctx.exception))
+        self.assertIn("gyms.opened_at does not exist", str(ctx.exception))
+        self.assertEqual(server.row("gym-0001", "gyms")["name"], "A")
+        with self.assertRaises(SystemExit):
+            self.call(server, rest.table_rows, "gyms", filters=[("layout_id", "eq", 3)])
+
+    def test_a_selected_or_written_column_the_table_lacks_is_an_error_too(self):
+        server = self.like_the_table()
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.table_rows, "gyms", columns=("id", "hold_sets"))
+        self.assertIn("gyms.hold_sets does not exist", str(ctx.exception))
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001")], {"angle": 40})
+        self.assertIn("Could not find the 'angle' column of 'gyms'", str(ctx.exception))
+        with self.assertRaises(SystemExit):
+            self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0009", "layout_id": 3}])
+        with self.assertRaises(HTTPError):  # a test's own stand-in for another writer is held to the columns too
+            server.change_row("gym-0001", "gyms", opened_at=None)
+        self.assertEqual([r["id"] for r in server.tables["gyms"]], ["gym-0001", "gym-0002"])
+        self.assertEqual(set(server.row("gym-0001", "gyms")), set(self.ROWS[0]))
+        # a table the suite declared nothing for takes anything, as before
+        self.call(server, rest.sb_insert, "gym_reports", [{"gym_id": "gym-0001", "anything": 1}])
+
+    def test_a_suite_that_did_not_switch_them_on_behaves_as_before(self):
+        server = ClampingServer([], tables={"gyms": self.ROWS})
+        token = self.ROWS[0]["updated_at"]
+        as_read = [("id", "eq", "gym-0001"), ("updated_at", "eq", token)]
+        for name in ("First", "Second"):  # nothing moves updated_at, so the same token works twice
+            got = self.call(server, rest.sb_patch, "gyms", as_read, {"name": name}, returning=True)
+            self.assertEqual([(r["name"], r["updated_at"]) for r in got], [(name, token)])
+        # a column no row has is not an error: it reads as null
+        self.assertEqual(self.call(server, rest.table_rows, "gyms", filters=[("opened_at", "eq", "x")]), [])
+        self.assertEqual(len(self.call(server, rest.table_rows, "gyms", filters=[("opened_at", "is", None)])), 2)
+        self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0002")], {"layout_id": 3})
+        self.assertEqual(server.row("gym-0002", "gyms")["layout_id"], 3)
+        self.assertEqual(server.row("gym-0002", "gyms")["updated_at"], token)
+        self.assertEqual(server.change_row("gym-0001", "gyms", state="closed")["updated_at"], token)
 
 
 class RestHelperTests(unittest.TestCase):

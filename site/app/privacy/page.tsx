@@ -57,11 +57,22 @@ export default function Privacy() {
         You can tell us which board a gym has. When you add a board in the app, you can say
         which gym it is at. That step is optional. If you choose a gym that has no board
         listed, adding the board sends us a report: the gym, the board and its angle, and the
-        hold sets if you changed them on that page. If the gym already has a board listed,
-        nothing is sent unless you tick the box that says the listed setup is wrong. Ticking it
-        sends us a flag with the same things a report has. “Something not right? Tell us” on a gym in
-        the map sends us a flag too: the gym, the board and angle you think is right if you
-        give them, and a note if you write one.
+        hold sets if you changed them on that page. If the gym lists your kind of board
+        already, nothing is sent unless you tick a box that says the listed angle or hold sets
+        are wrong, or that the gym has the board at both angles. Ticking a box sends us a flag
+        with the same things a report has, and which of the gym’s boards it is about.
+        “Something not right? Tell us” on a gym in the map sends us a flag too: the gym, the
+        board and angle you think is right if you give them, which of the gym’s boards it is
+        about, and a note if you write one.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A gym can have more than one board. Adding a further board to a gym that already
+        lists one needs a sign-in, and your account id is kept with that report. If you are
+        signed in and choose such a gym while adding a board, the same report is sent and the
+        board is added to the gym. If you are not signed in, nothing is sent unless you tick
+        the box that says the gym also has this board, which sends us a flag. “Another board
+        here? Add it” on a gym in the map sends the same record as the add-board flow, without
+        adding a board in your app.
       </p>
       <p className="mt-3 text-[var(--muted)]">
         A report or a flag also carries a random id that the app makes and keeps in your
@@ -71,8 +82,8 @@ export default function Privacy() {
         location.
       </p>
       <p className="mt-3 text-[var(--muted)]">
-        The first report for a gym is shown to everyone, on the map and on the gym’s page, as
-        “Reported by a climber”. It does not say who sent it. Flags are read only by us. We
+        A board you report is shown to everyone as “Reported by a climber”: in the app’s map,
+        and on the gym’s page when it is the gym’s first board. It does not say who sent it. Flags are read only by us. We
         keep every report and flag as a record, including a report we later undo and a flag we
         have dealt with. Clearing your browser data removes the random id from your browser,
         not from records already sent. If you delete your account, the records stay and your
@@ -101,8 +112,9 @@ export default function Privacy() {
       <p className="mt-3 text-[var(--muted)]">
         There is one case where adding a board sends something: if you say which gym the board
         is at, the board’s setup can be sent to us as a report or a flag for that gym. Telling
-        us that a gym’s listed board is not correct sends a flag too. Neither needs an account.
-        What is sent, and what we keep, is described under “The gym directory” above. If you
+        us that a gym’s listed board is not correct sends a flag too. Neither needs an account,
+        with one exception: adding a further board to a gym that already lists one needs a
+        sign-in. What is sent, and what we keep, is described under “The gym directory” above. If you
         do not choose a gym, adding a board sends nothing.
       </p>
 

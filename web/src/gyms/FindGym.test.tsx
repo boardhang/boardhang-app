@@ -28,9 +28,7 @@ const KARBIN: Gym = {
   lat: 59.34,
   lng: 18.05,
   led: true,
-  layoutId: 3,
-  angle: 25,
-  boardName: 'MoonBoard 2024',
+  boards: [{ layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }],
 }
 const IKSU: Gym = {
   id: 'gym-0003',
@@ -39,9 +37,7 @@ const IKSU: Gym = {
   country: 'Sweden',
   lat: 63.818,
   lng: 20.318,
-  layoutId: 3,
-  angle: 40,
-  boardName: 'MoonBoard 2024',
+  boards: [{ layoutId: 3, angle: 40, boardName: 'MoonBoard 2024' }],
 }
 const OSLO: Gym = {
   id: 'gym-0004',
@@ -51,9 +47,7 @@ const OSLO: Gym = {
   lat: 59.93,
   lng: 10.76,
   led: false,
-  layoutId: 5,
-  angle: 40,
-  boardName: 'MoonBoard Masters 2019',
+  boards: [{ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' }],
 }
 const SCHOOL: Gym = {
   id: 'gym-0005',
@@ -62,9 +56,7 @@ const SCHOOL: Gym = {
   country: 'United Kingdom',
   lat: 53.386,
   lng: -1.476,
-  layoutId: 5,
-  angle: 25,
-  boardName: 'MoonBoard Masters 2019',
+  boards: [{ layoutId: 5, angle: 25, boardName: 'MoonBoard Masters 2019' }],
 }
 // Enough far-away gyms that the strip's 20-card limit matters.
 const FILLER: Gym[] = Array.from({ length: 25 }, (_, i) => ({
@@ -74,9 +66,7 @@ const FILLER: Gym[] = Array.from({ length: 25 }, (_, i) => ({
   country: 'Australia',
   lat: -33.87 - i / 100,
   lng: 151.2,
-  layoutId: 2,
-  angle: 40,
-  boardName: 'MoonBoard 2016',
+  boards: [{ layoutId: 2, angle: 40, boardName: 'MoonBoard 2016' }],
 }))
 const GYMS = [KLATTER, KARBIN, IKSU, OSLO, SCHOOL, ...FILLER]
 /** The gyms the page shows: those whose board is known. */
@@ -92,10 +82,7 @@ const REPORTED: Gym = {
   lat: 59.95,
   lng: 10.78,
   state: 'reported',
-  layoutId: 3,
-  angle: 40,
-  boardName: 'MoonBoard 2024',
-  holdSets: [5, 6],
+  boards: [{ layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', holdSets: [5, 6], state: 'reported' }],
 }
 
 function respondWith(make: () => Promise<Response> | Response) {
@@ -487,6 +474,91 @@ describe('a gym a climber reported', () => {
     expect(sheet).toHaveTextContent('Hold sets: Hold Set D, Hold Set E')
     expect(sheet).toHaveTextContent('Reported by a climber')
     expect(within(sheet).getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
+  })
+})
+
+describe('a gym with several boards', () => {
+  const filter = (name: RegExp) => within(screen.getByRole('group', { name: 'Filters' })).getByRole('button', { name })
+  const pill = (name: RegExp) => filter(name).textContent?.trim()
+  // Masters 2017 is its first board in the list's order, and a climber's word.
+  const BLOC: Gym = {
+    id: 'gym-0008',
+    name: 'Blocschokolade',
+    city: 'Trier',
+    country: 'Germany',
+    lat: 49.75,
+    lng: 6.64,
+    boards: [
+      { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017', state: 'reported' },
+      { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' },
+    ],
+  }
+  // One wall that tilts: the same board at two angles.
+  const TILT: Gym = {
+    id: 'gym-0009',
+    name: 'Kipphalle',
+    city: 'Mainz',
+    country: 'Germany',
+    lat: 50.0,
+    lng: 8.27,
+    boards: [
+      { layoutId: 3, angle: 40, boardName: 'MoonBoard 2024' },
+      { layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' },
+    ],
+  }
+  beforeEach(() => {
+    respondWith(() => json([...GYMS, BLOC, TILT]))
+  })
+
+  it('names every board on its card, each on a line of its own', async () => {
+    await open()
+    expect(card(BLOC)).toHaveAccessibleName(
+      'Blocschokolade, Trier, Germany. MoonBoard Masters 2017 · 25°. Reported by a climber. MoonBoard Masters 2019 · 40°',
+    )
+    const lines = [...card(BLOC).querySelectorAll('span.truncate')].map((line) => line.textContent)
+    expect(lines).toEqual(
+      expect.arrayContaining(['MoonBoard Masters 2017 · 25°', 'Reported by a climber', 'MoonBoard Masters 2019 · 40°']),
+    )
+    expect(card(BLOC).textContent?.match(/Reported by a climber/g)).toHaveLength(1)
+    expect(card(TILT)).toHaveAccessibleName('Kipphalle, Mainz, Germany. MoonBoard 2024 · 40°. MoonBoard 2024 · 25°')
+  })
+
+  it('passes the filter of any board it has, and its card still names all of them', async () => {
+    const { map } = await open()
+    fireEvent.click(filter(/MoonBoard 2017/))
+    expect(cardNames()).toEqual(['Blocschokolade'])
+    expect(card(BLOC)).toHaveTextContent('MoonBoard Masters 2017 · 25°')
+    expect(card(BLOC)).toHaveTextContent('MoonBoard Masters 2019 · 40°')
+    await waitFor(() => expect(pinIds(map)).toEqual([BLOC.id]))
+    fireEvent.click(filter(/MoonBoard 2017/))
+    fireEvent.click(filter(/MoonBoard 2019/))
+    expect(cardNames().sort()).toEqual(['Blocschokolade', 'Oslo Klatresenter', 'The School Room'])
+  })
+
+  it('counts once under each board type it has, also when it has the type at two angles', async () => {
+    await open()
+    expect(pill(/MoonBoard 2017/)).toBe('MoonBoard 2017 1')
+    expect(pill(/MoonBoard 2019/)).toBe('MoonBoard 2019 3')
+    // Karbin, IKSU and the tilting wall: three gyms, not four boards.
+    expect(pill(/MoonBoard 2024/)).toBe('MoonBoard 2024 3')
+    fireEvent.click(filter(/MoonBoard 2024/))
+    expect(cardNames().sort()).toEqual(['IKSU Sport', 'Karbin', 'Kipphalle'])
+  })
+
+  it('has one filled pin', async () => {
+    const { map } = await open()
+    const features = map.sources.get('gyms')!.data.features.filter((f) => f.properties.id === BLOC.id)
+    expect(features).toHaveLength(1)
+    expect(features[0].properties.setup).toBe(true)
+  })
+
+  it('has a sheet with each board and its own "Open this board"', async () => {
+    await open()
+    fireEvent.click(card(BLOC))
+    const sheet = await screen.findByRole('dialog', { name: 'Blocschokolade' })
+    expect(sheet).toHaveTextContent('MoonBoard Masters 2017')
+    expect(sheet).toHaveTextContent('MoonBoard Masters 2019')
+    expect(within(sheet).getAllByRole('button', { name: /^Open this board/ })).toHaveLength(2)
   })
 })
 

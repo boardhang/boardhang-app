@@ -18,9 +18,18 @@ create schema if not exists auth;
 create schema if not exists storage;
 grant usage on schema public, auth, storage to anon, authenticated;
 
--- auth.users (only the id matters here). FK targets it with on delete cascade.
+-- auth.users. FK targets it with on delete cascade. For most cases only the id matters, and a
+-- row inserted with an id alone is all they need. The other four columns are the ones
+-- report_gym_setup() in 0019 reads to decide whether a caller is signed in (an account that is
+-- not anonymous, not banned, not soft-deleted and has a confirmed email). Names, types and
+-- defaults are the hosted schema's, so a row inserted with an id alone is, as there, a real
+-- account whose email is not confirmed yet.
 create table if not exists auth.users (
-    id uuid primary key
+    id                 uuid primary key,
+    is_anonymous       boolean not null default false,
+    banned_until       timestamptz,
+    deleted_at         timestamptz,
+    email_confirmed_at timestamptz
 );
 
 -- auth.uid(): in real Supabase it reads the JWT; here it reads a session GUC the test

@@ -1,6 +1,6 @@
 """What the gym scripts that work on the Supabase `gyms` table (sync_gyms.py, gym_admin.py,
-confirm_gyms.py) say the same way: the dry-run banner, counts, a setup in words, and why they
-need the service-role key. Nothing here reads or writes anything.
+confirm_gyms.py) say the same way: the dry-run banner, counts, a board or a gym's boards in
+words, and why they need the service-role key. Nothing here reads or writes anything.
 """
 import os
 import sys
@@ -21,10 +21,10 @@ def count(n, word):
 
 
 def describe(layout_id, angle, hold_sets):
-    """A setup as words: `MoonBoard 2024 at 40°, Hold Set D (5), Hold Set E (6)`. Never raises,
+    """A board as words: `MoonBoard 2024 at 40°, Hold Set D (5), Hold Set E (6)`. Never raises,
     whatever the row holds, and nothing it prints can carry a control character."""
     if layout_id is None and angle is None:
-        return "no setup"
+        return "no board"
     board = lib.board_by_layout_id(layout_id)
     name = board.name if board else f"layout {lib.safe(layout_id)} (not a board the app has)"
     if hold_sets is None:
@@ -39,5 +39,26 @@ def describe(layout_id, angle, hold_sets):
 
 
 def describe_row(row):
-    """The setup of a `gyms` or `gym_reports` row, as words."""
+    """The board of a `gym_reports` row, or of one entry of a gym's `boards`, as words."""
     return describe(row.get("layout_id"), row.get("angle"), row.get("hold_sets"))
+
+
+def describe_boards(boards):
+    """Every board of a `gyms` row (or of a flag's `listed_boards`) as words, `; ` between
+    them, and `no board` for an empty list. In a list that holds a confirmed board, a board a
+    climber reported says so: `MoonBoard Masters 2017 at 25°, hold sets not known (reported)`.
+    Never raises, whatever the row holds."""
+    if not isinstance(boards, list):
+        return f"boards {lib.safe(boards)}"
+    if not boards:
+        return "no board"
+    entries = [b for b in boards if isinstance(b, dict)]
+    mixed = any(b.get("state") == lib.CONFIRMED for b in entries)
+    words = []
+    for b in boards:
+        if not isinstance(b, dict):
+            words.append(f"board {lib.safe(b)}")
+            continue
+        aside = " (reported)" if mixed and b.get("state") == lib.REPORTED else ""
+        words.append(describe_row(b) + aside)
+    return "; ".join(words)

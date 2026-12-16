@@ -1,10 +1,25 @@
 import type { Metadata } from 'next'
+import type { ReactNode } from 'react'
 import { notFound } from 'next/navigation'
 import { GymDirections } from '@/components/gym-directions'
 import { GymGallery } from '@/components/gym-gallery'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appAddBoardUrl, appMapGymUrl, boardUrl, directionsUrls, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import {
+  appAddBoardUrl,
+  appMapGymUrl,
+  boardsInWords,
+  boardTypeCount,
+  boardUrl,
+  directionsUrls,
+  directory,
+  holdSetLine,
+  shownBoards,
+  tellUsHref,
+  tellUsLabel,
+  type Gym,
+  type GymBoard,
+} from '@/lib/gyms'
 import { photosFor } from '@/lib/gym-photos'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
@@ -19,11 +34,11 @@ export function generateStaticParams(): Params[] {
 
 function describe(gym: Gym): string {
   const place = `${gym.city}, ${gym.country}`
-  if (gym.state === 'confirmed') {
-    return `${gym.name} in ${place} has a ${gym.boardName} set at ${gym.angle}°. Open the board in Boardhang to browse its problems and light them.`
-  }
-  if (gym.state === 'reported') {
-    return `A climber reported that ${gym.name} in ${place} has a ${gym.boardName} set at ${gym.angle}°. Open the board in Boardhang to browse its problems and light them.`
+  const boards = shownBoards(gym)
+  if (boards.length > 0) {
+    const has = `${gym.name} in ${place} has ${boardsInWords(boards)}`
+    const open = `Open ${boardTypeCount(boards) === 1 ? 'the' : 'a'} board in Boardhang to browse its problems and light them.`
+    return gym.state === 'reported' ? `A climber reported that ${has}. ${open}` : `${has}. ${open}`
   }
   if (gym.state === 'closed') return `${gym.name} in ${place} is closed, or its MoonBoard is gone.`
   return `${gym.name} in ${place} is on a public list of MoonBoard locations from May 2026. Nobody has confirmed which board it has.`
@@ -63,35 +78,73 @@ function LedLine({ gym }: { gym: Gym }) {
   return <p className="mt-3 text-sm text-[var(--muted)]">LED lights: yes, according to the public list.</p>
 }
 
+/** One board of the gym: what it is, whose word that is, and its own link into the app.
+ *  `openLabel` says which board the link opens, for a gym that lists several. */
+function BoardBox({ board, openLabel, children }: { board: GymBoard; openLabel?: string; children?: ReactNode }) {
+  const holdSets = holdSetLine(board)
+  return (
+    <section className="rounded-xl border border-[var(--border)] p-5">
+      <p className="text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">Board</p>
+      <p className="mt-1 text-xl font-semibold">{board.boardName}</p>
+      <p className="text-[var(--muted)]">Set at {board.angle}°</p>
+      {holdSets && <p className="text-[var(--muted)]">Hold sets: {holdSets}</p>}
+      {board.state === 'reported' && (
+        <p className="mt-3 text-sm">
+          <span className="font-medium">Reported by a climber.</span>{' '}
+          <span className="text-[var(--muted)]">We have not checked it ourselves yet.</span>
+        </p>
+      )}
+      <p className="mt-4">
+        <a href={boardUrl(board)} className={primary} aria-label={openLabel}>
+          Open this board in Boardhang
+        </a>
+      </p>
+      {children}
+    </section>
+  )
+}
+
+/** What is said once for the gym, whatever the number of its boards. */
+function BoardNotes({ gym, several = false }: { gym: Gym; several?: boolean }) {
+  return (
+    <>
+      <p className="mt-3 text-sm text-[var(--muted)]">
+        Browse the problems for {several ? 'each' : 'this'} board and angle, and light them over Bluetooth
+        when you are at the wall.
+      </p>
+      <LedLine gym={gym} />
+      <TellUs gym={gym} />
+    </>
+  )
+}
+
 function BoardBlock({ gym }: { gym: Gym }) {
-  const board = boardUrl(gym)
+  const boards = shownBoards(gym)
   const addBoard = appAddBoardUrl(gym)
-  if ((gym.state === 'confirmed' || gym.state === 'reported') && board) {
-    const holdSets = holdSetLine(gym)
+  // One board: its box holds the notes too. Several: a box each, and the notes once under them.
+  if (boards.length === 1) {
     return (
-      <section className="mt-6 rounded-xl border border-[var(--border)] p-5">
-        <p className="text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">Board</p>
-        <p className="mt-1 text-xl font-semibold">{gym.boardName}</p>
-        <p className="text-[var(--muted)]">Set at {gym.angle}°</p>
-        {holdSets && <p className="text-[var(--muted)]">Hold sets: {holdSets}</p>}
-        {gym.state === 'reported' && (
-          <p className="mt-3 text-sm">
-            <span className="font-medium">Reported by a climber.</span>{' '}
-            <span className="text-[var(--muted)]">We have not checked it ourselves yet.</span>
-          </p>
-        )}
-        <p className="mt-4">
-          <a href={board} className={primary}>
-            Open this board in Boardhang
-          </a>
-        </p>
-        <p className="mt-3 text-sm text-[var(--muted)]">
-          Browse the problems for this board and angle, and light them over Bluetooth when you are at the
-          wall.
-        </p>
-        <LedLine gym={gym} />
-        <TellUs gym={gym} />
-      </section>
+      <div className="mt-6">
+        <BoardBox board={boards[0]}>
+          <BoardNotes gym={gym} />
+        </BoardBox>
+      </div>
+    )
+  }
+  if (boards.length > 1) {
+    return (
+      <div className="mt-6 grid gap-3">
+        {boards.map((board) => (
+          <BoardBox
+            key={`${board.layoutId}-${board.angle}`}
+            board={board}
+            openLabel={`Open this board in Boardhang: ${board.boardName} at ${board.angle}°`}
+          />
+        ))}
+        <div>
+          <BoardNotes gym={gym} several />
+        </div>
+      </div>
     )
   }
   if (gym.state === 'closed') {
@@ -146,6 +199,8 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
   const city = directory.city(gym.countrySlug, gym.citySlug)
   const others = (city?.listed ?? []).filter((other) => other.id !== gym.id)
   const closed = gym.state === 'closed'
+  // A wall that tilts is one MoonBoard, whatever the number of angles it is listed at.
+  const boardCount = boardTypeCount(shownBoards(gym))
   return (
     <>
       <Crumbs
@@ -158,7 +213,8 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
       />
       <h1 className="text-3xl font-semibold">{gym.name}</h1>
       <p className="mt-2 text-[var(--muted)]">
-        {closed ? 'Was a gym with a MoonBoard' : 'MoonBoard'} in {gym.city}, {gym.country}
+        {closed ? 'Was a gym with a MoonBoard' : boardCount > 1 ? `${boardCount} MoonBoards` : 'MoonBoard'} in{' '}
+        {gym.city}, {gym.country}
       </p>
 
       {!closed && <GymMap className="mt-6 h-64" pins={pinsFor([gym], false)} />}

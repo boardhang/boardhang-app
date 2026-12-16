@@ -1,25 +1,23 @@
-// "Something not right? Tell us" for a gym's listed board: a small sheet over the gym sheet
+// "Something not right? Tell us" for what a gym lists: a small sheet over the gym sheet
 // that sends a flag. It opens on one question, "What is wrong?", and each answer shows only
-// what it needs: the board and its angle, or just a note. A flag changes nothing anyone
-// sees; it is stored for the owner.
+// what it needs: the board and its angle, or just a note. An answer that is about one
+// board asks "Which board?" first when the gym lists more than one. A flag changes nothing
+// anyone sees; it is stored for the owner.
 //
 // The sheet takes one history entry while open (useHistoryBackClose), so Back closes it
 // and leaves the gym sheet open.
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Ban, Check, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
-import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
+import { Ban, Building2, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
-import { Toggle } from '@/components/ui/toggle'
-import { cn } from '@/lib/utils'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
-import { BOARDS, boardByLayoutId, type CatalogBoardDef } from '../board/boards'
+import { BOARDS, boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
-import { flagGymSetup, markGymFlagged, type FlagOutcome } from './gymReports'
-import { hasSetup, type Gym } from './gymsStore'
+import { BoardAnglePicker } from './BoardAnglePicker'
+import { flagGymSetup, markGymFlagged, showLine, type FlagOutcome } from './gymReports'
+import { gymBoards, type Gym, type GymBoard } from './gymsStore'
 
 /** The key of the sheet's history entry. */
 const HISTORY_KEY = 'gymFlag'
@@ -29,6 +27,12 @@ const NOTE_MAX = 280
 
 /** What the climber says is wrong. `null` is the question itself. */
 type Answer = 'setup' | 'gone' | 'other'
+
+/** What a flag is about: one of the gym's boards, or the gym as a whole. */
+type About = GymBoard | 'gym'
+
+/** The title of the step that asks which of a gym's boards a flag is about. */
+const WHICH_TITLE = 'Which board?'
 
 /** A flag has no reason field: a "gone" flag is told apart by how its note starts. */
 const GONE_NOTE = 'Board gone or gym closed. '
@@ -64,19 +68,6 @@ function notSentLine(result: Exclude<FlagOutcome['result'], 'sent' | 'already-se
   }
 }
 
-function show(kind: 'success' | 'info', text: string): void {
-  try {
-    toast[kind](text)
-  } catch {
-    // A message that cannot be shown must not undo the send.
-  }
-}
-
-/** The name under a board's picture: "Mini 2025", "Masters 2019", "2024". */
-function tileName(board: CatalogBoardDef): string {
-  return board.name.replace('MoonBoard ', '')
-}
-
 interface GymFlagSheetProps {
   gym: Gym
   open: boolean
@@ -89,6 +80,8 @@ interface GymFlagSheetProps {
 
 export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }: GymFlagSheetProps) {
   const [answer, setAnswer] = useState<Answer | null>(null)
+  // The answer to "Which board?". Null until it is asked and answered.
+  const [about, setAbout] = useState<About | null>(null)
   const [layoutId, setLayoutId] = useState<number | null>(null)
   const [angle, setAngle] = useState<number | null>(null)
   const [note, setNote] = useState('')
@@ -102,6 +95,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   /** Back to the question, with nothing filled in. */
   const clearForm = () => {
     setAnswer(null)
+    setAbout(null)
     setLayoutId(null)
     setAngle(null)
     setNote('')
@@ -113,6 +107,9 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     if (!next) {
       visit.current += 1
       clearForm()
+      // A call that is still out belongs to the visit that made it: the next one does not
+      // wait for it.
+      setSending(false)
     }
     onOpenChange(next)
   }
@@ -121,35 +118,53 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   // A new step has a new title: move focus there so a screen reader reads it.
   useEffect(() => {
     if (open) title.current?.focus()
-  }, [answer, open])
+  }, [answer, about, open])
 
-  const listed = hasSetup(gym) ? { layoutId: gym.layoutId, angle: gym.angle } : null
+  const listed = gymBoards(gym)
+  // "The board or the angle is wrong" and "the board is gone" are about one board. With
+  // one board listed there is nothing to ask.
+  const asksWhich = (answer === 'setup' || answer === 'gone') && listed.length > 1
+  /** On the step that asks which board. */
+  const choosingBoard = asksWhich && about === null
+  /** The listed board the flag is about, when it is about one. A gym's one board needs no
+   *  asking; "the whole gym" and "something else" name none. */
+  const aboutBoard: GymBoard | null =
+    about !== null && about !== 'gym' ? about : answer === 'setup' && listed.length === 1 ? listed[0] : null
+  /** Whether the gym lists this board type, or this board type at this angle. */
+  const isListed = (id: number, at?: number) =>
+    listed.some((entry) => entry.layoutId === id && (at === undefined || entry.angle === at))
   const board = layoutId === null ? undefined : boardByLayoutId(layoutId)
 
-  function chooseBoard(id: number) {
-    const next = layoutId === id ? null : id
-    setLayoutId(next)
-    // Keep the angle only when the next board has it too. A board with one angle takes it:
-    // the server refuses a board without an angle.
-    const nextAngles = next === null ? [] : (boardByLayoutId(next)?.angles ?? [])
-    if (nextAngles.length === 1) setAngle(nextAngles[0])
-    else if (angle !== null && !nextAngles.includes(angle)) setAngle(null)
+  /** "Only the angle is wrong" is the common case: the board in question starts chosen,
+   *  when it has more than one angle to choose from. */
+  function startOn(entry: GymBoard) {
+    if ((boardByLayoutId(entry.layoutId)?.angles.length ?? 0) > 1) setLayoutId(entry.layoutId)
   }
 
   function openAnswer(next: Answer) {
-    // "Only the angle is wrong" is the common case: the listed board starts chosen, when it
-    // has more than one angle to choose from.
-    if (next === 'setup' && listed && (boardByLayoutId(listed.layoutId)?.angles.length ?? 0) > 1) {
-      setLayoutId(listed.layoutId)
-    }
+    if (next === 'setup' && listed.length === 1) startOn(listed[0])
     if (next === 'gone') setNote(GONE_NOTE)
     setAnswer(next)
   }
 
+  function chooseAbout(next: About) {
+    if (answer === 'setup' && next !== 'gym') startOn(next)
+    setAbout(next)
+  }
+
+  /** One step back: from the form to "Which board?" when that was asked, else to the question. */
+  function back() {
+    if (!asksWhich || about === null) return clearForm()
+    setAbout(null)
+    setLayoutId(null)
+    setAngle(null)
+    setProblem(null)
+  }
+
   /** A board is only a suggestion together with its angle. */
   const needsAngle = board !== undefined && angle === null
-  /** The board and angle chosen are the ones listed: there is nothing to tell us. */
-  const sameAsListed = listed !== null && layoutId === listed.layoutId && angle === listed.angle
+  /** The board and angle chosen are listed: there is nothing to tell us. */
+  const sameAsListed = layoutId !== null && angle !== null && isListed(layoutId, angle)
   /** Neither a board nor a note: a flag that says nothing. */
   const empty = layoutId === null && note.trim() === ''
   const blocked = needsAngle || sameAsListed || empty
@@ -169,24 +184,25 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     const { result } = await flagGymSetup(gym.id, {
       suggestion: { layoutId, angle: layoutId === null ? null : angle },
       note,
+      about: aboutBoard && { layoutId: aboutBoard.layoutId, angle: aboutBoard.angle },
     })
-    setSending(false)
+    // The sheet may have been closed meanwhile, and be open again. That visit is not this
+    // answer's to close, to give a problem it did not have, or to take off its own wait.
+    const sameVisit = visit.current === sentIn
+    if (sameVisit) setSending(false)
     if (result === 'sent' || result === 'already-sent') {
       markGymFlagged(gym.id)
-      show(
+      showLine(
         result === 'sent' ? 'success' : 'info',
         result === 'sent'
           ? `Thanks. We'll check ${gym.name}.`
           : `You have already told us about ${gym.name}.`,
       )
       onSent()
-      // The sheet was closed meanwhile, and may be open again: that visit is not this one's
-      // to close.
-      if (visit.current === sentIn) close(false)
+      if (sameVisit) close(false)
       return
     }
-    // Not for a later visit either: it would open on a problem it did not have.
-    if (visit.current === sentIn) setProblem(notSentLine(result))
+    if (sameVisit) setProblem(notSentLine(result))
   }
 
   const step = ANSWERS.find((a) => a.answer === answer)
@@ -196,16 +212,22 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
       <DrawerContent initialFocus={title} finalFocus={returnFocusTo}>
         <DrawerHeader className="pb-2 group-data-[swipe-axis=y]/drawer-popup:text-left">
           {answer !== null && (
-            <Button variant="ghost" size="sm" className="mb-1 -ml-2 self-start" disabled={sending} onClick={clearForm}>
+            <Button variant="ghost" size="sm" className="mb-1 -ml-2 self-start" disabled={sending} onClick={back}>
               <ChevronLeft aria-hidden="true" />
               Back
             </Button>
           )}
           <DrawerTitle ref={title} tabIndex={-1} className="outline-none">
-            {step?.title ?? 'What is wrong?'}
+            {choosingBoard ? WHICH_TITLE : (step?.title ?? 'What is wrong?')}
           </DrawerTitle>
           <DrawerDescription>
-            {hasSetup(gym) ? `Listed now: ${gym.boardName} at ${gym.angle}°` : `${gym.name} has no board listed.`}
+            {about === 'gym'
+              ? 'About the whole gym'
+              : about !== null
+                ? `About ${about.boardName} at ${about.angle}°`
+                : listed.length > 0
+                  ? `Listed now: ${listed.map((entry) => `${entry.boardName} at ${entry.angle}°`).join(', ')}`
+                  : `${gym.name} has no board listed.`}
           </DrawerDescription>
         </DrawerHeader>
 
@@ -228,51 +250,67 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
                 </li>
               ))}
             </ul>
+          ) : choosingBoard ? (
+            <ul className="space-y-2">
+              {listed.map((entry) => {
+                const pictured = boardByLayoutId(entry.layoutId)
+                return (
+                  <li key={`${entry.layoutId}-${entry.angle}`}>
+                    <Button
+                      variant="outline"
+                      className="h-auto w-full justify-start gap-3 px-3 py-2.5 text-left whitespace-normal"
+                      onClick={() => chooseAbout(entry)}
+                    >
+                      {/* The same height for every picture, as on the tiles. */}
+                      <div className="flex w-9 shrink-0 justify-center" aria-hidden="true">
+                        {pictured && (
+                          <div
+                            className="h-9"
+                            style={{ aspectRatio: `${pictured.geometry.width} / ${pictured.geometry.height}` }}
+                          >
+                            <BoardPicture board={pictured} className="w-full" />
+                          </div>
+                        )}
+                      </div>
+                      <span className="flex-1">
+                        {entry.boardName} at {entry.angle}°
+                      </span>
+                      <ChevronRight aria-hidden="true" className="text-muted-foreground" />
+                    </Button>
+                  </li>
+                )
+              })}
+              {answer === 'gone' && (
+                <li>
+                  <Button
+                    variant="outline"
+                    className="h-auto w-full justify-start gap-3 px-3 py-2.5 text-left whitespace-normal"
+                    onClick={() => chooseAbout('gym')}
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <Building2 />
+                    </span>
+                    <span className="flex-1">The whole gym</span>
+                    <ChevronRight aria-hidden="true" className="text-muted-foreground" />
+                  </Button>
+                </li>
+              )}
+            </ul>
           ) : (
             <>
               {answer === 'setup' && (
-                <>
-                  <div role="group" aria-label="The right board" className="grid grid-cols-3 gap-2 pt-2">
-                    {BOARDS.map((b) => (
-                      <PictureTile
-                        key={b.layoutId}
-                        board={b}
-                        chosen={layoutId === b.layoutId}
-                        listed={listed?.layoutId === b.layoutId}
-                        onChoose={() => chooseBoard(b.layoutId)}
-                      />
-                    ))}
-                  </div>
-                  {board && board.angles.length > 1 && (
-                    <div role="group" aria-label="The right angle" className="space-y-1.5">
-                      <div className="text-xs font-medium text-muted-foreground">At which angle?</div>
-                      <div className="flex gap-2">
-                        {board.angles.map((a) => {
-                          const isListed = listed?.layoutId === board.layoutId && listed.angle === a
-                          return (
-                            <Toggle
-                              key={a}
-                              variant="outline"
-                              size="lg"
-                              aria-label={isListed ? `${a}°, listed now` : `${a}°`}
-                              pressed={angle === a}
-                              onPressedChange={() => setAngle(angle === a ? null : a)}
-                              className="h-12 flex-1 gap-2 text-base"
-                            >
-                              {a}°
-                              {isListed && <span className="text-xs font-normal text-muted-foreground">Listed now</span>}
-                            </Toggle>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  {board && board.angles.length === 1 && (
-                    <p className="text-sm text-muted-foreground">
-                      {board.name} is always {board.angles[0]}°.
-                    </p>
-                  )}
-                </>
+                <BoardAnglePicker
+                  boards={BOARDS}
+                  layoutId={layoutId}
+                  angle={angle}
+                  onChange={(next) => {
+                    setLayoutId(next.layoutId)
+                    setAngle(next.angle)
+                  }}
+                  isListed={isListed}
+                  boardsLabel="The right board"
+                  anglesLabel="The right angle"
+                />
               )}
 
               <div className="space-y-1.5">
@@ -329,46 +367,5 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
         </div>
       </DrawerContent>
     </Drawer>
-  )
-}
-
-interface PictureTileProps {
-  board: CatalogBoardDef
-  chosen: boolean
-  listed: boolean
-  onChoose: () => void
-}
-
-/** A board to tap, as its picture: climbers know a board by how it looks. */
-function PictureTile({ board, chosen, listed, onChoose }: PictureTileProps) {
-  const { width, height } = board.geometry
-  return (
-    <button
-      type="button"
-      aria-pressed={chosen}
-      aria-label={listed ? `${board.name}, listed now` : board.name}
-      onClick={onChoose}
-      className={cn(
-        'relative flex flex-col items-center rounded-xl border p-1.5 pt-2 transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
-        chosen && 'border-primary bg-primary/5 ring-2 ring-primary hover:bg-primary/10',
-      )}
-    >
-      {/* Every picture gets the same height, so a Mini looks wider than a full board, as it
-          does on the wall. */}
-      <div className="h-20" style={{ aspectRatio: `${width} / ${height}` }}>
-        <BoardPicture board={board} className="w-full" />
-      </div>
-      <span className="mt-1.5 w-full truncate text-center text-xs font-medium">{tileName(board)}</span>
-      {listed && (
-        <Badge variant="secondary" className="absolute -top-2 left-1/2 h-4 -translate-x-1/2 px-1.5 text-[10px]">
-          Listed now
-        </Badge>
-      )}
-      {chosen && (
-        <span className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-background">
-          <Check className="size-3" strokeWidth={3} aria-hidden="true" />
-        </span>
-      )}
-    </button>
   )
 }

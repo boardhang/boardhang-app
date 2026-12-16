@@ -15,7 +15,15 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { GymMap, type GymMapHandle, type MapView } from '../gyms/GymMap'
 import { searchGyms } from '../gyms/gymSearch'
-import { isReported, REPORTED_BY_CLIMBER, setupLine, type Gym } from '../gyms/gymsStore'
+import {
+  boardLabel,
+  boardLine,
+  gymBoards,
+  hasBoards,
+  isReportedBoard,
+  REPORTED_BY_CLIMBER,
+  type Gym,
+} from '../gyms/gymsStore'
 
 /** How many matches the sheet lists. A broader search says to keep typing. */
 export const GYM_PICKER_LIMIT = 50
@@ -163,9 +171,15 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
                     <div className="truncate text-xs text-muted-foreground">
                       {tapped.city}, {tapped.country}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {setupLine(tapped) ?? 'No board listed yet'}
-                    </div>
+                    {hasBoards(tapped) ? (
+                      gymBoards(tapped).map((board) => (
+                        <div key={`${board.layoutId}-${board.angle}`} className="truncate text-xs text-muted-foreground">
+                          {boardLine(board)}
+                        </div>
+                      ))
+                    ) : (
+                      <div className="truncate text-xs text-muted-foreground">No board listed yet</div>
+                    )}
                   </div>
                   <Button className="shrink-0" onClick={() => pick(tapped)}>
                     Choose
@@ -197,11 +211,8 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
             ) : (
               <>
                 {shown.map((gym) => {
-                  const setup = setupLine(gym)
                   const place = `${gym.name}, ${gym.city}, ${gym.country}`
-                  const label = [place, setup, isReported(gym) ? REPORTED_BY_CLIMBER : null]
-                    .filter((part) => part !== null)
-                    .join('. ')
+                  const label = [place, ...gymBoards(gym).map(boardLabel)].join('. ')
                   return (
                     <button
                       key={gym.id}
@@ -215,12 +226,12 @@ export function GymPicker({ open, onOpenChange, gyms, loading, onPick, returnFoc
                       <span className="truncate text-xs text-muted-foreground">
                         {gym.city}, {gym.country}
                       </span>
-                      {setup && (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {setup}
-                          {isReported(gym) && ` · ${REPORTED_BY_CLIMBER}`}
+                      {gymBoards(gym).map((board) => (
+                        <span key={`${board.layoutId}-${board.angle}`} className="truncate text-xs text-muted-foreground">
+                          {boardLine(board)}
+                          {isReportedBoard(board) && ` · ${REPORTED_BY_CLIMBER}`}
                         </span>
-                      )}
+                      ))}
                     </button>
                   )
                 })}

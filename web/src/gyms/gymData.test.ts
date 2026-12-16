@@ -5,9 +5,9 @@ import { BOARDS, boardByLayoutId, defaultAngle } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
 
 // Guards the published gym list (public/gyms.json, written by scripts/publish_gym_data.py
-// from gym-data/gyms.json) against the board registry. A gym is confirmed by typing its
-// board in by hand, so a layout the app does not have, an angle that board does not offer
-// or a misspelt board name must not ship. See docs/gym-directory.md.
+// from gym-data/gyms.json) against the board registry. A gym's boards are typed in by hand,
+// so a layout the app does not have, an angle that board does not offer or a misspelt board
+// name must not ship. See docs/gym-directory.md.
 //
 // The scripts keep their own board table (BOARDS in scripts/gym_lib.py), which the same
 // publish step writes out as gym-data/boards.generated.json. It is compared with the
@@ -21,12 +21,20 @@ interface PublishedGym {
   lng: number
   website?: string
   led?: boolean
-  /** Only ever "reported"; a confirmed gym has a board and no state. */
+  /** Only ever "reported": every board is a climber's word. A gym with a confirmed board
+   *  has no state. */
   state?: string
-  layoutId?: number
-  angle?: number
-  boardName?: string
+  /** Every board the gym lists. Left out for a gym with none. */
+  boards?: PublishedBoard[]
+}
+
+interface PublishedBoard {
+  layoutId: number
+  angle: number
+  boardName: string
   holdSets?: number[]
+  /** Only ever "reported"; a confirmed board has no state. */
+  state?: string
 }
 
 interface ScriptBoard {
@@ -40,14 +48,8 @@ const readJson = <T>(...path: string[]): T => JSON.parse(readFileSync(join(proce
 
 const gyms = readJson<PublishedGym[]>('public', 'gyms.json')
 const scriptBoards = readJson<ScriptBoard[]>('..', 'gym-data', 'boards.generated.json')
-const withBoard = gyms.filter(
-  (g) =>
-    g.layoutId !== undefined ||
-    g.angle !== undefined ||
-    g.boardName !== undefined ||
-    g.holdSets !== undefined ||
-    g.state !== undefined,
-)
+/** Every listed board, with the id of its gym for the failure message. */
+const boards = gyms.flatMap((g) => (g.boards ?? []).map((b) => ({ gym: g.id, ...b })))
 
 /** The hold sets a climber can switch on and off: what `holdSetContext().active` yields
  *  when nothing is stored, in id order. Sets that own no hold (Screw-on Feet) are not in it. */
@@ -73,28 +75,54 @@ describe('published gym list', () => {
     }
   })
 
-  it('gives every gym with a board a board, an angle and a name from the registry', () => {
-    for (const g of withBoard) {
-      const board = boardByLayoutId(g.layoutId as number)
-      expect(board, `${g.id}: layoutId ${g.layoutId} is not in BOARDS`).toBeDefined()
-      expect(board?.angles, `${g.id}: ${board?.name} has no ${g.angle}° catalog`).toContain(g.angle)
-      expect(g.boardName, `${g.id}: boardName must equal the registry's name`).toBe(board?.name)
+  it('gives every listed board a board, an angle and a name from the registry', () => {
+    expect(boards.length).toBeGreaterThan(0)
+    for (const b of boards) {
+      const board = boardByLayoutId(b.layoutId)
+      expect(board, `${b.gym}: layoutId ${b.layoutId} is not in BOARDS`).toBeDefined()
+      expect(board?.angles, `${b.gym}: ${board?.name} has no ${b.angle}° catalog`).toContain(b.angle)
+      expect(b.boardName, `${b.gym}: boardName must equal the registry's name`).toBe(board?.name)
     }
   })
 
-  it('marks a gym as reported or leaves the state out', () => {
+  it('holds a board list only for a gym that lists a board, and no board in fields on the gym', () => {
     for (const g of gyms) {
-      if (g.state !== undefined) expect(g.state, g.id).toBe('reported')
+      if (g.boards !== undefined) expect(g.boards.length, `${g.id}: an empty list is left out`).toBeGreaterThan(0)
+      for (const key of ['layoutId', 'angle', 'boardName', 'holdSets', 'holdSetNames']) {
+        expect(key in g, `${g.id}: ${key} belongs to a board, not to the gym`).toBe(false)
+      }
     }
   })
 
-  it("lists only hold sets of the gym's own board, sorted and without repeats", () => {
+  it('lists a gym’s boards in order, layout id rising then the steeper angle first, with no board twice', () => {
     for (const g of gyms) {
-      if (g.holdSets === undefined) continue
-      const own = filterableHoldSets(g.layoutId as number).map((s) => s.id)
-      for (const id of g.holdSets) expect(own, `${g.id}: hold set ${id} is not one of ${g.boardName}'s`).toContain(id)
-      expect(g.holdSets, g.id).toEqual([...new Set(g.holdSets)].sort((a, b) => a - b))
-      expect('holdSetNames' in g, `${g.id}: names belong to the site copy only`).toBe(false)
+      const list = g.boards ?? []
+      const ordered = [...list].sort((a, b) => a.layoutId - b.layoutId || b.angle - a.angle)
+      expect(list, g.id).toEqual(ordered)
+      expect(new Set(list.map((b) => `${b.layoutId}@${b.angle}`)).size, g.id).toBe(list.length)
+    }
+  })
+
+  it('marks a board, and a gym with no confirmed board, as reported or leaves the state out', () => {
+    for (const b of boards) {
+      if (b.state !== undefined) expect(b.state, b.gym).toBe('reported')
+    }
+    for (const g of gyms) {
+      const list = g.boards ?? []
+      // A gym is reported when it lists boards and none of them is confirmed.
+      const allReported = list.length > 0 && list.every((b) => b.state === 'reported')
+      expect(g.state, g.id).toBe(allReported ? 'reported' : undefined)
+    }
+  })
+
+  it("lists only hold sets of the board's own, sorted and without repeats", () => {
+    for (const b of boards) {
+      expect('holdSetNames' in b, `${b.gym}: names belong to the site copy only`).toBe(false)
+      if (b.holdSets === undefined) continue
+      const own = filterableHoldSets(b.layoutId).map((s) => s.id)
+      for (const id of b.holdSets) expect(own, `${b.gym}: hold set ${id} is not one of ${b.boardName}'s`).toContain(id)
+      expect(b.holdSets.length, `${b.gym}: unknown hold sets are left out`).toBeGreaterThan(0)
+      expect(b.holdSets, b.gym).toEqual([...new Set(b.holdSets)].sort((a, b) => a - b))
     }
   })
 

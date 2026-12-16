@@ -6,14 +6,20 @@ import {
   appMapUrl,
   boardKnown,
   boardKnownCount,
+  boardLine,
+  boardsInWords,
+  boardTypeCount,
   boardUrl,
   createDirectory,
   directory,
   holdSetLine,
+  inWords,
   regionView,
+  shownBoards,
   tellUsHref,
   tellUsLabel,
   type Gym,
+  type GymBoard,
 } from './gyms'
 
 function gym(n: number, over: Partial<Gym> = {}): Gym {
@@ -31,19 +37,26 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     website: null,
     led: null,
     state: 'unconfirmed',
-    layoutId: null,
-    angle: null,
-    boardName: null,
+    boards: [],
+    ...over,
+  }
+}
+
+function board(over: Partial<GymBoard> = {}): GymBoard {
+  return {
+    layoutId: 3,
+    angle: 40,
+    boardName: 'MoonBoard 2024',
     holdSets: null,
+    state: 'confirmed',
     holdSetNames: null,
     ...over,
   }
 }
 
-const confirmed = (n: number, over: Partial<Gym> = {}) =>
-  gym(n, { state: 'confirmed', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+const confirmed = (n: number, over: Partial<Gym> = {}) => gym(n, { state: 'confirmed', boards: [board()], ...over })
 const reported = (n: number, over: Partial<Gym> = {}) =>
-  gym(n, { state: 'reported', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+  gym(n, { state: 'reported', boards: [board({ state: 'reported' })], ...over })
 
 describe('createDirectory', () => {
   const dir = createDirectory([
@@ -99,12 +112,80 @@ describe('the committed list', () => {
   it('gives every gym one of the four states, and a board to every reported or confirmed one', () => {
     for (const g of directory.gyms) {
       expect(['unconfirmed', 'reported', 'confirmed', 'closed']).toContain(g.state)
-      if (boardKnown(g)) {
-        expect(g.boardName, g.id).toBeTruthy()
-        expect(boardUrl(g), g.id).not.toBeNull()
+      expect(shownBoards(g).length > 0, g.id).toBe(boardKnown(g))
+      expect(shownBoards(g), g.id).toEqual(g.boards)
+      for (const b of g.boards) {
+        expect(b.boardName, g.id).toBeTruthy()
+        expect(b.holdSetNames?.length ?? 0, g.id).toBe(b.holdSets?.length ?? 0)
       }
-      expect(g.holdSetNames?.length ?? 0, g.id).toBe(g.holdSets?.length ?? 0)
     }
+  })
+
+  it('holds no board a climber reported for a confirmed gym', () => {
+    for (const g of directory.gyms) {
+      if (g.state === 'confirmed') expect(g.boards.map((b) => b.state), g.id).not.toContain('reported')
+    }
+  })
+})
+
+describe('shownBoards', () => {
+  const m2017 = board({ layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017' })
+  const m2019 = board({ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' })
+
+  it('is every board of a gym whose boards are all confirmed, or all reported, in the stored order', () => {
+    expect(shownBoards(confirmed(1, { boards: [m2017, m2019] }))).toEqual([m2017, m2019])
+    const both = [{ ...m2017, state: 'reported' as const }, { ...m2019, state: 'reported' as const }]
+    expect(shownBoards(reported(1, { boards: both }))).toEqual(both)
+  })
+
+  it('AE10: leaves a board a climber reported out of a confirmed gym', () => {
+    const mixed = confirmed(1, { boards: [{ ...m2017, state: 'reported' }, m2019] })
+    expect(shownBoards(mixed)).toEqual([m2019])
+  })
+
+  it('is nothing for a gym whose board is not known, whatever the record holds', () => {
+    expect(shownBoards(gym(1))).toEqual([])
+    expect(shownBoards(gym(1, { boards: [m2019] }))).toEqual([])
+    expect(shownBoards(gym(1, { state: 'closed', boards: [m2019] }))).toEqual([])
+  })
+
+  it('counts a gym with two boards once among the gyms whose board is known', () => {
+    expect(boardKnownCount([confirmed(1, { boards: [m2017, m2019] }), gym(2)])).toBe(1)
+  })
+
+  it('names a board as one line', () => {
+    expect(boardLine(m2017)).toBe('MoonBoard Masters 2017 · 25°')
+  })
+})
+
+describe('boards in words', () => {
+  const m2017 = board({ layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017' })
+  const m2019 = board({ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' })
+  const tilting = [
+    board({ layoutId: 2, angle: 40, boardName: 'MoonBoard 2016' }),
+    board({ layoutId: 2, angle: 25, boardName: 'MoonBoard 2016' }),
+  ]
+
+  it('joins one, two and three things', () => {
+    expect(inWords([])).toBe('')
+    expect(inWords(['a'])).toBe('a')
+    expect(inWords(['a', 'b'])).toBe('a and b')
+    expect(inWords(['a', 'b', 'c'])).toBe('a, b and c')
+  })
+
+  it('names each board with its angle', () => {
+    expect(boardsInWords([m2019])).toBe('a MoonBoard Masters 2019 set at 40°')
+    expect(boardsInWords([m2017, m2019])).toBe('a MoonBoard Masters 2017 set at 25° and a MoonBoard Masters 2019 set at 40°')
+    expect(boardsInWords([...tilting, board(), m2017, m2019])).toBe(
+      'a MoonBoard 2016 set at 40° and 25°, a MoonBoard 2024 set at 40°, a MoonBoard Masters 2017 set at 25° and a MoonBoard Masters 2019 set at 40°',
+    )
+  })
+
+  it('counts a wall that tilts as one board type, named once with both angles', () => {
+    expect(boardTypeCount(tilting)).toBe(1)
+    expect(boardsInWords(tilting)).toBe('a MoonBoard 2016 set at 40° and 25°')
+    expect(boardTypeCount([m2017, m2019])).toBe(2)
+    expect(boardTypeCount([])).toBe(0)
   })
 })
 
@@ -133,20 +214,15 @@ describe('a reported gym', () => {
 describe('holdSetLine', () => {
   const sets = { holdSets: [1, 2, 5], holdSetNames: ['Original School Holds', 'Hold Set A', 'Wooden Holds'] }
 
-  it('names the hold sets of a confirmed and of a reported gym, in the order of the record', () => {
-    expect(holdSetLine(confirmed(1, sets))).toBe('Original School Holds, Hold Set A, Wooden Holds')
-    expect(holdSetLine(reported(1, sets))).toBe('Original School Holds, Hold Set A, Wooden Holds')
+  it('names the hold sets of a confirmed and of a reported board, in the order of the record', () => {
+    expect(holdSetLine(board(sets))).toBe('Original School Holds, Hold Set A, Wooden Holds')
+    expect(holdSetLine(board({ state: 'reported', ...sets }))).toBe('Original School Holds, Hold Set A, Wooden Holds')
   })
 
   it('is nothing when the hold sets are not known', () => {
-    expect(holdSetLine(confirmed(1))).toBeNull()
-    expect(holdSetLine(reported(1))).toBeNull()
-    expect(holdSetLine(confirmed(1, { holdSets: [], holdSetNames: [] }))).toBeNull()
-  })
-
-  it('is nothing for a gym whose board is not known, whatever the record holds', () => {
-    expect(holdSetLine(gym(1, sets))).toBeNull()
-    expect(holdSetLine(gym(1, { state: 'closed', ...sets }))).toBeNull()
+    expect(holdSetLine(board())).toBeNull()
+    expect(holdSetLine(board({ state: 'reported' }))).toBeNull()
+    expect(holdSetLine(board({ holdSets: [], holdSetNames: [] }))).toBeNull()
   })
 })
 
@@ -176,20 +252,21 @@ describe('tellUsHref', () => {
 
 describe('boardUrl', () => {
   it('omits angle for the default angle and includes it otherwise', () => {
-    expect(boardUrl(confirmed(1))).toBe('https://www.boardhang.app/board/3/catalog')
-    expect(boardUrl(confirmed(1, { angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
+    expect(boardUrl(board())).toBe('https://www.boardhang.app/board/3/catalog')
+    expect(boardUrl(board({ angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
   })
 
-  it('opens the board of a reported gym, the same link a confirmed gym gets', () => {
-    expect(boardUrl(reported(1))).toBe('https://www.boardhang.app/board/3/catalog')
-    expect(boardUrl(reported(1, { angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
+  it('opens a reported board with the same link a confirmed one gets', () => {
+    expect(boardUrl(board({ state: 'reported' }))).toBe('https://www.boardhang.app/board/3/catalog')
+    expect(boardUrl(board({ state: 'reported', angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
   })
 
-  it('is nothing for a gym whose board is not known', () => {
-    expect(boardUrl(gym(1))).toBeNull()
-    expect(boardUrl(gym(1, { state: 'closed' }))).toBeNull()
-    expect(boardUrl(gym(1, { state: 'closed', layoutId: 3, angle: 40 }))).toBeNull()
-    expect(boardUrl(reported(1, { layoutId: null }))).toBeNull()
+  it('opens each of two boards on its own board and angle', () => {
+    const boards = [board({ layoutId: 4, angle: 25 }), board({ layoutId: 5, angle: 40 })]
+    expect(boards.map(boardUrl)).toEqual([
+      'https://www.boardhang.app/board/4/catalog?angle=25',
+      'https://www.boardhang.app/board/5/catalog',
+    ])
   })
 })
 
