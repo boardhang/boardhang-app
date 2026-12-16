@@ -19,7 +19,7 @@ GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 # Key order of every record in gyms.json. `boards` is the list of every board the gym has,
 # empty for a gym with none.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
-            "address", "website", "led", "state", "boards")
+            "address", "website", "instagram", "led", "state", "boards")
 # Key order of every entry of `boards`: one board at one angle. The same board type at two
 # angles is two entries, which is how a wall that tilts is listed.
 BOARD_ENTRY_KEYS = ("layoutId", "angle", "boardName", "holdSets", "state")
@@ -70,6 +70,11 @@ UNKNOWN_PLACE = "?"
 
 _ID_RE = re.compile(r"^gym-(\d{4,})$")
 _SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+# A gym's `instagram`: the bare account name in lower case, Instagram's own characters, at
+# most 30 of them and no dot at either end. The site and the app build a link from it, so a
+# fixed character set is what keeps a bad value from becoming another URL. Use `fullmatch`:
+# with `match` and a `$`, a name with a newline after it would pass.
+INSTAGRAM_RE = re.compile(r"[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?")
 
 # Letters NFKD does not split into a base letter plus a mark.
 _TRANSLITERATE = str.maketrans({
@@ -288,7 +293,7 @@ def new_gym(gym_id, name, lat, lng, country, city):
     """An unconfirmed record without slugs; `assign_slugs` fills them in."""
     return {"id": gym_id, "slug": "", "countrySlug": "", "citySlug": "", "name": name,
             "country": country, "city": city, "lat": lat, "lng": lng, "address": None,
-            "website": None, "led": None, "state": UNCONFIRMED, "boards": []}
+            "website": None, "instagram": None, "led": None, "state": UNCONFIRMED, "boards": []}
 
 
 def assign_slugs(gyms):
@@ -440,6 +445,10 @@ def validate(gyms):
                 errors.append(f"{who}: {key} must be null or text")
         if isinstance(g["website"], str) and not re.match(r"^https?://\S+$", g["website"]):
             errors.append(f"{who}: website must start with http:// or https://")
+        instagram = g["instagram"]
+        if instagram is not None and not (isinstance(instagram, str) and INSTAGRAM_RE.fullmatch(instagram)):
+            errors.append(f"{who}: instagram must be null or the account's name in lower case, "
+                          "without @ and not a link")
 
         # Whether the board has LED lights, as the public list had it: true, false, or null
         # when nothing says. Not checked by us, and shown as such.

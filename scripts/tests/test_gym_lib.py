@@ -262,6 +262,35 @@ class ValidationTests(unittest.TestCase):
         self.assertRejects([gym(1, website="example.com")], "website must start with")
         self.assertEqual(lib.validate([gym(1, website="https://example.com/")]), [])
 
+    def test_a_new_gym_has_no_instagram_and_the_key_follows_website(self):
+        self.assertIsNone(gym(1)["instagram"])
+        self.assertEqual(lib.GYM_KEYS[lib.GYM_KEYS.index("website") + 1], "instagram")
+
+    def test_instagram_is_null_or_a_bare_account_name(self):
+        for good in (None, "blocschmiede", "_bloc.schmiede_", "b", "7", "_", "a" * 30):
+            self.assertEqual(lib.validate([gym(1, instagram=good)]), [], good)
+
+    def test_instagram_is_not_a_link_a_display_name_or_anything_else(self):
+        # "blocschmiede\n" is the one a `$` at the end of the pattern would let through.
+        for bad in ("@blocschmiede", "https://instagram.com/blocschmiede", "instagram.com/blocschmiede",
+                    "Bloc Schmiede", "", " ", "BlocSchmiede", ".", "..", "name.", ".name", "blocschmiede\n",
+                    "\nblocschmiede", " blocschmiede", "bloc-schmiede", "blöcschmiede", "a" * 31, 7, 0, True,
+                    False, ["blocschmiede"]):
+            with self.subTest(instagram=bad):
+                self.assertEqual(lib.validate([gym(1, instagram=bad)]),
+                                 ["gym-0001 (Gym 1): instagram must be null or the account's name in lower case, "
+                                  "without @ and not a link"])
+
+    def test_a_gym_without_the_instagram_key_has_wrong_keys(self):
+        g = gym(1)
+        del g["instagram"]
+        self.assertRejects([g], "gym-0001 (Gym 1): wrong keys (missing ['instagram'], unknown [])")
+
+    def test_the_instagram_pattern_is_one_other_scripts_can_use(self):
+        self.assertTrue(lib.INSTAGRAM_RE.fullmatch("bloc.schmiede"))
+        self.assertIsNone(lib.INSTAGRAM_RE.fullmatch("bloc.schmiede\n"))
+        self.assertIsNone(lib.INSTAGRAM_RE.fullmatch("Bloc.Schmiede"))
+
 
 class BoardTableTests(unittest.TestCase):
     def test_the_six_boards_and_their_angles(self):
@@ -497,7 +526,7 @@ class ImportTests(unittest.TestCase):
             "id": "gym-0001", "slug": "klattercentret-telefonplan", "countrySlug": "sweden",
             "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
             "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
-            "led": True, "state": "unconfirmed", "boards": [],
+            "instagram": None, "led": True, "state": "unconfirmed", "boards": [],
         })
 
     def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):
