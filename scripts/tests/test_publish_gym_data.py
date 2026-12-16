@@ -38,9 +38,8 @@ def gym(n, state=lib.UNCONFIRMED, hold_sets=None, **over):
     return lib.assign_slugs([g])[0]
 
 
-# The keys of a record in the site copy, in order: the gym's own, its one board's, the names.
-SITE_KEYS = [k for k in lib.GYM_KEYS if k != "boards"] + ["layoutId", "angle", "boardName", "holdSets",
-                                                         "holdSetNames"]
+# The keys of a board in the site copy, in order: the entry's own, then the names.
+SITE_BOARD_KEYS = list(lib.BOARD_ENTRY_KEYS) + ["holdSetNames"]
 
 
 class CommittedCopiesTests(unittest.TestCase):
@@ -101,23 +100,49 @@ class BuildTests(unittest.TestCase):
             {"layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016", "state": "reported"},
             {"layoutId": 2, "angle": 25, "boardName": "MoonBoard 2016", "holdSets": [], "state": "reported"}])
 
-    def test_site_copy_is_the_gym_with_its_one_board_plus_hold_set_names(self):
+    def test_site_copy_is_every_gym_whole_with_hold_set_names_on_each_board(self):
         site = json.loads(self.outputs[pub.SITE_COPY])
-        self.assertEqual([list(g) for g in site], [SITE_KEYS] * 3)
+        self.assertEqual([list(g) for g in site], [list(lib.GYM_KEYS)] * 3)
         canonical = json.loads(lib.render_gyms(self.gyms))
         own = [k for k in lib.GYM_KEYS if k != "boards"]
         self.assertEqual([{k: g[k] for k in own} for g in site], [{k: g[k] for k in own} for g in canonical])
-        self.assertEqual([(g["layoutId"], g["angle"], g["boardName"], g["holdSets"]) for g in site],
-                         [(None, None, None, None), (3, 25, "MoonBoard 2024", None), (None, None, None, None)])
-        self.assertEqual([g["holdSetNames"] for g in site], [None, None, None])
-        self.assertTrue(all("boards" not in g for g in site))
+        self.assertEqual([g["boards"] for g in site], [
+            [],
+            [{"layoutId": 3, "angle": 25, "boardName": "MoonBoard 2024", "holdSets": None,
+              "state": "confirmed", "holdSetNames": None}],
+            []])  # a gym with no board, and a closed one, keep an empty list
+        self.assertEqual(list(site[1]["boards"][0]), SITE_BOARD_KEYS)
+        # No one-board field is left on the gym.
+        self.assertTrue(all(k not in g for g in site for k in ("layoutId", "angle", "boardName", "holdSets",
+                                                               "holdSetNames")))
 
-    def test_a_gym_with_two_boards_builds_no_site_copy_yet(self):
-        two = gym(4, lib.CONFIRMED, boards=[lib.board_entry(4, 25, None, lib.CONFIRMED),
-                                            lib.board_entry(5, 40, None, lib.CONFIRMED)])
-        with self.assertRaises(lib.InvalidGyms) as ctx:
-            pub.build_outputs(self.gyms + [two])
-        self.assertIn("gym-0004 (Gym 4): has 2 boards, and the site copy holds one per gym", str(ctx.exception))
+    def test_site_copy_holds_every_board_of_a_gym_whose_boards_are_all_confirmed_or_all_reported(self):
+        confirmed = gym(4, lib.CONFIRMED, boards=[lib.board_entry(4, 25, [11, 12], lib.CONFIRMED),
+                                                  lib.board_entry(5, 40, None, lib.CONFIRMED)])
+        reported = gym(5, lib.REPORTED, boards=[lib.board_entry(2, 40, None, lib.REPORTED),
+                                                lib.board_entry(2, 25, [], lib.REPORTED)])
+        site = json.loads(pub.site_text([confirmed, reported]))
+        self.assertEqual([(b["boardName"], b["angle"], b["state"]) for b in site[0]["boards"]],
+                         [("MoonBoard Masters 2017", 25, "confirmed"), ("MoonBoard Masters 2019", 40, "confirmed")])
+        self.assertEqual([(b["boardName"], b["angle"], b["state"]) for b in site[1]["boards"]],
+                         [("MoonBoard 2016", 40, "reported"), ("MoonBoard 2016", 25, "reported")])
+        self.assertEqual([len(b["holdSetNames"]) if b["holdSetNames"] is not None else None
+                          for g in site for b in g["boards"]], [2, None, None, 0])
+
+    def test_site_copy_leaves_out_a_board_a_climber_reported_for_a_confirmed_gym(self):
+        """AE10. The gym's page is indexed, so the site holds its confirmed board only; the app
+        copy holds both. Once the owner confirms the second board, the site holds both."""
+        boards = [lib.board_entry(4, 25, [11, 12], lib.REPORTED), lib.board_entry(5, 40, None, lib.CONFIRMED)]
+        mixed = gym(4, lib.CONFIRMED, boards=boards)
+        site = json.loads(pub.site_text([mixed]))
+        self.assertEqual(site[0]["state"], "confirmed")
+        self.assertEqual([(b["layoutId"], b["angle"], b["state"]) for b in site[0]["boards"]], [(5, 40, "confirmed")])
+        self.assertEqual(len(json.loads(pub.web_text([mixed]))[0]["boards"]), 2)
+
+        promoted = gym(4, lib.CONFIRMED, boards=[{**boards[0], "state": lib.CONFIRMED}, boards[1]])
+        site = json.loads(pub.site_text([promoted]))
+        self.assertEqual([(b["layoutId"], b["angle"], b["state"]) for b in site[0]["boards"]],
+                         [(4, 25, "confirmed"), (5, 40, "confirmed")])
 
     def test_reported_gym_carries_its_state_in_the_app_copy_and_a_confirmed_one_does_not(self):
         web = json.loads(pub.web_text([gym(1), gym(2, lib.CONFIRMED), gym(3, lib.REPORTED)]))
@@ -136,8 +161,8 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([g["boards"][0].get("holdSets", "absent") for g in web], [[6, 9], [], "absent"])
         self.assertTrue(all("holdSetNames" not in g and "holdSetNames" not in g["boards"][0] for g in web))
         self.assertTrue(all("holdSets" not in g and "layoutId" not in g for g in web))  # on the board, not the gym
-        self.assertEqual([g["holdSets"] for g in site], [[6, 9], [], None])
-        self.assertEqual([g["holdSetNames"] for g in site], [["Hold Set E", "Wooden Holds B"], [], None])
+        self.assertEqual([g["boards"][0]["holdSets"] for g in site], [[6, 9], [], None])
+        self.assertEqual([g["boards"][0]["holdSetNames"] for g in site], [["Hold Set E", "Wooden Holds B"], [], None])
 
     def test_board_table_copy_is_the_python_table(self):
         boards = json.loads(self.outputs[pub.BOARDS_COPY])

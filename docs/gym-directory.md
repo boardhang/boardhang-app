@@ -81,11 +81,12 @@ board, `holdSets` when they are not known, an entry's `state` unless it is `repo
 the gym's `state` unless it is `reported` (a gym with boards and no `state` has a confirmed
 one). It has no hold-set names: the app takes them from its registry.
 
-The site copy holds one board per gym, in four fields on the gym: `layoutId`, `angle`,
-`boardName` and `holdSets`, taken from the gym's only board and `null` for a gym without
-one. The publish script stops, writing nothing, on a gym with more than one board. The site
-copy adds `holdSetNames` (the names of `holdSets` in the same order, or `null`), since the
-site has no board registry.
+The site copy holds every gym whole, with `boards` as a list that is empty for a gym with
+no board. Each entry adds `holdSetNames` (the names of its `holdSets` in the same order, or
+`null`), since the site has no board registry. One thing is left out: a board a climber
+reported for a confirmed gym. That gym's page is indexed, so the site holds its confirmed
+boards only, and the reported one reaches the site when the owner confirms it and the
+copies are published again. The app copy holds it meanwhile.
 
 The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
@@ -750,9 +751,12 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 `gymSitemapPaths`, so a page and the sitemap cannot disagree.
 
 - **The rule.** The front page, and a country or city page that lists at least one gym, may
-  be indexed. A gym's own page may be indexed only once it is confirmed: a reported gym's
-  page stays out until the owner promotes it. Everything else is `noindex, follow` and
-  absent from the sitemap.
+  be indexed. A gym's own page may be indexed only once it is confirmed, that is, once at
+  least one of its boards is: a reported gym's page stays out until the owner promotes a
+  board. Everything else is `noindex, follow` and absent from the sitemap. An indexed gym
+  page never shows a climber's word: the site copy leaves a reported board out of a
+  confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a gym's
+  boards through, leaves it out again.
 - **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
   directory page, the front page included, becomes noindex and leaves the sitemap in that
   one deploy. Set it back to `true` and deploy to undo it.
@@ -779,24 +783,31 @@ of the last pull, publish and deploy.
   scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
   Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
   the same thing as a text link, "Directions".
-- A gym page has four renderings, one per state. A confirmed gym shows its board, angle
-  and, when known, its hold sets. A reported gym shows the same with "Reported by a
-  climber. We have not checked it ourselves yet." An unconfirmed gym says nothing about
-  which board it has. The one board fact shown without our checking or a climber's word is
-  "LED lights: yes, according to the public list", on gyms whose `led` is `true`; a list
-  row shows it as an "LED" badge, without the source. No page suggests that a gym or Moon
+- A gym page has four renderings, one per state. A confirmed gym shows each board the site
+  holds for it in a box of its own: the board, its angle, its hold sets when known, and its
+  own "Open this board in Boardhang". A reported gym shows the same with "Reported by a
+  climber. We have not checked it ourselves yet." in each box. An unconfirmed gym says
+  nothing about which board it has. What is about the gym is said once: in the box of a
+  gym's one board, and under the boxes of a gym with several. That is the "Tell us" link
+  and the one board fact shown without our checking or a climber's word, "LED lights: yes,
+  according to the public list", on gyms whose `led` is `true`; a list row shows it as an
+  "LED" badge, without the source. With several boards the line under the gym's name says
+  how many ("2 MoonBoards in Trier, Germany"), the page's description names each, and each
+  button says which board it opens to a screen reader. No page suggests that a gym or Moon
   Climbing endorses Boardhang.
 - Lists and counts treat reported and confirmed alike as "board known": a
-  filled pin, the board and angle in the list row (with "Reported by a climber" on a
-  reported one) and "board known for N" counts. A list puts the gyms with a known board
+  filled pin, each board and its angle in the list row (with "Reported by a climber" on a
+  reported one) and "board known for N" counts. A gym with several boards has one pin and
+  counts once. A list puts the gyms with a known board
   first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
   app's map: a city or country page is indexable only when it lists a gym, and most have
   none with a known board yet.
 - A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
-  whole card is the link to the gym's page. Under the name it says the board and angle, or
-  "Board not known yet" inside a dashed border, and has two links of its own: "Open board"
-  (the gym page's "Open this board") or, for an unconfirmed gym, "Add its board" (the
-  add-board flow with the gym chosen), and "Directions".
+  whole card is the link to the gym's page. Under the name it says the board and angle, one
+  line per board, or "Board not known yet" inside a dashed border, and has links of its
+  own: "Open board" (the gym page's "Open this board") or, for an unconfirmed gym, "Add its
+  board" (the add-board flow with the gym chosen), and "Directions". A gym with several
+  boards has one "Open" link per board, named after it ("Open Masters 2017 · 25°").
 - The front page lists every country as a plain link with its number of gyms, grouped by
   continent and largest first, so the page stays short and every country page is one link
   from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
@@ -806,7 +817,7 @@ of the last pull, publish and deploy.
   (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
   gym chosen (`/boards/add?gym={id}`), under "Do you climb here?" on its page and as "Add
   its board" in its list row. All of them wait for `APP_MAP_LIVE`.
-- "Open this board" on a reported or confirmed gym is the app's canonical board link,
+- "Open this board" on a board of a reported or confirmed gym is the app's canonical board link,
   `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
   [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the
   default of every board in the app's registry; `web/src/gyms/gymData.test.ts` fails if

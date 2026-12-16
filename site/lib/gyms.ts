@@ -11,6 +11,19 @@ import { APP_URL, CONTACT_EMAIL } from './urls'
  *  It reads like a confirmed gym everywhere except in search engines (gym-indexing.ts). */
 export type GymState = 'unconfirmed' | 'reported' | 'confirmed' | 'closed'
 
+/** One board of a gym, at one angle. A wall that tilts is one entry per angle. */
+export interface GymBoard {
+  layoutId: number
+  angle: number
+  boardName: string
+  /** The hold sets on the board, as their ids, sorted. Null when nobody has said. */
+  holdSets: number[] | null
+  /** Whose word the board is: a climber's report, or confirmed by us. */
+  state: 'reported' | 'confirmed'
+  /** The names of `holdSets`, in the same order. */
+  holdSetNames: string[] | null
+}
+
 export interface Gym {
   id: string
   slug: string
@@ -26,13 +39,9 @@ export interface Gym {
   /** Whether the board has LED lights, as the public list had it. Not checked by us. */
   led: boolean | null
   state: GymState
-  layoutId: number | null
-  angle: number | null
-  boardName: string | null
-  /** The hold sets on the board, as their ids, sorted. Null when nobody has said. */
-  holdSets: number[] | null
-  /** The names of `holdSets`, in the same order. */
-  holdSetNames: string[] | null
+  /** The boards the site holds for the gym, in the list's order; empty when none is known.
+   *  Pages read them through `shownBoards`. */
+  boards: GymBoard[]
 }
 
 export interface City {
@@ -135,10 +144,24 @@ export function boardKnownCount(gyms: Gym[]): number {
   return gyms.filter(boardKnown).length
 }
 
-/** The hold sets as one line of text, or null when none is known. */
-export function holdSetLine(gym: Gym): string | null {
-  if (!boardKnown(gym) || !gym.holdSetNames || gym.holdSetNames.length === 0) return null
-  return gym.holdSetNames.join(', ')
+/** The boards a page shows for the gym: none unless its board is known, and a confirmed
+ *  gym's confirmed boards only. A confirmed gym's page is indexed, and a board a climber
+ *  reported for it waits for the owner. The site copy already leaves such a board out
+ *  (scripts/publish_gym_data.py); this holds the same line on the page. */
+export function shownBoards(gym: Gym): GymBoard[] {
+  if (!boardKnown(gym)) return []
+  return gym.state === 'confirmed' ? gym.boards.filter((board) => board.state === 'confirmed') : gym.boards
+}
+
+/** A board as one line: "MoonBoard 2024 · 25°". */
+export function boardLine(board: GymBoard): string {
+  return `${board.boardName} · ${board.angle}°`
+}
+
+/** A board's hold sets as one line of text, or null when none is known. */
+export function holdSetLine(board: GymBoard): string | null {
+  if (!board.holdSetNames || board.holdSetNames.length === 0) return null
+  return board.holdSetNames.join(', ')
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -175,12 +198,11 @@ const APP_MAP = `${APP_URL}/boards/find`
  *  `web/src/gyms/gymData.test.ts` fails if that stops being true. */
 export const DEFAULT_BOARD_ANGLE = 40
 
-/** A reported or confirmed gym's board in the app, in the canonical form of
- *  docs/content-site.md: `angle` only when it is not the board's default. */
-export function boardUrl(gym: Gym): string | null {
-  if (!boardKnown(gym) || gym.layoutId === null || gym.angle === null) return null
-  const query = gym.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${gym.angle}`
-  return `${APP_URL}/board/${gym.layoutId}/catalog${query}`
+/** One of a gym's boards in the app, in the canonical form of docs/content-site.md:
+ *  `angle` only when it is not the board's default. */
+export function boardUrl(board: GymBoard): string {
+  const query = board.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${board.angle}`
+  return `${APP_URL}/board/${board.layoutId}/catalog${query}`
 }
 
 /** The app's map, plain. Null until the map page has shipped. */

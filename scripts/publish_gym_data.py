@@ -10,8 +10,10 @@ WHY
 The content site's deploy uploads only site/ and the web app bundles only web/, so neither
 can read gym-data/ at build time. This writes a copy into each, and both are committed:
 
-    site/lib/gyms.generated.json   every gym, closed ones included (a closed gym keeps its page),
-                                   plus `holdSetNames`: the site has no board registry
+    site/lib/gyms.generated.json   every gym, closed ones included (a closed gym keeps its page);
+                                   each board with `holdSetNames`, since the site has no board
+                                   registry; a confirmed gym without the boards a climber
+                                   reported for it, which wait for the owner to confirm them
     web/public/gyms.json           what the map needs; closed gyms left out; null fields dropped;
                                    `boards` only when the gym has one; `state`, on a gym and on
                                    a board, only when it is "reported"
@@ -39,17 +41,6 @@ BOARDS_COPY = os.path.join("gym-data", "boards.generated.json")
 # boards only.
 WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "boards")
 
-# The site copy still holds ONE board per gym, in four fields on the gym, while
-# gym-data/gyms.json and the app copy hold a list. It takes the list in the commit that
-# changes the site; until then it is built from the gym's only board.
-_ONE_BOARD_KEYS = ("layoutId", "angle", "boardName", "holdSets")
-
-
-def _one_board(g):
-    """The gym as the copies hold it: its fields, then its only board's, or nulls."""
-    board = g["boards"][0] if g["boards"] else {}
-    return {**{k: g[k] for k in lib.GYM_KEYS if k != "boards"}, **{k: board.get(k) for k in _ONE_BOARD_KEYS}}
-
 
 def _in_order(gyms):
     """The gyms in id order, or InvalidGyms."""
@@ -57,19 +48,19 @@ def _in_order(gyms):
     return sorted(gyms, key=lib.id_number)
 
 
-def _checked(gyms):
-    """The gyms in id order, each with one board at most, or InvalidGyms."""
-    several = [f"{lib.label(g)}: has {len(g['boards'])} boards, and the site copy holds one per gym"
-               for g in _in_order(gyms) if len(g["boards"]) > 1]
-    if several:
-        raise lib.InvalidGyms(several)
-    return [_one_board(g) for g in _in_order(gyms)]
+def _site_boards(g):
+    """The boards the site holds for a gym, each with the names of its hold sets in the order
+    of `holdSets`. A confirmed gym's page is indexed, so it holds the confirmed boards only: a
+    board a climber reported for it is in the app and reaches the site once it is confirmed."""
+    shown = [b for b in g["boards"] if g["state"] != lib.CONFIRMED or b["state"] == lib.CONFIRMED]
+    return [{**{k: b[k] for k in lib.BOARD_ENTRY_KEYS},
+             "holdSetNames": lib.hold_set_names(b["layoutId"], b["holdSets"])} for b in shown]
 
 
 def site_text(gyms):
-    """Every record whole, plus the names of its hold sets in the order of `holdSets`."""
-    return lib.render_lines([{**g, "holdSetNames": lib.hold_set_names(g["layoutId"], g["holdSets"])}
-                             for g in _checked(gyms)])
+    """Every record whole, with the boards the site holds for it."""
+    return lib.render_lines([{**{k: g[k] for k in lib.GYM_KEYS}, "boards": _site_boards(g)}
+                             for g in _in_order(gyms)])
 
 
 def _only_reported(record):
