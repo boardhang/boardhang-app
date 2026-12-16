@@ -532,14 +532,92 @@ Never send a valid board with a real gym id as a test: after the seed that is a 
 If a function call answers "not found" right after the migration, the API has not picked up
 the new functions yet; run `notify pgrst, 'reload schema';` in the SQL Editor and try again.
 
+There is one exception to that rule, run once after the seed. It checks that a signed-out
+caller cannot add a board to a gym that lists one. It must be sent for a gym that lists a
+board, with a board type that gym does not list: sent for a gym with no board it would be a
+real first report.
+
+```bash
+# 5. A board type the gym does not list, signed out. GYM must list a board and no Mini 2025
+#    (layout 7): read it first and look. An empty "boards" means pick another gym.
+GYM=gym-0334
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state,boards&id=eq.$GYM"; echo
+#    Then the report: {"result":"sign_in_needed", ...} with the gym's state and boards.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+  -d "{\"p_gym_id\":\"$GYM\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+python3 scripts/gym_admin.py reports     # still "No reports yet."
+```
+
+A refusal writes nothing, so the report list stays empty. If the call answers `applied`,
+the bar is not holding: take the board off again (`gym_admin.py undo $GYM --board "Mini
+2025" --angle 40 --apply`), pause intake (`gym_admin.py pause --apply`) and stop the rollout.
+
+The signed-in half is checked by hand, from the owner's own account on a preview build of
+the PR branch with the developer flag on (`localStorage.setItem('gymReportsDev', '1')`): on
+the sheet of one gym that lists a board, "Another board here? Add it" adds a board of
+another type, the sheet shows it as reported by a climber, and `gym_admin.py reports` shows
+the report as signed in and as a further board. Then undo it with the `undo` command above.
+
 ### Rollout
 
 Merging ships the app at once, and the database and the site are changed by hand, so steps
-1 to 3 come before step 4.
+1 to 5 come before step 6.
 
-1. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`). It is
-   safe to run twice. Run the smoke test above.
-2. Seed the table: `python3 scripts/sync_gyms.py push --apply`. Check the result twice:
+1. Before applying anything, check the hosted project. In the SQL Editor:
+
+   ```sql
+   -- Must return no rows: none of the gym tables and functions exists yet.
+   select 'table' as kind, c.relname as name
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relname in ('gyms', 'gym_reports', 'gym_flags', 'gym_report_settings')
+   union all
+   select 'function', p.proname
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards');
+
+   -- Must return four rows: the columns the sign-in check for further boards reads.
+   select column_name from information_schema.columns
+    where table_schema = 'auth' and table_name = 'users'
+      and column_name in ('is_anonymous', 'banned_until', 'deleted_at', 'email_confirmed_at');
+
+   select version();   -- note the major version; the migration test runs on Postgres 16
+   ```
+
+   A table or function that is already there, or a missing column, is a stop: the
+   migration is written for a project that has none of them, and its guard catches only
+   the commonest case (a `gyms` table without `boards`). In the project's sign-in settings,
+   "Confirm email" must be on. That is a stop too when it is off: an account counts as
+   signed in for a further board only with a confirmed email, and with the setting off
+   every new account is marked confirmed as it is created. Turning it off later, for any
+   reason, removes that bar. Anonymous sign-ins are expected to be off; the function
+   refuses such accounts either way.
+2. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`), from
+   the PR branch or a later one. The file of that name on `feat/gym-setup-reports` is an
+   earlier shape of the table and is never applied. This version is safe to run twice on
+   top of itself. Then check what it made:
+
+   ```sql
+   -- boards is there; layout_id, angle, hold_sets and reported_at are not.
+   select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'gyms' order by ordinal_position;
+
+   -- One row per function: each has one signature.
+   select p.proname, pg_get_function_identity_arguments(p.oid)
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards')
+    order by 1;
+   ```
+
+   The checks, the trigger, the indexes and the grants are as the file says. Then run
+   the smoke test above, steps 1 to 4, which proves the grants from outside.
+3. Seed the table: `python3 scripts/sync_gyms.py push --apply`. A row that fails one of
+   the table's checks stops the push, so a finished push means every row passed them.
+   Check the result twice:
    - A second `push` dry run: the file and the table hold the same number of gyms, with
      nothing to insert, to update or "not pushed".
    - The counts by state. In the SQL Editor (the public key cannot see closed gyms):
@@ -554,13 +632,25 @@ Merging ships the app at once, and the database and the site are changed by hand
      python3 -c "import json, collections; c = collections.Counter(g['state'] for g in json.load(open('gym-data/gyms.json'))); print(sorted(c.items()), sum(c.values()))"
      ```
 
-   Then run check 1b of the smoke test again, now against the seeded table.
-3. Deploy the site from the PR branch, so the privacy page that describes reports and
-   flags is live before the app can send one.
-4. Merge the PR. The production app starts reading the table and sending reports.
-5. From then on, the refresh above (pull, publish, commit, deploy the site).
+   Then run check 1b of the smoke test again, now against the seeded table, and its
+   step 5. Last, read one gym back by its id and its `updated_at`, the two filters every
+   owner command sends with a write. It must come back as one row; none would mean that no
+   owner command could change a gym:
 
-Merging before steps 1 to 3 breaks nothing in the app: with no table or an empty one the
+   ```bash
+   S=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+   AT=$(curl -s "${S[@]}" "$SUPABASE_URL/rest/v1/gyms?select=updated_at&id=eq.gym-0001" \
+     | python3 -c "import json, sys; print(json.load(sys.stdin)[0]['updated_at'])")
+   curl -s -G "${S[@]}" "$SUPABASE_URL/rest/v1/gyms" --data-urlencode "select=id" \
+     --data-urlencode "id=eq.gym-0001" --data-urlencode "updated_at=eq.$AT"; echo   # [{"id":"gym-0001"}]
+   ```
+4. Deploy the site from the PR branch, so the privacy page that describes reports and
+   flags is live before the app can send one.
+5. On a preview build of the PR branch, run the signed-in half of the smoke test.
+6. Merge the PR. The production app starts reading the table and sending reports.
+7. From then on, the refresh above (pull, publish, commit, deploy the site).
+
+Merging before steps 1 to 4 breaks nothing in the app: with no table or an empty one the
 map shows the static file, and a report ends as "not sent". It would put the app ahead of
 the privacy page, which is why the order is fixed.
 
