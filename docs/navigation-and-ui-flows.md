@@ -236,6 +236,13 @@ this is what it does to navigation:
   sheet's own "Back" button goes one step back. Focus moves to the sheet's title when
   it opens and on every step, and back to the action when it closes. After a flag is sent
   the action reads "Thanks, sent" and stays focusable.
+- **The add-a-board sheet.** "Another board here? Add it" on the sheet of a gym with a
+  board listed opens a second sheet over the gym sheet (`GymAddBoardSheet`), for a
+  signed-in climber; signed out, the sign-in dialog opens first and the sheet follows when
+  the session lands. Like the flag sheet it takes its own history entry
+  (`useHistoryBackClose`, key `gymAddBoard`), so Back closes only this sheet. Focus moves
+  to its title when it opens and back to the action when it closes. It navigates nowhere
+  and changes no board on the device.
 - **"Open this board"** sits under each board a gym lists, reported or confirmed, and
   navigates to that board's catalog at the angle the gym has it, like any board link: a
   board that is not added shows the ordinary preview, and an added board takes that angle as

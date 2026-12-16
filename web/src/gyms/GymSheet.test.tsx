@@ -3,14 +3,56 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { addBoard, getAngle, setAngle } from '../board/boardStore'
-import { boardByLayoutId } from '../board/boards'
+import { BOARDS, boardByLayoutId } from '../board/boards'
 import { markAngleEdited, resetAngleEdited } from '../boards/angleEdited'
 import type { Gym, GymBoard } from './gymsStore'
 
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   flag: vi.fn(async (): Promise<{ result: string }> => ({ result: 'sent' })),
+  // What `useAuth()` gives the sheet. A test changes it with `setAuth`.
+  auth: { status: 'signedOut', isRestoring: false } as { status: string; isRestoring: boolean },
+  authListeners: new Set<() => void>(),
 }))
+
+/** Change what `useAuth()` gives, as a sign-in or a finished restore does. */
+function setAuth(next: { status: string; isRestoring?: boolean }) {
+  h.auth = { isRestoring: false, ...next }
+  act(() => h.authListeners.forEach((listener) => listener()))
+}
+const SIGNED_IN = { status: 'signedInWithProfile' }
+
+// The app's sign-in state, as a store a test can change while the sheet is mounted.
+vi.mock('../auth/AuthProvider', async () => {
+  const { useSyncExternalStore } = await import('react')
+  const subscribe = (listener: () => void) => {
+    h.authListeners.add(listener)
+    return () => h.authListeners.delete(listener)
+  }
+  return { useAuth: () => useSyncExternalStore(subscribe, () => h.auth) }
+})
+
+// The sign-in dialog, cut down to what the sheet relies on: it is a dialog with the given
+// title, it can be dismissed, and it closes itself once the session lands.
+vi.mock('../auth/SignInDialog', async () => {
+  const { useEffect } = await import('react')
+  const { useAuth } = (await import('../auth/AuthProvider')) as unknown as { useAuth: () => { status: string } }
+  return {
+    SignInDialog: ({ open, onOpenChange, title }: { open: boolean; onOpenChange: (open: boolean) => void; title: string }) => {
+      const { status } = useAuth()
+      useEffect(() => {
+        if (open && status !== 'signedOut') onOpenChange(false)
+      }, [open, status, onOpenChange])
+      return open ? (
+        <div role="dialog" aria-label={title}>
+          <button type="button" onClick={() => onOpenChange(false)}>
+            Not now
+          </button>
+        </div>
+      ) : null
+    },
+  }
+})
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
@@ -73,6 +115,7 @@ const TILT: Gym = { ...AT_25, id: 'gym-0010', name: 'Kipphalle', website: undefi
 
 beforeEach(() => {
   h.navigate.mockClear()
+  h.auth = { status: 'signedOut', isRestoring: false }
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
   resetAngleEdited()
@@ -402,6 +445,150 @@ describe('GymSheet', () => {
     await screen.findByRole('dialog', { name: 'Rock & Klätter' })
     expect(screen.queryByRole('button', { name: FLAG_ACTION })).toBeNull()
     expect(screen.queryByRole('button', { name: /Tell us/ })).toBeNull()
+  })
+
+  describe('"Another board here? Add it"', () => {
+    const ADD_ACTION = 'Another board here? Add it'
+    const ADD_TITLE = 'Which board is also here?'
+    const SIGN_IN_TITLE = 'Sign in to add a board'
+    const addAction = () => screen.queryByRole('button', { name: ADD_ACTION, hidden: true })
+    const addSheet = () => screen.queryByRole('dialog', { name: ADD_TITLE })
+    const signIn = () => screen.queryByRole('dialog', { name: SIGN_IN_TITLE })
+    /** Every board type there is, each listed once. */
+    const EVERY_TYPE: Gym = {
+      ...AT_25,
+      id: 'gym-0600',
+      name: 'Alle Wände',
+      boards: [...BOARDS]
+        .sort((a, b) => a.layoutId - b.layoutId)
+        .map((b) => ({ layoutId: b.layoutId, angle: b.angles[0], boardName: b.name })),
+    }
+
+    it('is on the sheet of a gym that lists a board, reported or confirmed, between the boards and "Tell us"', async () => {
+      const reported = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Klatreverket' })
+      expect(addAction()).toBeEnabled()
+      reported.unmount()
+      render(<GymSheet gym={TWO} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      expect(screen.getAllByRole('button', { name: ADD_ACTION })).toHaveLength(1)
+      const lastBoard = screen.getByRole('button', { name: 'Open this board: MoonBoard Masters 2019 at 40°' })
+      expect(lastBoard.compareDocumentPosition(addAction()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(addAction()!.compareDocumentPosition(flagAction()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('is absent on a gym with no board, which has "I climb here" for this', async () => {
+      render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Rock & Klätter' })
+      expect(addAction()).toBeNull()
+      expect(screen.getByRole('button', { name: 'I climb here' })).toBeInTheDocument()
+    })
+
+    it('is absent on a gym with every board type listed', async () => {
+      expect(EVERY_TYPE.boards).toHaveLength(BOARDS.length)
+      render(<GymSheet gym={EVERY_TYPE} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Alle Wände' })
+      expect(addAction()).toBeNull()
+      expect(flagAction()).toBeEnabled()
+    })
+
+    it('is there for a gym that has one type at both angles and lacks the others', async () => {
+      render(<GymSheet gym={TILT} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Kipphalle' })
+      expect(addAction()).toBeEnabled()
+    })
+
+    it('signed in: opens the sheet that asks which board', async () => {
+      setAuth(SIGNED_IN)
+      render(<GymSheet gym={AT_25} onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      expect(await screen.findByRole('dialog', { name: ADD_TITLE })).toHaveTextContent('Listed now: MoonBoard 2024 at 25°')
+      expect(signIn()).toBeNull()
+      expect(gymDialog('Karbin')).not.toBeNull()
+    })
+
+    it('signed out: opens sign-in first, and goes on to the sheet when the session lands', async () => {
+      render(<GymSheet gym={AT_25} onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      expect(await screen.findByRole('dialog', { name: SIGN_IN_TITLE })).toBeInTheDocument()
+      expect(addSheet()).toBeNull()
+
+      setAuth(SIGNED_IN)
+      expect(await screen.findByRole('dialog', { name: ADD_TITLE })).toBeInTheDocument()
+      await waitFor(() => expect(signIn()).toBeNull())
+    })
+
+    it('signed out: a sign-in that is dismissed opens nothing, also when the climber signs in later', async () => {
+      render(<GymSheet gym={AT_25} onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      await screen.findByRole('dialog', { name: SIGN_IN_TITLE })
+      fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+      expect(signIn()).toBeNull()
+      expect(addSheet()).toBeNull()
+
+      setAuth(SIGNED_IN) // from the header, say: not for this
+      await act(async () => {})
+      expect(addSheet()).toBeNull()
+      // The action itself still works.
+      fireEvent.click(addAction()!)
+      expect(await screen.findByRole('dialog', { name: ADD_TITLE })).toBeInTheDocument()
+    })
+
+    it('a tap while the session is being restored waits: signed in opens the sheet with no sign-in', async () => {
+      h.auth = { status: 'signedOut', isRestoring: true }
+      render(<GymSheet gym={AT_25} onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      await act(async () => {})
+      expect(signIn()).toBeNull()
+      expect(addSheet()).toBeNull()
+
+      setAuth(SIGNED_IN)
+      expect(await screen.findByRole('dialog', { name: ADD_TITLE })).toBeInTheDocument()
+      expect(signIn()).toBeNull()
+    })
+
+    it('a tap while the session is being restored waits: signed out opens sign-in, once', async () => {
+      h.auth = { status: 'signedOut', isRestoring: true }
+      render(<GymSheet gym={AT_25} onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      setAuth({ status: 'signedOut' })
+      expect(await screen.findByRole('dialog', { name: SIGN_IN_TITLE })).toBeInTheDocument()
+      expect(addSheet()).toBeNull()
+      // Dismissed, it stays away.
+      fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+      await act(async () => {})
+      expect(signIn()).toBeNull()
+      expect(addSheet()).toBeNull()
+    })
+
+    it('Back closes the sheet that asks which board and leaves the gym sheet open', async () => {
+      setAuth(SIGNED_IN)
+      const onClose = vi.fn()
+      render(<GymSheet gym={AT_25} onClose={onClose} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      await screen.findByRole('dialog', { name: ADD_TITLE })
+      expect(window.history.state).toMatchObject({ gymAddBoard: true })
+      act(() => {
+        // jsdom's history traversal is async; replace+dispatch models the browser's Back.
+        window.history.replaceState({ ...window.history.state, gymAddBoard: undefined }, '')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      await waitFor(() => expect(addSheet()).toBeNull())
+      expect(gymDialog('Karbin')).not.toBeNull()
+      expect(onClose).not.toHaveBeenCalled()
+      await waitFor(() => expect(addAction()).toHaveFocus())
+    })
+
+    it('Escape closes it too, and leaves the gym sheet open', async () => {
+      setAuth(SIGNED_IN)
+      const onClose = vi.fn()
+      render(<GymSheet gym={AT_25} onClose={onClose} />)
+      fireEvent.click(await screen.findByRole('button', { name: ADD_ACTION }))
+      fireEvent.keyDown(await screen.findByRole('dialog', { name: ADD_TITLE }), { key: 'Escape' })
+      await waitFor(() => expect(addSheet()).toBeNull())
+      expect(gymDialog('Karbin')).not.toBeNull()
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 
   it('opens the flag sheet over the gym sheet and sends nothing until "Send"', async () => {

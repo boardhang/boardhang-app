@@ -1,17 +1,21 @@
 // The sheet over the map for one gym: its name and place, every board it lists with its own
-// "Open this board", "I climb here" for a gym with no known board, "Something not right?
-// Tell us" for a gym with one, the "Tell us" link and its website. Which gym is open lives
-// in the URL (`?gym=`), so this component only renders it; FindGym owns opening and closing.
+// "Open this board", "I climb here" for a gym with no known board, "Another board here? Add
+// it" and "Something not right? Tell us" for a gym with one, the "Tell us" link and its
+// website. Which gym is open lives in the URL (`?gym=`), so this component only renders it;
+// FindGym owns opening and closing.
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink, Lightbulb, LightbulbOff } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import { cn } from '@/lib/utils'
+import { useAuth } from '../auth/AuthProvider'
+import { SignInDialog } from '../auth/SignInDialog'
 import { boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
+import { GymAddBoardSheet } from './GymAddBoardSheet'
 import { GymFlagSheet } from './GymFlagSheet'
 import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
 import { hasFlaggedGym } from './gymReports'
@@ -21,6 +25,7 @@ import {
   hasBoards,
   isReportedBoard,
   REPORTED_BY_CLIMBER,
+  unlistedBoards,
   type Gym,
   type GymBoard,
 } from './gymsStore'
@@ -48,6 +53,37 @@ function GymSheetBody({ gym }: { gym: Gym }) {
   const [, setSentTick] = useState(0)
   const flagSent = hasFlaggedGym(gym.id)
   const flagAction = useRef<HTMLButtonElement>(null)
+
+  // "Another board here? Add it" takes an account: the database adds a further board only
+  // for a signed-in climber. A tap without one opens sign-in and remembers the intent, and
+  // the add sheet opens when the session lands (the pattern of lists/useAddToList.tsx).
+  const { status, isRestoring } = useAuth()
+  const signedIn = status !== 'signedOut'
+  const [addOpen, setAddOpen] = useState(false)
+  const [signInOpen, setSignInOpen] = useState(false)
+  const [resume, setResume] = useState(false)
+  const addAction = useRef<HTMLButtonElement>(null)
+  // Shown among the boards of a gym that lists one, when it lacks at least one board type.
+  const lacksABoardType = unlistedBoards(gym).length > 0
+
+  function addAnotherBoard() {
+    if (signedIn) return setAddOpen(true)
+    setResume(true)
+    // While the session is still being restored, who is asking is not known yet: the
+    // effect below goes on once it is.
+    if (!isRestoring) setSignInOpen(true)
+  }
+
+  useEffect(() => {
+    if (!resume || isRestoring) return
+    if (signedIn) {
+      setResume(false)
+      setAddOpen(true)
+    } else if (!signInOpen) {
+      // The tap came during the restore, and there turned out to be no session.
+      setSignInOpen(true)
+    }
+  }, [resume, isRestoring, signedIn, signInOpen])
 
   return (
     <div className="space-y-4 overflow-y-auto px-4 pt-2 pb-6">
@@ -81,6 +117,24 @@ function GymSheetBody({ gym }: { gym: Gym }) {
               }}
             />
           ))}
+          {/* For a board type the gym does not list. One it lists at another angle, or with
+              other hold sets, is a matter for "Tell us" below. */}
+          {lacksABoardType && (
+            <Button ref={addAction} variant="outline" size="lg" className="w-full" onClick={addAnotherBoard}>
+              Another board here? Add it
+            </Button>
+          )}
+          <SignInDialog
+            open={signInOpen}
+            onOpenChange={(next) => {
+              setSignInOpen(next)
+              // Dismissed without a sign-in: drop the intent, so a later, unrelated sign-in
+              // does not open the add sheet on this gym.
+              if (!next && !signedIn) setResume(false)
+            }}
+            title="Sign in to add a board"
+          />
+          <GymAddBoardSheet gym={gym} open={addOpen} onOpenChange={setAddOpen} returnFocusTo={addAction} />
           {/* After a flag the action stays focusable (aria-disabled, not disabled), so focus
               has somewhere to return to when the flag sheet closes. */}
           <div className="text-center">

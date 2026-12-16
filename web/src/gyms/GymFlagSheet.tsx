@@ -8,17 +8,15 @@
 // and leaves the gym sheet open.
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Ban, Building2, Check, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
+import { Ban, Building2, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
-import { Toggle } from '@/components/ui/toggle'
-import { cn } from '@/lib/utils'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
-import { BOARDS, boardByLayoutId, type CatalogBoardDef } from '../board/boards'
+import { BOARDS, boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
+import { BoardAnglePicker } from './BoardAnglePicker'
 import { flagGymSetup, markGymFlagged, type FlagOutcome } from './gymReports'
 import { gymBoards, type Gym, type GymBoard } from './gymsStore'
 
@@ -77,11 +75,6 @@ function show(kind: 'success' | 'info', text: string): void {
   } catch {
     // A message that cannot be shown must not undo the send.
   }
-}
-
-/** The name under a board's picture: "Mini 2025", "Masters 2019", "2024". */
-function tileName(board: CatalogBoardDef): string {
-  return board.name.replace('MoonBoard ', '')
 }
 
 interface GymFlagSheetProps {
@@ -147,16 +140,6 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   const isListed = (id: number, at?: number) =>
     listed.some((entry) => entry.layoutId === id && (at === undefined || entry.angle === at))
   const board = layoutId === null ? undefined : boardByLayoutId(layoutId)
-
-  function chooseBoard(id: number) {
-    const next = layoutId === id ? null : id
-    setLayoutId(next)
-    // Keep the angle only when the next board has it too. A board with one angle takes it:
-    // the server refuses a board without an angle.
-    const nextAngles = next === null ? [] : (boardByLayoutId(next)?.angles ?? [])
-    if (nextAngles.length === 1) setAngle(nextAngles[0])
-    else if (angle !== null && !nextAngles.includes(angle)) setAngle(null)
-  }
 
   /** "Only the angle is wrong" is the common case: the board in question starts chosen,
    *  when it has more than one angle to choose from. */
@@ -322,48 +305,18 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
           ) : (
             <>
               {answer === 'setup' && (
-                <>
-                  <div role="group" aria-label="The right board" className="grid grid-cols-3 gap-2 pt-2">
-                    {BOARDS.map((b) => (
-                      <PictureTile
-                        key={b.layoutId}
-                        board={b}
-                        chosen={layoutId === b.layoutId}
-                        listed={isListed(b.layoutId)}
-                        onChoose={() => chooseBoard(b.layoutId)}
-                      />
-                    ))}
-                  </div>
-                  {board && board.angles.length > 1 && (
-                    <div role="group" aria-label="The right angle" className="space-y-1.5">
-                      <div className="text-xs font-medium text-muted-foreground">At which angle?</div>
-                      <div className="flex gap-2">
-                        {board.angles.map((a) => {
-                          const listedNow = isListed(board.layoutId, a)
-                          return (
-                            <Toggle
-                              key={a}
-                              variant="outline"
-                              size="lg"
-                              aria-label={listedNow ? `${a}°, listed now` : `${a}°`}
-                              pressed={angle === a}
-                              onPressedChange={() => setAngle(angle === a ? null : a)}
-                              className="h-12 flex-1 gap-2 text-base"
-                            >
-                              {a}°
-                              {listedNow && <span className="text-xs font-normal text-muted-foreground">Listed now</span>}
-                            </Toggle>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  {board && board.angles.length === 1 && (
-                    <p className="text-sm text-muted-foreground">
-                      {board.name} is always {board.angles[0]}°.
-                    </p>
-                  )}
-                </>
+                <BoardAnglePicker
+                  boards={BOARDS}
+                  layoutId={layoutId}
+                  angle={angle}
+                  onChange={(next) => {
+                    setLayoutId(next.layoutId)
+                    setAngle(next.angle)
+                  }}
+                  isListed={isListed}
+                  boardsLabel="The right board"
+                  anglesLabel="The right angle"
+                />
               )}
 
               <div className="space-y-1.5">
@@ -420,46 +373,5 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
         </div>
       </DrawerContent>
     </Drawer>
-  )
-}
-
-interface PictureTileProps {
-  board: CatalogBoardDef
-  chosen: boolean
-  listed: boolean
-  onChoose: () => void
-}
-
-/** A board to tap, as its picture: climbers know a board by how it looks. */
-function PictureTile({ board, chosen, listed, onChoose }: PictureTileProps) {
-  const { width, height } = board.geometry
-  return (
-    <button
-      type="button"
-      aria-pressed={chosen}
-      aria-label={listed ? `${board.name}, listed now` : board.name}
-      onClick={onChoose}
-      className={cn(
-        'relative flex flex-col items-center rounded-xl border p-1.5 pt-2 transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
-        chosen && 'border-primary bg-primary/5 ring-2 ring-primary hover:bg-primary/10',
-      )}
-    >
-      {/* Every picture gets the same height, so a Mini looks wider than a full board, as it
-          does on the wall. */}
-      <div className="h-20" style={{ aspectRatio: `${width} / ${height}` }}>
-        <BoardPicture board={board} className="w-full" />
-      </div>
-      <span className="mt-1.5 w-full truncate text-center text-xs font-medium">{tileName(board)}</span>
-      {listed && (
-        <Badge variant="secondary" className="absolute -top-2 left-1/2 h-4 -translate-x-1/2 px-1.5 text-[10px]">
-          Listed now
-        </Badge>
-      )}
-      {chosen && (
-        <span className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-background">
-          <Check className="size-3" strokeWidth={3} aria-hidden="true" />
-        </span>
-      )}
-    </button>
   )
 }

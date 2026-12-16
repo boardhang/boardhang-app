@@ -17,7 +17,7 @@
 // answers: a read already under way when the report went out still has the old row.
 
 import { useSyncExternalStore } from 'react'
-import { boardByLayoutId } from '../board/boards'
+import { BOARDS, boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { supabase } from '../supabase/client'
 import { withTimeLimit } from './timeLimit'
 
@@ -74,8 +74,14 @@ export function isReportedBoard(board: GymBoard): boolean {
 }
 
 /** The board types a gym lists, each once: a type at two angles is one type. */
-export function gymLayoutIds(gym: Gym): number[] {
+export function gymLayoutIds(gym: Pick<Gym, 'boards'>): number[] {
   return [...new Set(gymBoards(gym).map((board) => board.layoutId))]
+}
+
+/** The board types a gym does not list, in the app's order: the ones a report can add to it. */
+export function unlistedBoards(gym: Pick<Gym, 'boards'>): CatalogBoardDef[] {
+  const listed = gymLayoutIds(gym)
+  return BOARDS.filter((board) => !listed.includes(board.layoutId))
 }
 
 /** The words shown with a board that is a climber's report. */

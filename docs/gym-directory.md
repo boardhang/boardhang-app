@@ -742,6 +742,22 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   gym with several, and the link "Something not right? Tell us", which opens the flag
   sheet. A gym with no board, reachable only by a link, shows the "Not confirmed" note,
   "I climb here" and the "Tell us" mail link with the address as text.
+- **"Another board here? Add it"** is on the sheet of a gym that lists a board and lacks at
+  least one board type, between the boards and "Tell us". It opens a second sheet
+  (`GymAddBoardSheet.tsx`) with the board types the gym does not list as pictures to tap
+  and, for the one picked, its angles (a Mini has one, 40°, and takes it). "Add to this
+  gym" sends the same report as the add-board flow, with hold sets not known, and waits
+  for the answer. Nothing is added on the device: the action is for a board the climber
+  already has in the app, or does not want there. It takes an account, because the
+  database adds a further board only for a signed-in climber. Signed out, the tap opens
+  the sign-in dialog first and the sheet opens when the session lands; a sign-in that is
+  dismissed opens nothing. A tap while the session is still being restored waits for it.
+  The answers: added closes the sheet with a thank-you, and the gym's sheet shows the new
+  board, as reported by a climber, without a reload; anything else shows a line and keeps
+  the sheet open ("This gym already lists a …", "Not added today. Try again tomorrow.",
+  "This account cannot add boards to gyms.", "Not sent. Check your connection and try
+  again."). A board type the gym lists at another angle, or with other hold sets, is not
+  on offer here: that is what "Tell us" is for.
 - **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
   success it centres the map, shows a dot and puts distances on the cards; when the nearest
   gym is more than about 200 km away it shows the user and that gym together. Denied,
@@ -806,6 +822,10 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
 - **"I climb here"** on the sheet of a gym with no board opens the add flow with that gym
   chosen. The tap sends nothing. A board the climber has already added opens its edit page,
   and nothing is reported from there.
+- **"Another board here? Add it"** on the sheet of a gym that lists a board sends a report
+  without adding a board on the device; see
+  [The app: "Find a gym"](#the-app-find-a-gym). It is the way to report a board the
+  climber already has in the app.
 - **"Something not right? Tell us"** on the sheet of a gym that lists a board opens the
   flag sheet (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three
   answers, and each answer shows only what it needs, with "Back" one step at a time:
