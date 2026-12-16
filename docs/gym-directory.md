@@ -34,13 +34,13 @@ Each field has one master, so neither side can undo the other.
 | Master | Fields | Changed by |
 | --- | --- | --- |
 | The file, `gym-data/gyms.json` | `id`, `slug`, `countrySlug`, `citySlug`, `name`, `country`, `city`, `lat`, `lng`, `address`, `website`, `led` | An edit in git, then `sync_gyms.py push` |
-| The database, table `gyms` | `state`, `layout_id`, `angle`, `hold_sets`, `reported_at` | A climber's report, and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`) |
+| The database, table `gyms` | `state`, `boards` | A climber's report, and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`) |
 
-The file also holds `state`, `layoutId`, `angle`, `holdSets` and `boardName`, as a copy that
-`sync_gyms.py pull` refreshes from the table. Editing them in the file changes nothing: a
-push never sends state or setup for a gym the table already has, and the next pull
-overwrites the edit. `boardName` and hold-set names are not in the database; the scripts and
-the app derive them from their board tables.
+The file also holds `state` and `boards`, as a copy that `sync_gyms.py pull` refreshes from
+the table. Editing them in the file changes nothing: a push never sends state or boards for
+a gym the table already has, and the next pull overwrites the edit. A board's `boardName`
+and hold-set names are not in the database; the scripts and the app derive them from their
+board tables.
 
 ## Data flow
 
@@ -51,7 +51,7 @@ Photon place lookup (cached locally) ─────►        │
 app admin edits identity, place, pin ─► gym-data/gyms.json ◄──────────────────────────────┐
                                            │            │                                  │
                   sync_gyms.py push        │            │  publish_gym_data.py             │ sync_gyms.py pull
-                  (new gyms, file-owned    │            │                                  │ (state and setup)
+                  (new gyms, file-owned    │            │                                  │ (state and boards)
                    fields only)            ▼            │                                  │
  add-board flow ── report_gym_setup ──► gyms table ─────┼──────────────────────────────────┘
  gym sheet, add flow ── flag_gym_setup ─► gym_flags     │
@@ -75,10 +75,13 @@ The site's deploy uploads only `site/` and the app bundles only `web/`, so neith
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
 script automatically; a script test fails when a committed copy is stale.
 
-The site copy is the whole record plus `holdSetNames` (the names of `holdSets` in the same
-order, or `null`), since the site has no board registry. The app copy drops `null` fields,
-carries `state` only when it is `reported` (a gym with a `layoutId` and no `state` is a
-confirmed one) and has no names: the app takes them from its registry.
+Both copies hold one board per gym, in four fields on the gym: `layoutId`, `angle`,
+`boardName` and `holdSets`, taken from the gym's only board and `null` for a gym without
+one. The publish script stops, writing nothing, on a gym with more than one board. The site
+copy adds `holdSetNames` (the names of `holdSets` in the same order, or `null`), since the
+site has no board registry. The app copy drops `null` fields, carries `state` only when it
+is `reported` (a gym with a `layoutId` and no `state` is a confirmed one) and has no names:
+the app takes them from its registry.
 
 The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
@@ -101,13 +104,34 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true`, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
-| `state` | `unconfirmed`, `reported` (a climber sent the board in from the app), `confirmed` or `closed`. |
-| `layoutId`, `angle`, `boardName` | The board, for a reported or confirmed gym only; `null` otherwise. Validation rejects a board or angle the app lacks and a name that is not that board's. |
-| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. `null` for a gym without a board. |
+| `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
+| `boards` | Every board the gym has, as a list. Empty for a gym without one. |
 
-The `gyms` table holds the same gym fields in snake_case, `updated_at`, and the gym's boards
-as one list, `boards` (see [The database](#the-database)). When a board was reported is in
-the report log, not on the gym.
+An entry of `boards` is one board at one angle, keys in this order:
+
+| Field | Meaning |
+| --- | --- |
+| `layoutId`, `angle`, `boardName` | The board. Validation rejects a board or angle the app lacks and a name that is not that board's. |
+| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. |
+| `state` | `reported` (a climber sent the board in from the app) or `confirmed` (the owner checked it). |
+
+```json
+"state": "confirmed", "boards": [
+  {"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017", "holdSets": null, "state": "reported"},
+  {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019", "holdSets": [17, 18], "state": "confirmed"}]
+```
+
+- The same board type at two angles is two entries. That is how a wall that tilts is listed.
+- The entries are in one order: layout id rising, then angle falling. No board and angle is
+  in the list twice. The writer does not sort a list; validation refuses one out of order,
+  so two equal lists are always the same text.
+- `state` follows from the boards: no board is `unconfirmed` (or `closed`), boards with
+  none confirmed is `reported`, at least one confirmed board is `confirmed`. Validation
+  refuses a gym whose state says otherwise.
+
+The `gyms` table mirrors this in snake_case, without `boardName`, plus `updated_at`; its
+checks hold the same rules (see [A gym's boards](#a-gyms-boards)). When a board was
+reported is in the report log, not on the gym.
 
 Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
 text on its page and not its address. A gym moved to another city keeps its old `citySlug`

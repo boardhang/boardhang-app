@@ -34,12 +34,20 @@ def gym(n=1, **over):
     return g
 
 
-def confirmed(n=1, **over):
-    return gym(n, **{"state": lib.CONFIRMED, "layoutId": 7, "angle": 40, "boardName": "Mini MoonBoard 2025", **over})
+def board(layout_id=7, angle=40, hold_sets=None, state=lib.CONFIRMED, **over):
+    """One entry of a gym's `boards`. `over` replaces a key as it stands, to build a bad one."""
+    return {**lib.board_entry(layout_id, angle, hold_sets, state), **over}
 
 
-def reported(n=1, **over):
-    return confirmed(n, **{"state": lib.REPORTED, **over})
+def confirmed(n=1, boards=None, **entry):
+    """A confirmed gym with one board (a Mini 2025 at 40° unless `entry` says otherwise), or
+    with the `boards` given."""
+    return gym(n, state=lib.CONFIRMED, boards=[board(**entry)] if boards is None else boards)
+
+
+def reported(n=1, boards=None, **entry):
+    return gym(n, state=lib.REPORTED,
+               boards=[board(**{"state": lib.REPORTED, **entry})] if boards is None else boards)
 
 
 def entry(name="Klätterhallen", lat=59.3, lng=18.0, commercial=True):
@@ -115,50 +123,117 @@ class ValidationTests(unittest.TestCase):
         b["slug"] = a["slug"]
         self.assertRejects([a, b], "duplicate address path /gyms/sweden/stockholm/gym-1")
 
-    def test_confirmed_gym_needs_its_board(self):
-        self.assertRejects([confirmed(1, layoutId=None)], "confirmed gym with no layoutId")
-        self.assertRejects([confirmed(1, angle=None)], "confirmed gym with no angle")
-        self.assertRejects([confirmed(1, boardName="")], "confirmed gym with no boardName")
+    def test_a_board_needs_its_layout_angle_and_name(self):
+        self.assertRejects([confirmed(1, layoutId=None)], "gym-0001 (Gym 1): board 1: no layoutId")
+        self.assertRejects([confirmed(1, angle=None)], "board 1: no angle")
+        self.assertRejects([confirmed(1, boardName="")], "board 1: no boardName")
+        self.assertRejects([reported(1, layoutId="7")], "board 1: no layoutId")
+        self.assertRejects([reported(1, angle=40.0)], "board 1: no angle")
+        self.assertRejects([reported(1, boardName=None)], "board 1: no boardName")
 
-    def test_reported_gym_is_valid_with_a_setup_and_needs_its_board(self):
-        self.assertEqual(lib.validate([reported(1), reported(2, holdSets=[28, 30])]), [])
-        self.assertRejects([reported(1, layoutId=None)], "reported gym with no layoutId")
-        self.assertRejects([reported(1, angle=None)], "reported gym with no angle")
-        self.assertRejects([reported(1, boardName=None)], "reported gym with no boardName")
+    def test_reported_gym_is_valid_with_a_board(self):
+        self.assertEqual(lib.validate([reported(1), reported(2, hold_sets=[28, 30])]), [])
 
     def test_hold_sets_are_null_or_a_sorted_list_of_distinct_positive_integers(self):
         for good in (None, [], [28], [28, 29, 30, 31]):
-            self.assertEqual(lib.validate([confirmed(1, holdSets=good)]), [], good)
+            self.assertEqual(lib.validate([confirmed(1, hold_sets=good)]), [], good)
         for bad in ([29, 28], [28, 28], [0, 28], [-1], [28.0], ["28"], [True], (28, 29), "28", 28, {}):
             self.assertRejects([confirmed(1, holdSets=bad)], "holdSets must be null or a sorted list")
 
-    def test_hold_sets_must_belong_to_the_gym_s_board(self):
-        self.assertRejects([confirmed(1, holdSets=[5, 28])], "hold set 5 is not one of Mini MoonBoard 2025's")
+    def test_hold_sets_must_belong_to_their_board(self):
+        self.assertRejects([confirmed(1, hold_sets=[5, 28])], "hold set 5 is not one of Mini MoonBoard 2025's")
         # Screw-on Feet own no grid hold, so the app never offers them as a choice.
-        self.assertRejects([confirmed(1, layoutId=5, boardName="MoonBoard Masters 2019", holdSets=[20])],
+        self.assertRejects([confirmed(1, layout_id=5, hold_sets=[20])],
                            "hold set 20 is not one of MoonBoard Masters 2019's")
-
-    def test_a_gym_without_a_board_has_no_hold_sets(self):
-        self.assertRejects([gym(1, holdSets=[28])], "unconfirmed gym still has a board")
-        self.assertRejects([gym(1, state=lib.CLOSED, holdSets=[])], "closed gym still has a board")
+        # Each board of a gym is checked against its own sets, not the gym's first board's.
+        two = [board(4, 25, [11, 12]), board(5, 40, [11])]
+        self.assertRejects([confirmed(1, boards=two)], "board 2: hold set 11 is not one of MoonBoard Masters 2019's")
 
     def test_board_and_angle_must_be_a_pair_the_app_has(self):
-        self.assertRejects([confirmed(1, layoutId=6, angle=25, boardName="Mini MoonBoard 2020")],
-                           "Mini MoonBoard 2020 has no 25° catalog")
-        self.assertRejects([reported(1, layoutId=3, angle=30, boardName="MoonBoard 2024")],
-                           "MoonBoard 2024 has no 30° catalog")
-        self.assertRejects([confirmed(1, layoutId=1, boardName="MoonBoard 2010")], "layoutId 1 is not a board the app has")
-        self.assertEqual(lib.validate([confirmed(1, layoutId=3, angle=25, boardName="MoonBoard 2024")]), [])
+        self.assertRejects([confirmed(1, layout_id=6, angle=25)], "Mini MoonBoard 2020 has no 25° catalog")
+        self.assertRejects([reported(1, layout_id=3, angle=30)], "MoonBoard 2024 has no 30° catalog")
+        self.assertRejects([confirmed(1, layoutId=1, boardName="MoonBoard 2010")],
+                           "layoutId 1 is not a board the app has")
+        self.assertEqual(lib.validate([confirmed(1, layout_id=3, angle=25)]), [])
 
     def test_board_name_must_be_the_table_s_name_for_the_layout(self):
         self.assertRejects([confirmed(1, boardName="MoonBoard 2024")],
                            "boardName 'MoonBoard 2024' is not 'Mini MoonBoard 2025'")
 
-    def test_closed_gym_must_not_keep_a_board(self):
-        self.assertRejects([confirmed(1, state=lib.CLOSED)], "closed gym still has a board")
+    def test_a_board_s_status_is_reported_or_confirmed(self):
+        for bad in (lib.UNCONFIRMED, lib.CLOSED, "Confirmed", None, 1):
+            self.assertRejects([confirmed(1, state=bad)], f"board 1: state {bad!r} is not one of reported, confirmed")
 
-    def test_unconfirmed_gym_must_not_have_a_board(self):
-        self.assertRejects([gym(1, angle=40)], "unconfirmed gym still has a board")
+    def test_an_entry_has_exactly_its_five_keys(self):
+        extra = board(note="by the door")
+        self.assertRejects([confirmed(1, boards=[extra])], "board 1: wrong keys (missing [], unknown ['note'])")
+        for key in lib.BOARD_ENTRY_KEYS:
+            short = {k: v for k, v in board().items() if k != key}
+            self.assertRejects([confirmed(1, boards=[short])], f"board 1: wrong keys (missing [{key!r}], unknown [])")
+        for junk in (None, 7, "MoonBoard 2016", [7, 40]):
+            self.assertRejects([confirmed(1, boards=[junk])], "board 1: is not a record with the keys")
+
+    # ── the list ──
+
+    def test_a_gym_with_two_boards_in_order_is_valid(self):
+        gyms = [confirmed(1, boards=[board(4, 25, [11, 12], lib.REPORTED), board(5, 40)]),
+                confirmed(2, boards=[board(2, 40), board(2, 25)]),            # one wall that tilts
+                reported(3, boards=[board(3, 40, state=lib.REPORTED), board(6, 40, state=lib.REPORTED)]),
+                confirmed(4, boards=[board(n, a) for n in (2, 3, 4, 5) for a in (40, 25)] + [board(6), board(7)])]
+        self.assertEqual(lib.validate(gyms), [])
+
+    def test_the_same_board_and_angle_twice_is_refused(self):
+        self.assertRejects([confirmed(1, boards=[board(5, 40), board(5, 40)])],
+                           "MoonBoard Masters 2019 at 40° is listed twice")
+        # also when the two differ in hold sets or status
+        self.assertRejects([confirmed(1, boards=[board(5, 40), board(5, 40, [17], lib.REPORTED)])],
+                           "MoonBoard Masters 2019 at 40° is listed twice")
+
+    def test_boards_are_in_one_order_layout_id_rising_then_angle_falling(self):
+        self.assertRejects([confirmed(1, boards=[board(5, 40), board(4, 25)])],
+                           "boards out of order: MoonBoard Masters 2017 at 25° must come before "
+                           "MoonBoard Masters 2019 at 40°")
+        self.assertRejects([confirmed(1, boards=[board(2, 25), board(2, 40)])],
+                           "boards out of order: MoonBoard 2016 at 40° must come before MoonBoard 2016 at 25°")
+        self.assertRejects([confirmed(1, boards=[board(2, 40), board(4, 40), board(3, 40)])], "boards out of order")
+
+    def test_boards_is_a_list_never_null_or_missing(self):
+        for bad in (None, {}, "[]", 0):
+            self.assertRejects([gym(1, boards=bad)], "boards must be a list")
+        g = gym(1)
+        del g["boards"]
+        self.assertRejects([g], "wrong keys (missing ['boards'], unknown [])")
+
+    # ── the state and the list ──
+
+    def test_the_state_agrees_with_the_boards(self):
+        r, c = board(state=lib.REPORTED), board(2, 40)
+        self.assertEqual(lib.validate([gym(1), gym(2, state=lib.CLOSED), reported(3), confirmed(4),
+                                       confirmed(5, boards=[c, r])]), [])
+        for state, boards, said in (
+                (lib.UNCONFIRMED, [r], "unconfirmed gym still has a board"),
+                (lib.UNCONFIRMED, [c], "unconfirmed gym still has a board"),
+                (lib.CLOSED, [c], "closed gym still has a board"),
+                (lib.CLOSED, [r], "closed gym still has a board"),
+                (lib.REPORTED, [], "reported gym with no board"),
+                (lib.REPORTED, [c], "reported gym with a confirmed board"),
+                (lib.REPORTED, [c, r], "reported gym with a confirmed board"),
+                (lib.CONFIRMED, [], "confirmed gym with no board"),
+                (lib.CONFIRMED, [r], "confirmed gym with no confirmed board")):
+            with self.subTest(state=state, boards=boards):
+                self.assertRejects([gym(1, state=state, boards=boards)], said)
+
+    def test_the_old_one_board_fields_are_unknown_keys(self):
+        g = gym(1)
+        g.update(layoutId=None, angle=None, boardName=None, holdSets=None)
+        self.assertRejects([g], "unknown ['layoutId', 'angle', 'boardName', 'holdSets']")
+
+    def test_the_order_key_and_the_entry_maker(self):
+        pairs = [(5, 25), (2, 25), (5, 40), (2, 40), (3, 40)]
+        self.assertEqual(sorted(pairs, key=lambda p: lib.board_order(*p)),
+                         [(2, 40), (2, 25), (3, 40), (5, 40), (5, 25)])
+        self.assertEqual(list(lib.board_entry(4, 25, [11], lib.REPORTED)), list(lib.BOARD_ENTRY_KEYS))
+        self.assertEqual(lib.board_entry(4, 25, None, lib.CONFIRMED)["boardName"], "MoonBoard Masters 2017")
 
     def test_coordinates_out_of_range(self):
         self.assertRejects([gym(1, lat=91)], "coordinates out of range")
@@ -330,6 +405,21 @@ class WriterTests(unittest.TestCase):
         self.assertIn("Östersunds", lines[2])
         self.assertEqual(list(json.loads(lines[1].rstrip(","))), list(lib.GYM_KEYS))
 
+    def test_the_writer_keeps_the_key_order_of_the_gym_and_of_each_board(self):
+        # keys given out of order, as a script that built the record by hand might
+        b1 = dict(reversed(list(board(4, 25, [11, 12], lib.REPORTED).items())))
+        b2 = dict(reversed(list(board(5, 40).items())))
+        g = dict(reversed(list(confirmed(1, boards=[b1, b2]).items())))
+        (written,) = json.loads(lib.render_gyms([g]))
+        self.assertEqual(list(written), list(lib.GYM_KEYS))
+        self.assertEqual([list(b) for b in written["boards"]], [list(lib.BOARD_ENTRY_KEYS)] * 2)
+        self.assertEqual([(b["layoutId"], b["angle"]) for b in written["boards"]], [(4, 25), (5, 40)])
+
+    def test_the_writer_does_not_reorder_boards_it_refuses_them(self):
+        with self.assertRaises(lib.InvalidGyms) as ctx:
+            lib.render_gyms([confirmed(1, boards=[board(5, 40), board(4, 25)])])
+        self.assertIn("boards out of order", str(ctx.exception))
+
 
     def test_ids_past_9999_sort_by_number(self):
         gyms = [gym(10000), gym(9999), gym(2)]
@@ -388,8 +478,7 @@ class ImportTests(unittest.TestCase):
             "id": "gym-0001", "slug": "klattercentret-telefonplan", "countrySlug": "sweden",
             "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
             "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
-            "led": True, "state": "unconfirmed", "layoutId": None, "angle": None, "boardName": None,
-            "holdSets": None,
+            "led": True, "state": "unconfirmed", "boards": [],
         })
 
     def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):

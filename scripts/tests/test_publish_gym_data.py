@@ -27,13 +27,20 @@ pub = _load("publish_gym_data")
 lib = pub.lib  # the one gym_lib the script itself imported
 
 
-def gym(n, state=lib.UNCONFIRMED, **over):
+def gym(n, state=lib.UNCONFIRMED, hold_sets=None, **over):
+    """A gym in the file's shape. A reported or confirmed one has one board, a MoonBoard 2024
+    at 25° with that status and these hold sets, unless `boards` is given."""
     g = lib.new_gym(lib.format_id(n), f"Gym {n}", 59.3, 18.0 + n / 100, "Sweden", "Stockholm")
     g["state"] = state
     if state in (lib.CONFIRMED, lib.REPORTED):
-        g.update(layoutId=3, angle=25, boardName="MoonBoard 2024")
+        g["boards"] = [lib.board_entry(3, 25, hold_sets, state)]
     g.update(over)
     return lib.assign_slugs([g])[0]
+
+
+# The keys of a record in the site copy, in order: the gym's own, its one board's, the names.
+SITE_KEYS = [k for k in lib.GYM_KEYS if k != "boards"] + ["layoutId", "angle", "boardName", "holdSets",
+                                                         "holdSetNames"]
 
 
 class CommittedCopiesTests(unittest.TestCase):
@@ -71,12 +78,23 @@ class BuildTests(unittest.TestCase):
                                   "website": "https://example.com/", "led": True, "layoutId": 3, "angle": 25,
                                   "boardName": "MoonBoard 2024"})
 
-    def test_site_copy_is_the_canonical_record_plus_hold_set_names(self):
+    def test_site_copy_is_the_gym_with_its_one_board_plus_hold_set_names(self):
         site = json.loads(self.outputs[pub.SITE_COPY])
-        self.assertEqual([list(g) for g in site], [list(lib.GYM_KEYS) + ["holdSetNames"]] * 3)
+        self.assertEqual([list(g) for g in site], [SITE_KEYS] * 3)
         canonical = json.loads(lib.render_gyms(self.gyms))
-        self.assertEqual([{k: g[k] for k in lib.GYM_KEYS} for g in site], canonical)
+        own = [k for k in lib.GYM_KEYS if k != "boards"]
+        self.assertEqual([{k: g[k] for k in own} for g in site], [{k: g[k] for k in own} for g in canonical])
+        self.assertEqual([(g["layoutId"], g["angle"], g["boardName"], g["holdSets"]) for g in site],
+                         [(None, None, None, None), (3, 25, "MoonBoard 2024", None), (None, None, None, None)])
         self.assertEqual([g["holdSetNames"] for g in site], [None, None, None])
+        self.assertTrue(all("boards" not in g for g in site))
+
+    def test_a_gym_with_two_boards_builds_nothing(self):
+        two = gym(4, lib.CONFIRMED, boards=[lib.board_entry(4, 25, None, lib.CONFIRMED),
+                                            lib.board_entry(5, 40, None, lib.CONFIRMED)])
+        with self.assertRaises(lib.InvalidGyms) as ctx:
+            pub.build_outputs(self.gyms + [two])
+        self.assertIn("gym-0004 (Gym 4): has 2 boards", str(ctx.exception))
 
     def test_reported_gym_carries_its_state_in_the_app_copy_and_a_confirmed_one_does_not(self):
         web = json.loads(pub.web_text([gym(1), gym(2, lib.CONFIRMED), gym(3, lib.REPORTED)]))
@@ -88,7 +106,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(site[0]["state"], "reported")
 
     def test_hold_sets_reach_both_copies_and_their_names_only_the_site_copy(self):
-        gyms = [gym(1, lib.REPORTED, holdSets=[6, 9]), gym(2, lib.CONFIRMED, holdSets=[]), gym(3, lib.CONFIRMED)]
+        gyms = [gym(1, lib.REPORTED, hold_sets=[6, 9]), gym(2, lib.CONFIRMED, hold_sets=[]), gym(3, lib.CONFIRMED)]
         web = json.loads(pub.web_text(gyms))
         site = json.loads(pub.site_text(gyms))
         self.assertEqual([g.get("holdSets", "absent") for g in web], [[6, 9], [], "absent"])

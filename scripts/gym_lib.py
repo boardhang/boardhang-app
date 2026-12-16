@@ -16,18 +16,26 @@ import unicodedata
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 
-# Key order of every record in gyms.json.
+# Key order of every record in gyms.json. `boards` is the list of every board the gym has,
+# empty for a gym with none.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
-            "address", "website", "led", "state", "layoutId", "angle", "boardName", "holdSets")
+            "address", "website", "led", "state", "boards")
+# Key order of every entry of `boards`: one board at one angle. The same board type at two
+# angles is two entries, which is how a wall that tilts is listed.
+BOARD_ENTRY_KEYS = ("layoutId", "angle", "boardName", "holdSets", "state")
 
-# `confirmed` is a setup the owner checked; `reported` is one a climber sent in from the app.
-# Both carry a board (layoutId, angle, boardName) and may carry hold sets.
+# A gym's state always agrees with its boards (`_state_errors`):
+#   unconfirmed  no board
+#   reported     at least one board, none confirmed
+#   confirmed    at least one confirmed board (a reported one may stand next to it)
+#   closed       no board
 UNCONFIRMED = "unconfirmed"
 REPORTED = "reported"
 CONFIRMED = "confirmed"
 CLOSED = "closed"
 STATES = (UNCONFIRMED, REPORTED, CONFIRMED, CLOSED)
-# The states in which a gym has a board.
+# The states in which a gym has a board. They are also the two statuses a board has:
+# `reported` is one a climber sent in from the app, `confirmed` is one the owner checked.
 BOARD_STATES = (REPORTED, CONFIRMED)
 
 # The boards the app has, by layout id, as web/src/board/boards.ts has them: the name, the
@@ -159,6 +167,19 @@ def hold_set_names(layout_id, ids):
     return [names[i] for i in ids]
 
 
+def board_order(layout_id, angle):
+    """The sort key of a board in a gym's list: layout id rising, then angle falling. The one
+    order of the list, in the file and in the table, so two equal lists are the same text."""
+    return (layout_id, -angle)
+
+
+def board_entry(layout_id, angle, hold_sets, state):
+    """One entry of a gym's `boards`, with the board's name looked up and the keys in order.
+    A KeyError for a layout id the app does not have: check first."""
+    return {"layoutId": layout_id, "angle": angle, "boardName": BOARDS[layout_id].name,
+            "holdSets": hold_sets, "state": state}
+
+
 def board_key(text):
     """A board as the owner may type it, in a sheet or on a command line: lower case, without
     the word MoonBoard. `MoonBoard 2024`, `2024` and `moonboard  2024` are one key."""
@@ -243,8 +264,7 @@ def new_gym(gym_id, name, lat, lng, country, city):
     """An unconfirmed record without slugs; `assign_slugs` fills them in."""
     return {"id": gym_id, "slug": "", "countrySlug": "", "citySlug": "", "name": name,
             "country": country, "city": city, "lat": lat, "lng": lng, "address": None,
-            "website": None, "led": None, "state": UNCONFIRMED, "layoutId": None, "angle": None,
-            "boardName": None, "holdSets": None}
+            "website": None, "led": None, "state": UNCONFIRMED, "boards": []}
 
 
 def assign_slugs(gyms):
@@ -269,16 +289,25 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _board_errors(g):
-    """What is wrong with the board of a gym that must have one (reported or confirmed)."""
-    state, layout_id, angle, name, hold_sets = g["state"], g["layoutId"], g["angle"], g["boardName"], g["holdSets"]
+def _entry_errors(entry):
+    """What is wrong with one entry of `boards`, taken alone."""
+    if not isinstance(entry, dict):
+        return ["is not a record with the keys " + ", ".join(BOARD_ENTRY_KEYS)]
+    missing = [k for k in BOARD_ENTRY_KEYS if k not in entry]
+    extra = [k for k in entry if k not in BOARD_ENTRY_KEYS]
+    if missing or extra:
+        return [f"wrong keys (missing {missing}, unknown {extra})"]
+
+    layout_id, angle, name, hold_sets, state = (entry[k] for k in BOARD_ENTRY_KEYS)
     errors = []
+    if state not in BOARD_STATES:
+        errors.append(f"state {state!r} is not one of {', '.join(BOARD_STATES)}")
     if not _is_int(layout_id):
-        errors.append(f"{state} gym with no layoutId")
+        errors.append("no layoutId")
     if not _is_int(angle):
-        errors.append(f"{state} gym with no angle")
+        errors.append("no angle")
     if not isinstance(name, str) or not name.strip():
-        errors.append(f"{state} gym with no boardName")
+        errors.append("no boardName")
     shaped = hold_sets is None or is_hold_set_list(hold_sets)
     if not shaped:
         errors.append("holdSets must be null or a sorted list of distinct positive integers")
@@ -298,6 +327,47 @@ def _board_errors(g):
         errors += [f"hold set {i} is not one of {board.name}'s ({', '.join(map(str, own))})"
                    for i in hold_sets if i not in own]
     return errors
+
+
+def _state_errors(state, boards):
+    """Where a gym's state and its boards disagree. `boards` is a list of well-formed entries."""
+    confirmed = sum(1 for b in boards if b["state"] == CONFIRMED)
+    if state in (UNCONFIRMED, CLOSED):
+        return [f"{state} gym still has a board (boards must be empty)"] if boards else []
+    if not boards:
+        return [f"{state} gym with no board"]
+    if state == REPORTED and confirmed:
+        return ["reported gym with a confirmed board (a gym with a confirmed board is confirmed)"]
+    if state == CONFIRMED and not confirmed:
+        return ["confirmed gym with no confirmed board (a gym with only reported boards is reported)"]
+    return []
+
+
+def boards_errors(state, boards):
+    """What is wrong with a gym's `state` and `boards` together, as sentences: each entry on
+    its own, then the list (one order, no board and angle twice), then whether the state
+    agrees with it. Empty means valid. These are the rules the `gyms` table checks on every
+    row (docs/gym-directory.md, "A gym's boards"), plus the board's name and the rule that
+    hold sets are the board's own."""
+    if state not in STATES:
+        return [f"state {state!r} is not one of {', '.join(STATES)}"]
+    if not isinstance(boards, list):
+        return ["boards must be a list (empty for a gym with no board)"]
+    errors = [f"board {n}: {e}" for n, entry in enumerate(boards, 1) for e in _entry_errors(entry)]
+    if errors:
+        return errors
+
+    def words(b):
+        return f"{b['boardName']} at {b['angle']}°"
+
+    for before, after in zip(boards, boards[1:]):
+        a, b = (board_order(x["layoutId"], x["angle"]) for x in (before, after))
+        if a == b:
+            errors.append(f"{words(after)} is listed twice")
+        elif a > b:
+            errors.append(f"boards out of order: {words(after)} must come before {words(before)} "
+                          "(layout id rising, then angle falling)")
+    return errors + _state_errors(state, boards)
 
 
 def validate(gyms):
@@ -352,14 +422,7 @@ def validate(gyms):
         if g["led"] is not None and not isinstance(g["led"], bool):
             errors.append(f"{who}: led must be true, false or null")
 
-        board = (g["layoutId"], g["angle"], g["boardName"], g["holdSets"])
-        if g["state"] not in STATES:
-            errors.append(f"{who}: state {g['state']!r} is not one of {', '.join(STATES)}")
-        elif g["state"] in BOARD_STATES:
-            errors += [f"{who}: {e}" for e in _board_errors(g)]
-        elif any(v is not None for v in board):
-            errors.append(f"{who}: {g['state']} gym still has a board (layoutId, angle, "
-                          "boardName and holdSets must be null)")
+        errors += [f"{who}: {e}" for e in boards_errors(g["state"], g["boards"])]
     return errors
 
 
@@ -370,12 +433,16 @@ class InvalidGyms(ValueError):
 
 
 def render_gyms(gyms):
-    """The canonical text of the list: sorted by id, keys in GYM_KEYS order, one gym per line.
+    """The canonical text of the list: sorted by id, keys in GYM_KEYS order and each board's in
+    BOARD_ENTRY_KEYS order, one gym per line. The boards stay in the order given: validation
+    refuses a list that is not in its one order, so nothing here needs to sort it.
     Raises InvalidGyms instead of rendering a list that does not validate."""
     errors = validate(gyms)
     if errors:
         raise InvalidGyms(errors)
-    ordered = sorted(({k: g[k] for k in GYM_KEYS} for g in gyms), key=id_number)
+    ordered = sorted(({**{k: g[k] for k in GYM_KEYS},
+                       "boards": [{k: b[k] for k in BOARD_ENTRY_KEYS} for b in g["boards"]]}
+                      for g in gyms), key=id_number)
     return render_lines(ordered)
 
 

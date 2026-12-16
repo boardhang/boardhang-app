@@ -38,18 +38,32 @@ BOARDS_COPY = os.path.join("gym-data", "boards.generated.json")
 WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "layoutId", "angle",
             "boardName", "holdSets")
 
+# Both copies hold ONE board per gym, in four fields on the gym, while gym-data/gyms.json
+# holds a list. Each copy takes the list in the commit that changes its reader (the site,
+# then the app); until then a copy is built from the gym's only board.
+_ONE_BOARD_KEYS = ("layoutId", "angle", "boardName", "holdSets")
+
+
+def _one_board(g):
+    """The gym as the copies hold it: its fields, then its only board's, or nulls."""
+    board = g["boards"][0] if g["boards"] else {}
+    return {**{k: g[k] for k in lib.GYM_KEYS if k != "boards"}, **{k: board.get(k) for k in _ONE_BOARD_KEYS}}
+
 
 def _checked(gyms):
-    """The gyms in id order, or InvalidGyms."""
+    """The gyms in id order, each with one board at most, or InvalidGyms."""
     lib.render_gyms(gyms)  # validates
-    return sorted(gyms, key=lib.id_number)
+    several = [f"{lib.label(g)}: has {len(g['boards'])} boards, and the published copies hold one per gym"
+               for g in gyms if len(g["boards"]) > 1]
+    if several:
+        raise lib.InvalidGyms(several)
+    return [_one_board(g) for g in sorted(gyms, key=lib.id_number)]
 
 
 def site_text(gyms):
     """Every record whole, plus the names of its hold sets in the order of `holdSets`."""
-    return lib.render_lines([
-        {**{k: g[k] for k in lib.GYM_KEYS}, "holdSetNames": lib.hold_set_names(g["layoutId"], g["holdSets"])}
-        for g in _checked(gyms)])
+    return lib.render_lines([{**g, "holdSetNames": lib.hold_set_names(g["layoutId"], g["holdSets"])}
+                             for g in _checked(gyms)])
 
 
 def _web_record(g):
