@@ -14,8 +14,9 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
-from catalog_fakes import ClampingServer, http_error
+from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -83,7 +84,9 @@ class SyncCase(unittest.TestCase):
         return pathlib.Path(self.path).read_text(encoding="utf-8")
 
     def server(self, rows=(), **kw):
-        return ClampingServer([], tables={"gyms": rows}, **kw)
+        """A project whose `gyms` table behaves like the real one: its columns and no other,
+        and an `updated_at` that every write changes."""
+        return ClampingServer([], tables={"gyms": rows}, stamped=("gyms",), columns={"gyms": GYMS_COLUMNS}, **kw)
 
     def run_cli(self, argv, server, env=SERVICE_ENV, path=None):
         """Run the script; (stdout + exit message, exit code)."""
@@ -181,6 +184,8 @@ class PushTests(SyncCase):
         self.assertTrue(url.endswith("/rest/v1/gyms?id=eq.gym-0002"), url)
         self.assertEqual(body, {"name": "Renamed"})
         before[1]["name"] = "Renamed"
+        self.assertNotEqual(server.tables["gyms"][1]["updated_at"], before[1]["updated_at"])  # the table's trigger
+        before[1]["updated_at"] = server.tables["gyms"][1]["updated_at"]
         self.assertEqual(server.tables["gyms"], before)
         self.assertIn("0 inserted, 1 updated", out)
 
@@ -594,6 +599,96 @@ class CredentialTests(SyncCase):
         server = self.server()
         self.run_cli(["push", "--apply"], server)
         self.assertEqual({r.get_header("Apikey") for r in server.requests}, {"service"})
+
+
+class FakeTableTests(unittest.TestCase):
+    """The two behaviours of a real table that the gym suites switch on in the fake: a write
+    changes the row's `updated_at`, and a column the table lacks is an error."""
+    ROWS = [{"id": "gym-0001", "name": "A", "state": "unconfirmed", "boards": [],
+             "updated_at": "2026-12-14T00:00:00+00:00"},
+            {"id": "gym-0002", "name": "B", "state": "unconfirmed", "boards": [],
+             "updated_at": "2026-12-14T00:00:00+00:00"}]
+
+    def like_the_table(self):
+        return ClampingServer([], tables={"gyms": self.ROWS, "gym_reports": []}, stamped=("gyms",),
+                              columns={"gyms": GYMS_COLUMNS})
+
+    def call(self, server, fn, *args, **kw):
+        with mock.patch.object(rest, "urlopen", server):
+            return fn(BASE, "k", *args, **kw)
+
+    def test_a_write_changes_updated_at_and_a_second_write_with_the_first_token_changes_nothing(self):
+        server = self.like_the_table()
+        (read,) = self.call(server, rest.table_rows, "gyms", filters=[("id", "eq", "gym-0001")])
+        token = read["updated_at"]
+        as_read = [("id", "eq", "gym-0001"), ("updated_at", "eq", token)]
+        first = self.call(server, rest.sb_patch, "gyms", as_read, {"name": "First"}, returning=True)
+        self.assertEqual([r["name"] for r in first], ["First"])
+        self.assertNotEqual(first[0]["updated_at"], token)
+        self.assertGreater(first[0]["updated_at"], token)
+        # the same token again: the row is no longer as it was read
+        second = self.call(server, rest.sb_patch, "gyms", as_read, {"name": "Second"}, returning=True)
+        self.assertEqual(second, [])
+        self.assertEqual(server.row("gym-0001", "gyms")["name"], "First")
+        # with the token of the first write the next one lands, and moves it again
+        again = [("id", "eq", "gym-0001"), ("updated_at", "eq", first[0]["updated_at"])]
+        third = self.call(server, rest.sb_patch, "gyms", again, {"name": "Third"}, returning=True)
+        self.assertEqual([r["name"] for r in third], ["Third"])
+        self.assertGreater(third[0]["updated_at"], first[0]["updated_at"])
+        self.assertEqual(server.row("gym-0002", "gyms")["updated_at"], token)  # only the row written
+
+    def test_an_insert_is_stamped_too_and_change_row_moves_the_stamp(self):
+        server = self.like_the_table()
+        got = self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0003", "name": "C"}], returning=True)
+        self.assertTrue(got[0]["updated_at"].startswith("2030-01-01T"))
+        before = server.row("gym-0001", "gyms")["updated_at"]
+        row = server.change_row("gym-0001", "gyms", state="closed")
+        self.assertEqual(row["state"], "closed")
+        self.assertGreater(row["updated_at"], before)
+        self.assertGreater(row["updated_at"], got[0]["updated_at"])  # every stamp is later than the last
+
+    def test_a_filter_on_a_column_the_table_lacks_is_an_error(self):
+        server = self.like_the_table()
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001"), ("reported_at", "is", None)],
+                      {"name": "X"}, returning=True)
+        self.assertIn("400", str(ctx.exception))
+        self.assertIn("gyms.reported_at does not exist", str(ctx.exception))
+        self.assertEqual(server.row("gym-0001", "gyms")["name"], "A")
+        with self.assertRaises(SystemExit):
+            self.call(server, rest.table_rows, "gyms", filters=[("layout_id", "eq", 3)])
+
+    def test_a_selected_or_written_column_the_table_lacks_is_an_error_too(self):
+        server = self.like_the_table()
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.table_rows, "gyms", columns=("id", "hold_sets"))
+        self.assertIn("gyms.hold_sets does not exist", str(ctx.exception))
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001")], {"angle": 40})
+        self.assertIn("Could not find the 'angle' column of 'gyms'", str(ctx.exception))
+        with self.assertRaises(SystemExit):
+            self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0009", "layout_id": 3}])
+        with self.assertRaises(HTTPError):  # a test's own stand-in for another writer is held to the columns too
+            server.change_row("gym-0001", "gyms", reported_at=None)
+        self.assertEqual([r["id"] for r in server.tables["gyms"]], ["gym-0001", "gym-0002"])
+        self.assertEqual(set(server.row("gym-0001", "gyms")), set(self.ROWS[0]))
+        # a table the suite declared nothing for takes anything, as before
+        self.call(server, rest.sb_insert, "gym_reports", [{"gym_id": "gym-0001", "anything": 1}])
+
+    def test_a_suite_that_did_not_switch_them_on_behaves_as_before(self):
+        server = ClampingServer([], tables={"gyms": self.ROWS})
+        token = self.ROWS[0]["updated_at"]
+        as_read = [("id", "eq", "gym-0001"), ("updated_at", "eq", token)]
+        for name in ("First", "Second"):  # nothing moves updated_at, so the same token works twice
+            got = self.call(server, rest.sb_patch, "gyms", as_read, {"name": name}, returning=True)
+            self.assertEqual([(r["name"], r["updated_at"]) for r in got], [(name, token)])
+        # a column no row has is not an error: it reads as null
+        self.assertEqual(self.call(server, rest.table_rows, "gyms", filters=[("reported_at", "eq", "x")]), [])
+        self.assertEqual(len(self.call(server, rest.table_rows, "gyms", filters=[("reported_at", "is", None)])), 2)
+        self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0002")], {"layout_id": 3})
+        self.assertEqual(server.row("gym-0002", "gyms")["layout_id"], 3)
+        self.assertEqual(server.row("gym-0002", "gyms")["updated_at"], token)
+        self.assertEqual(server.change_row("gym-0001", "gyms", state="closed")["updated_at"], token)
 
 
 class RestHelperTests(unittest.TestCase):

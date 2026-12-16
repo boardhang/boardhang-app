@@ -72,8 +72,11 @@ SETTINGS_OPEN = {"id": True, "reports_open": True, "flags_open": True}
 
 class AdminCase(unittest.TestCase):
     def server(self, gyms=(), reports=(), flags=(), settings=SETTINGS_OPEN, **kw):
+        """A project whose `gyms` table behaves like the real one: the columns of `gym()` and
+        no other, and an `updated_at` that every write changes."""
         return ClampingServer([], tables={"gyms": gyms, "gym_reports": reports, "gym_flags": flags,
-                                          "gym_report_settings": [settings] if settings else []}, **kw)
+                                          "gym_report_settings": [settings] if settings else []},
+                              stamped=("gyms",), columns={"gyms": tuple(gym(1))}, **kw)
 
     def run_cli(self, argv, server, env=SERVICE_ENV):
         """Run the script; (stdout + stderr + exit message, exit code)."""
@@ -246,7 +249,7 @@ class PromoteTests(AdminCase):
 
         def racing(req, timeout=None):
             if req.get_method() == "PATCH":
-                server.row("gym-0001", "gyms").update(layout_id=2, reported_at=at(0))
+                server.change_row("gym-0001", "gyms", layout_id=2, reported_at=at(0))
             return real(req, timeout)
 
         out = io.StringIO()
@@ -390,7 +393,7 @@ class UndoTests(AdminCase):
             answer = real(req, timeout)
             if req.get_method() == "PATCH" and "/gyms" in req.full_url:
                 server.tables["gym_reports"].append(report(2, 1, DEV_B, 0))
-                server.row("gym-0001", "gyms").update(state="reported", layout_id=2, angle=40, reported_at=at(0))
+                server.change_row("gym-0001", "gyms", state="reported", layout_id=2, angle=40, reported_at=at(0))
             return answer
 
         out = io.StringIO()

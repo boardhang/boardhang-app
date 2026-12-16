@@ -124,7 +124,10 @@ class CliTests(unittest.TestCase):
                                             encoding="utf-8-sig")
 
     def server(self, gyms, **kw):
-        return ClampingServer([], tables={"gyms": gyms, "gym_reports": [], "gym_flags": []}, **kw)
+        """A project whose `gyms` table behaves like the real one: the columns of `gym()` and
+        no other, and an `updated_at` that every write changes."""
+        return ClampingServer([], tables={"gyms": gyms, "gym_reports": [], "gym_flags": []},
+                              stamped=("gyms",), columns={"gyms": tuple(gym(1))}, **kw)
 
     def run_cli(self, argv, server, env=SERVICE_ENV):
         out = io.StringIO()
@@ -240,7 +243,7 @@ class CliTests(unittest.TestCase):
 
         def racing(req, timeout=None):
             if req.get_method() == "PATCH" and "gym-0001" in req.full_url:
-                server.row("gym-0001", "gyms").update(state="reported", layout_id=2, angle=40, reported_at=STAMP)
+                server.change_row("gym-0001", "gyms", state="reported", layout_id=2, angle=40, reported_at=STAMP)
             return real(req, timeout)
 
         out, code = self.run_cli(["--apply"], racing)

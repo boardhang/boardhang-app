@@ -20,15 +20,34 @@ wrote. The key column is `id`, or `source_catalog_id` for `catalog_problems`, or
 says; `defaults` gives a table's column defaults for inserted rows, and a row inserted
 without a key gets the next integer.
 
+Two behaviours of a real table are off unless a suite switches them on, per table:
+  * `stamped=("gyms",)`: every write to a row of the table changes its `updated_at`, as the
+    `set_updated_at` trigger does. A write that filters on the `updated_at` it read therefore
+    changes nothing once anyone else has written the row. A test that fakes such a write by
+    someone else goes through `change_row`, which moves `updated_at` too.
+  * `columns={"gyms": GYMS_COLUMNS}`: the table has these columns and no other. A filter, a
+    `select`, an `order` or a written column that names another one answers 400, as PostgREST
+    does, instead of quietly matching nothing.
+The gym suites switch both on for `gyms`: the owner's scripts write a gym only where
+`updated_at` is still what they read. The catalog and beta-video suites leave them off.
+
 It records every request, and raises injected failures in order so retry paths can be
 exercised.
 """
+import datetime
 import io
 import json
 import urllib.parse
 from urllib.error import HTTPError
 
 CATALOG = "catalog_problems"
+
+# The columns of `public.gyms` (supabase/migrations/0019_gyms.sql), for `columns=`.
+GYMS_COLUMNS = ("id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat", "lng", "address",
+                "website", "led", "state", "boards", "updated_at")
+
+# Where the stamps of a `stamped` table start: after any time a fixture is likely to hold.
+_FIRST_STAMP = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc)
 
 
 class FakeResponse:
@@ -90,12 +109,15 @@ class ClampingServer:
     """Callable drop-in for `urllib.request.urlopen` over in-memory tables."""
 
     def __init__(self, rows=(), clamp=1000, honour_count=True, failures=(), tables=None, keys=None,
-                 defaults=None):
+                 defaults=None, stamped=(), columns=None):
         self.tables = {CATALOG: [dict(r) for r in rows]}
         for name, table_rows in (tables or {}).items():
             self.tables[name] = [dict(r) for r in table_rows]
         self.keys = {CATALOG: "source_catalog_id", **(keys or {})}
         self.defaults = {CATALOG: {"deleted": False}, **(defaults or {})}
+        self.stamped = set(stamped)     # tables whose every write changes the row's updated_at
+        self.columns = {name: set(names) for name, names in (columns or {}).items()}
+        self._stamps = 0
         self.clamp, self.honour_count = clamp, honour_count
         self.failures = list(failures)  # exceptions raised on the next N calls, in order
         self.requests = []              # every Request object, in order
@@ -135,6 +157,35 @@ class ClampingServer:
     def key(self, table):
         return self.keys.get(table, "id")
 
+    # -- the two switchable behaviours of a real table -----------------------------------
+    def _check_columns(self, table, names, what):
+        """400, as PostgREST answers, when `names` holds a column a table with declared
+        columns does not have. `what` says where it was named."""
+        known = self.columns.get(table)
+        if known is None:
+            return
+        for name in names:
+            if name not in known:
+                message = (f"Could not find the '{name}' column of '{table}' in the schema cache"
+                           if what == "body" else f"column {table}.{name} does not exist")
+                code = "PGRST204" if what == "body" else "42703"
+                raise http_error(400, json.dumps({"code": code, "message": f"{message} ({what})"}).encode())
+
+    def _stamp(self, table, row):
+        """Give `row` a new `updated_at`, later than every earlier one, when its table is stamped."""
+        if table in self.stamped:
+            self._stamps += 1
+            row["updated_at"] = (_FIRST_STAMP + datetime.timedelta(microseconds=self._stamps)).isoformat()
+
+    def change_row(self, key, table, **changes):
+        """Change a stored row as another writer would, between a script's read and its write:
+        the columns given, and `updated_at` when the table is stamped."""
+        row = self.row(key, table)
+        self._check_columns(table, changes, "body")
+        row.update(changes)
+        self._stamp(table, row)
+        return row
+
     # -- reads -------------------------------------------------------------------------
     def _selected(self, req, table):
         """(the stored rows the URL's filters select, in `order`; limit; select)."""
@@ -145,14 +196,18 @@ class ClampingServer:
         for column, op in params:
             if column == "select":
                 select = op
+                if op != "*":
+                    self._check_columns(table, [c.strip() for c in op.split(",")], "select")
             elif column == "order":
                 order = op
+                self._check_columns(table, [term.partition(".")[0] for term in op.split(",")], "order")
             elif column == "limit":
                 limit = int(op)
             elif column == "offset":
                 raise AssertionError("offset paging is not supported; page by keyset or Range")
             else:
                 filters += 1
+                self._check_columns(table, [column], "filter")
                 rows = [r for r in rows if _matches(r, column, op)]
         if order:
             for term in reversed(order.split(",")):
@@ -197,6 +252,8 @@ class ClampingServer:
         by_key = {r[key]: r for r in stored}
         merge = "resolution=merge-duplicates" in (req.get_header("Prefer") or "")
         incoming_rows = body if isinstance(body, list) else [body]
+        for incoming in incoming_rows:
+            self._check_columns(table, incoming, "body")
         if not merge:
             taken, fresh = set(by_key), set()
             for incoming in incoming_rows:
@@ -215,6 +272,7 @@ class ClampingServer:
                     row[key] = max(numbers, default=0) + 1
                 stored.append(row)
             row.update({c: v for c, v in incoming.items() if not (c == key and v is None)})
+            self._stamp(table, row)
             by_key[row[key]] = row
             written.append(row)
         return self._written(req, written, 201)
@@ -223,8 +281,10 @@ class ClampingServer:
         rows, _, _, filters = self._selected(req, table)
         if not filters:
             raise http_error(400, b'{"code":"21000","message":"UPDATE requires a WHERE clause"}')
+        self._check_columns(table, body, "body")
         for row in rows:  # the stored dicts themselves
             row.update(body)
+            self._stamp(table, row)
         return self._written(req, rows, 204)
 
     # -- helpers for assertions ----------------------------------------------------------
