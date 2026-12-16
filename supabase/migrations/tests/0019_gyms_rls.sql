@@ -3,43 +3,59 @@
 -- NOT name the four gym tables: they are created with Supabase's default grants (the stub), and
 -- the migration's own REVOKEs and GRANTs are what these assertions exercise.
 --
--- Behaviours under test (plan docs/plans/2026-12-14-002-feat-gym-setup-reports-plan.md, U1):
+-- Behaviours under test (plans docs/plans/2026-12-14-002-feat-gym-setup-reports-plan.md, U1, and
+-- docs/plans/2026-12-16-001-feat-gym-several-boards-plan.md, U1; AE1 to AE9 are that plan's
+-- acceptance examples):
 --   (0)  The harness has Supabase's default privileges in force, so (B) and (C) prove the
 --        migration's statements and not an empty starting point.
---   (S)  Table shape, defaults and check constraints are the fixed contract.
+--   (S)  Table shape, defaults and check constraints are the fixed contract. The two helpers
+--        behind the row checks answer true or false for any input, and never null or an error.
+--        A gym's state always agrees with its list of boards.
 --   (A)  anon and authenticated read gyms that are not closed, and no closed gym.
 --   (B)  anon and authenticated cannot write gyms, and cannot read or write the two logs or
 --        the settings row. Denied by the table privilege, with the row unchanged.
---   (C)  PUBLIC cannot execute either function; anon and authenticated can. The validation
---        helper is not callable by any client role.
---   (D)  A signed-out report on an unconfirmed gym applies. Hold sets are stored sorted and
---        without duplicates. First report wins; the same device cannot report a gym twice;
---        a listed gym never changes; a closed or unknown gym is refused without a log row.
---        Both functions take their arguments by name from a JSON body, as the API sends them.
+--   (C)  PUBLIC cannot execute either function; anon and authenticated can. The three
+--        validation helpers are callable by no client role, and by the service role.
+--   (D)  A signed-out report on a gym with no board applies (AE1). Hold sets are stored sorted
+--        and without duplicates. First report wins; a device reports one board of a gym once;
+--        a listed board never changes (AE4, AE5); a closed or unknown gym is refused without a
+--        log row. Both functions take their arguments by name from a JSON body.
 --   (E)  Invalid input returns "invalid" and writes nothing. The board and angle matrix.
 --   (F)  Limits on reports: 5 per device and 200 for all devices per 24 hours. Unapplied and
 --        voided rows count. The pause switch. The order of the answers: invalid, paused,
 --        already sent, limit, then the gym.
 --   (G)  The caller's user id is logged when signed in. Deleting the account keeps the row and
---        drops the link, and a token whose account is gone still reports. A voided row no
---        longer blocks its device.
---   (H)  Flags: stored open with the listed setup, the suggestion and the cleaned note; the gym
---        never changes; no setup, already sent, invalid, unknown gym.
+--        drops the link, and a token whose account is gone still reports a FIRST board. A
+--        voided row no longer blocks its device.
+--   (N)  A further board: signed out changes nothing and leaves no record (AE3); signed in it
+--        is added as reported, in order, with the gym's state and other boards as they were
+--        (AE2); two boards from one device (AE7); one a day per account and 20 for all (AE8);
+--        an account that is missing, anonymous, banned, soft-deleted or unconfirmed is not
+--        signed in (AE9); where these answers come in the order of the checks.
+--   (H)  Flags: stored open with every listed board, the suggestion, the board it is about and
+--        the cleaned note; the gym never changes; no setup, already sent, invalid, unknown gym.
 --   (I)  Limits on flags, counted apart from reports. The flag pause switch.
 --   (J)  The unique-index path: a row that appears between the check and the write ends as
 --        "already_sent", not as an error, and leaves the gym as it was. Any other collision
 --        stays an error. Both functions refuse to run above READ COMMITTED.
---   (K)  The service role does the owner's work.
+--   (K)  The service role does the owner's work, the row checks included.
 --   (L)  Races, over two real connections: two devices on one gym, one device twice, the last
---        slot under each limit, and the owner changing a gym while a report is in flight.
+--        slot under each limit, two further boards at once, and the owner changing a gym while
+--        a report or a flag is in flight.
+--   (T)  The owner's compare-and-set: `updated_at` read as text and sent back as a filter
+--        matches the row, stops matching after any write, and does not depend on the time zone.
 --   (M)  Row level security is a second layer: with the table privileges handed back, the
 --        three private tables still show and take nothing.
+-- The guard at the top of the migration (it stops on a `gyms` table in the one-board shape) is
+-- exercised by run_rls_test.sh, on a database of its own.
 -- Every negative case RAISEs if the denied thing was allowed; psql runs with ON_ERROR_STOP,
 -- so any raise fails the whole run. A block that needs both the caller's role and the owner's
 -- view switches with `set local role` and `reset role` inside the block.
 \set ON_ERROR_STOP on
 
--- Users: U exists; 99999999-… never does (a token that outlived its account).
+-- Users: U exists until (G) deletes it; 99999999-… never does (a token that outlived its
+-- account). The 2222… accounts are for further boards, and each of the four after A, B and C
+-- fails exactly one part of "signed in".
 \set U '11111111-1111-1111-1111-111111111111'
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -73,7 +89,22 @@ drop table public._default_privilege_probe;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Seed, as the superuser (the service-role equivalent: bypasses RLS).
-insert into auth.users (id) values (:'U');
+insert into auth.users (id, email_confirmed_at) values (:'U', now() - interval '30 days');
+insert into auth.users (id, is_anonymous, banned_until, deleted_at, email_confirmed_at) values
+    -- A, B and C: signed in, in every sense of the word
+    ('22222222-2222-2222-2222-00000000000a', false, null, null, now() - interval '30 days'),
+    ('22222222-2222-2222-2222-00000000000b', false, null, null, now() - interval '30 days'),
+    -- a ban that has run out is no ban
+    ('22222222-2222-2222-2222-00000000000c', false, now() - interval '1 day', null, now() - interval '30 days'),
+    -- an anonymous sign-in, a banned account, a soft-deleted one, and one whose email is not confirmed
+    ('22222222-2222-2222-2222-0000000000a1', true,  null, null, now() - interval '30 days'),
+    ('22222222-2222-2222-2222-0000000000b1', false, now() + interval '1 day', null, now() - interval '30 days'),
+    ('22222222-2222-2222-2222-0000000000d1', false, null, now() - interval '1 minute', now() - interval '30 days'),
+    ('22222222-2222-2222-2222-0000000000e1', false, null, null, null);
+-- 33333333-…-0001 to -0030: thirty more real accounts, for the 20 a day of all accounts.
+insert into auth.users (id, email_confirmed_at)
+select ('33333333-3333-3333-3333-' || lpad(n::text, 12, '0'))::uuid, now() - interval '30 days'
+from generate_series(1, 30) as n;
 
 -- gym-0001 … gym-0060: unconfirmed, inserted with the required columns only.
 insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng)
@@ -83,21 +114,33 @@ from generate_series(1, 60) as n;
 
 -- One gym of each other state, with every optional column filled in on the first.
 insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng,
-                         address, website, led, state, layout_id, angle, hold_sets, reported_at)
+                         address, website, led, state, boards)
 values
     ('gym-0901', 'confirmed-gym', 'sweden', 'umea', 'Confirmed gym', 'Sweden', 'Umeå', 63.82, 20.26,
-     'Storgatan 1', 'https://example.test', true, 'confirmed', 5, 40, null, null),
+     'Storgatan 1', 'https://example.test', true, 'confirmed',
+     '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
     ('gym-0902', 'closed-gym', 'sweden', 'umea', 'Closed gym', 'Sweden', 'Umeå', 63.83, 20.27,
-     null, null, null, 'closed', null, null, null, null),
+     null, null, null, 'closed', '[]'),
     ('gym-0903', 'reported-gym', 'sweden', 'umea', 'Reported gym', 'Sweden', 'Umeå', 63.84, 20.28,
-     null, null, false, 'reported', 3, 25, '{5,6}', now() - interval '3 days');
+     null, null, false, 'reported',
+     '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]');
 
 -- gym-0911 … gym-0919: confirmed, for the flag limits.
 insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng,
-                         state, layout_id, angle)
+                         state, boards)
 select 'gym-0' || (910 + n)::text, 'listed-' || n, 'sweden', 'lulea', 'Listed ' || n,
-       'Sweden', 'Luleå', 65.58, 22.15, 'confirmed', 2, 40
+       'Sweden', 'Luleå', 65.58, 22.15, 'confirmed',
+       '[{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "confirmed"}]'::jsonb
 from generate_series(1, 9) as n;
+
+-- gym-0921 … gym-0980: confirmed with a Masters 2019 at 40°, the gym of AE2 sixty times over,
+-- for the further-board cases of (N) and the races of (L).
+insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng,
+                         state, boards)
+select 'gym-0' || (920 + n)::text, 'further-' || n, 'sweden', 'kiruna', 'Further ' || n,
+       'Sweden', 'Kiruna', 67.86, 20.23, 'confirmed',
+       '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'::jsonb
+from generate_series(1, 60) as n;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (S) Shape, defaults and checks
@@ -118,10 +161,7 @@ begin
         ('gyms', 'website', 'text', false),
         ('gyms', 'led', 'boolean', false),
         ('gyms', 'state', 'text', true),
-        ('gyms', 'layout_id', 'integer', false),
-        ('gyms', 'angle', 'integer', false),
-        ('gyms', 'hold_sets', 'integer[]', false),
-        ('gyms', 'reported_at', 'timestamp with time zone', false),
+        ('gyms', 'boards', 'jsonb', true),
         ('gyms', 'updated_at', 'timestamp with time zone', true),
         ('gym_reports', 'id', 'bigint', true),
         ('gym_reports', 'gym_id', 'text', true),
@@ -131,15 +171,16 @@ begin
         ('gym_reports', 'angle', 'integer', true),
         ('gym_reports', 'hold_sets', 'integer[]', false),
         ('gym_reports', 'applied', 'boolean', true),
+        ('gym_reports', 'further', 'boolean', true),
         ('gym_reports', 'voided', 'boolean', true),
         ('gym_reports', 'created_at', 'timestamp with time zone', true),
         ('gym_flags', 'id', 'bigint', true),
         ('gym_flags', 'gym_id', 'text', true),
         ('gym_flags', 'device_id', 'uuid', true),
         ('gym_flags', 'user_id', 'uuid', false),
-        ('gym_flags', 'listed_layout_id', 'integer', true),
-        ('gym_flags', 'listed_angle', 'integer', true),
-        ('gym_flags', 'listed_hold_sets', 'integer[]', false),
+        ('gym_flags', 'listed_boards', 'jsonb', true),
+        ('gym_flags', 'about_layout_id', 'integer', false),
+        ('gym_flags', 'about_angle', 'integer', false),
         ('gym_flags', 'suggested_layout_id', 'integer', false),
         ('gym_flags', 'suggested_angle', 'integer', false),
         ('gym_flags', 'suggested_hold_sets', 'integer[]', false),
@@ -173,10 +214,10 @@ end $$;
 do $$
 declare g public.gyms; s public.gym_report_settings; n int;
 begin
-    -- A gym inserted with the required columns only is unconfirmed with no setup.
+    -- A gym inserted with the required columns only is unconfirmed with an empty list of boards.
     select * into g from public.gyms where id = 'gym-0001';
-    assert g.state = 'unconfirmed' and g.layout_id is null and g.angle is null and g.hold_sets is null
-       and g.address is null and g.website is null and g.led is null and g.reported_at is null
+    assert g.state = 'unconfirmed' and g.boards = '[]'::jsonb
+       and g.address is null and g.website is null and g.led is null
        and g.updated_at is not null,
         'FAIL: a gym inserted with the required columns only is not a plain unconfirmed gym';
 
@@ -198,35 +239,307 @@ begin
     raise notice 'PASS: column defaults; one settings row, open, and no second row possible';
 end $$;
 
--- State and setup checks. Each statement is one broken row and must be refused.
+-- The two helpers behind the row checks (KTD3). A check constraint passes on null, so each
+-- helper must answer true or false for ANY value: never null, and never an error, which would
+-- turn a refused row into a failed statement of another kind.
 do $$
-declare v_sql text;
+declare c record; v boolean; v_state text;
 begin
-    foreach v_sql in array array[
+    -- Lists that are valid.
+    for c in select * from (values
+        ('an empty list', '[]'),
+        ('one board, hold sets not known',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('one board with hold sets',
+         '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"}]'),
+        ('one board with an empty hold-set list',
+         '[{"layout_id": 4, "angle": 25, "hold_sets": [], "state": "reported"}]'),
+        ('twelve hold sets from 1 to 99',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 99], "state": "reported"}]'),
+        ('two board types in order',
+         '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"},
+           {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('one board type at both angles, 40 before 25 (a wall that tilts)',
+         '[{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 2, "angle": 25, "hold_sets": null, "state": "confirmed"}]'),
+        ('the keys of an entry in any order',
+         '[{"state": "confirmed", "hold_sets": null, "angle": 40, "layout_id": 7}]'),
+        ('every board and angle the app has',
+         '[{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 2, "angle": 25, "hold_sets": null, "state": "reported"},
+           {"layout_id": 3, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 3, "angle": 25, "hold_sets": null, "state": "reported"},
+           {"layout_id": 4, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+           {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 5, "angle": 25, "hold_sets": null, "state": "reported"},
+           {"layout_id": 6, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 7, "angle": 40, "hold_sets": null, "state": "reported"}]')
+    ) as t(what, boards) loop
+        v := public.gym_boards_are_valid(c.boards::jsonb);
+        assert v is true, format('FAIL: gym_boards_are_valid refused %s (%s)', c.what, v);
+    end loop;
+
+    -- Values that are not a valid list. Each is one valid board with ONE thing wrong, or not
+    -- a list at all. Every one must answer false: not null, and not an error.
+    for c in select * from (values
+        ('JSON null in place of the list', 'null'),
+        ('an object in place of the list', '{}'),
+        ('one board, not in a list', '{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}'),
+        ('a string in place of the list', '"boards"'),
+        ('a number in place of the list', '5'),
+        ('true in place of the list', 'true'),
+        ('an entry that is a number', '[5]'),
+        ('an entry that is a string', '["MoonBoard 2016"]'),
+        ('an entry that is null', '[null]'),
+        ('an entry that is a list', '[[]]'),
+        ('an entry that is a list of the four key names', '[["layout_id", "angle", "hold_sets", "state"]]'),
+        ('an entry with no keys', '[{}]'),
+        ('a valid entry followed by one that is not an object',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}, 5]'),
+        ('a layout that is text', '[{"layout_id": "5", "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout that is a fraction', '[{"layout_id": 5.5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout written as 5.0', '[{"layout_id": 5.0, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout that is null', '[{"layout_id": null, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout that is true', '[{"layout_id": true, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout past the integer range',
+         '[{"layout_id": 99999999999999999999, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout of 1e30', '[{"layout_id": 1e30, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a negative layout', '[{"layout_id": -5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a layout the app does not have', '[{"layout_id": 8, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle that is text', '[{"layout_id": 5, "angle": "40", "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle that is a fraction', '[{"layout_id": 5, "angle": 40.5, "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle written as 40.0', '[{"layout_id": 5, "angle": 40.0, "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle that is null', '[{"layout_id": 5, "angle": null, "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle past the integer range',
+         '[{"layout_id": 5, "angle": 3000000000, "hold_sets": null, "state": "confirmed"}]'),
+        ('an angle the board does not have', '[{"layout_id": 5, "angle": 30, "hold_sets": null, "state": "confirmed"}]'),
+        ('a Mini at 25', '[{"layout_id": 6, "angle": 25, "hold_sets": null, "state": "confirmed"}]'),
+        ('hold sets that are an object', '[{"layout_id": 5, "angle": 40, "hold_sets": {}, "state": "confirmed"}]'),
+        ('hold sets that are a number', '[{"layout_id": 5, "angle": 40, "hold_sets": 17, "state": "confirmed"}]'),
+        ('hold sets that are text', '[{"layout_id": 5, "angle": 40, "hold_sets": "17,18", "state": "confirmed"}]'),
+        ('hold sets that hold a string', '[{"layout_id": 5, "angle": 40, "hold_sets": [17, "18"], "state": "confirmed"}]'),
+        ('hold sets that hold null', '[{"layout_id": 5, "angle": 40, "hold_sets": [17, null], "state": "confirmed"}]'),
+        ('hold sets that hold a fraction', '[{"layout_id": 5, "angle": 40, "hold_sets": [17.5], "state": "confirmed"}]'),
+        ('hold sets that hold true', '[{"layout_id": 5, "angle": 40, "hold_sets": [true], "state": "confirmed"}]'),
+        ('nested hold sets', '[{"layout_id": 5, "angle": 40, "hold_sets": [[17, 18]], "state": "confirmed"}]'),
+        ('unsorted hold sets', '[{"layout_id": 5, "angle": 40, "hold_sets": [18, 17], "state": "confirmed"}]'),
+        ('a repeated hold set', '[{"layout_id": 5, "angle": 40, "hold_sets": [17, 17], "state": "confirmed"}]'),
+        ('a hold-set id of 0', '[{"layout_id": 5, "angle": 40, "hold_sets": [0, 17], "state": "confirmed"}]'),
+        ('a hold-set id of 100', '[{"layout_id": 5, "angle": 40, "hold_sets": [17, 100], "state": "confirmed"}]'),
+        ('a hold-set id past the integer range',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": [99999999999999999999], "state": "confirmed"}]'),
+        ('13 hold sets',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], "state": "confirmed"}]'),
+        ('an unknown key',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed", "board_name": "MoonBoard Masters 2019"}]'),
+        ('a key in the file''s spelling', '[{"layoutId": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('no layout_id', '[{"angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('no angle', '[{"layout_id": 5, "hold_sets": null, "state": "confirmed"}]'),
+        ('no hold_sets', '[{"layout_id": 5, "angle": 40, "state": "confirmed"}]'),
+        ('no state', '[{"layout_id": 5, "angle": 40, "hold_sets": null}]'),
+        ('a misspelt layout_id key', '[{"layout": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a misspelt angle key', '[{"layout_id": 5, "degrees": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('a misspelt hold_sets key', '[{"layout_id": 5, "angle": 40, "holdSets": null, "state": "confirmed"}]'),
+        ('a misspelt state key', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "status": "confirmed"}]'),
+        ('a status of unconfirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "unconfirmed"}]'),
+        ('a status of closed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "closed"}]'),
+        ('a status of Confirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "Confirmed"}]'),
+        ('a status that is null', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": null}]'),
+        ('a status that is a number', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": 1}]'),
+        ('a repeated board and angle',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 5, "angle": 40, "hold_sets": [17], "state": "reported"}]'),
+        ('boards out of order by layout',
+         '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"}]'),
+        ('one board type with 25 before 40',
+         '[{"layout_id": 2, "angle": 25, "hold_sets": null, "state": "confirmed"},
+           {"layout_id": 2, "angle": 40, "hold_sets": null, "state": "confirmed"}]')
+    ) as t(what, boards) loop
+        v := public.gym_boards_are_valid(c.boards::jsonb);
+        assert v is false, format('FAIL: gym_boards_are_valid answered %s for %s', coalesce(v::text, 'null'), c.what);
+        -- the other helper must stand the same junk, whatever it answers
+        foreach v_state in array array['unconfirmed', 'reported', 'confirmed', 'closed', 'verified', ''] loop
+            v := public.gym_state_fits_boards(v_state, c.boards::jsonb);
+            assert v is not null, format('FAIL: gym_state_fits_boards(%L, …) answered null for %s', v_state, c.what);
+        end loop;
+        v := public.gym_state_fits_boards(null, c.boards::jsonb);
+        assert v is false, format('FAIL: gym_state_fits_boards(null, …) answered %s for %s', coalesce(v::text, 'null'), c.what);
+    end loop;
+    v := public.gym_boards_are_valid(null);
+    assert v is false, 'FAIL: gym_boards_are_valid answered ' || coalesce(v::text, 'null') || ' for an SQL null';
+
+    -- A state and a list that agree (R4) …
+    for c in select * from (values
+        ('unconfirmed', '[]'),
+        ('closed', '[]'),
+        ('reported', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'),
+        ('reported', '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+                       {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'),
+        ('confirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('confirmed', '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+                        {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('confirmed', '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "confirmed"},
+                        {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]')
+    ) as t(state, boards) loop
+        v := public.gym_state_fits_boards(c.state, c.boards::jsonb);
+        assert v is true, format('FAIL: gym_state_fits_boards refused %s with %s (%s)', c.state, c.boards, v);
+    end loop;
+    -- … and ones that do not.
+    for c in select * from (values
+        ('unconfirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'),
+        ('closed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('reported', '[]'),
+        ('reported', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('reported', '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+                       {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('confirmed', '[]'),
+        ('confirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'),
+        ('confirmed', '[5]'),
+        ('confirmed', '[null]'),
+        ('confirmed', '["confirmed"]'),
+        ('verified', '[]'),
+        ('verified', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('', '[]'),
+        ('Confirmed', '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
+        ('unconfirmed', 'null'),
+        ('unconfirmed', '{}'),
+        ('closed', '""'),
+        ('reported', 'null'),
+        ('reported', '{"state": "reported"}'),
+        ('confirmed', '{"state": "confirmed"}'),
+        ('confirmed', '"confirmed"'),
+        ('confirmed', '5')
+    ) as t(state, boards) loop
+        v := public.gym_state_fits_boards(c.state, c.boards::jsonb);
+        assert v is false,
+            format('FAIL: gym_state_fits_boards answered %s for %s with %s', coalesce(v::text, 'null'), c.state, c.boards);
+    end loop;
+    assert public.gym_state_fits_boards('unconfirmed', null) is false
+       and public.gym_state_fits_boards('confirmed', null) is false
+       and public.gym_state_fits_boards(null, '[]'::jsonb) is false
+       and public.gym_state_fits_boards(null, null) is false,
+        'FAIL: gym_state_fits_boards answered something other than false for an SQL null';
+    raise notice 'PASS: the two helpers answer true for every valid list and agreeing state, and false, never null and never an error, for everything else';
+end $$;
+
+-- The row checks, as the service role: the role the owner's scripts write as, and one with no
+-- default grants in this harness, so this also proves the migration's grants on the helpers (a
+-- check runs with the writer's privileges). Each statement is one broken row, and must be
+-- refused by the named check.
+set role service_role;
+do $$
+declare c record; v_name text;
+begin
+    for c in select * from (values
         -- a state outside the four
-        $q$update public.gyms set state = 'verified' where id = 'gym-0050'$q$,
-        -- reported or confirmed without a layout or without an angle
-        $q$update public.gyms set state = 'reported' where id = 'gym-0050'$q$,
-        $q$update public.gyms set state = 'reported', layout_id = 5 where id = 'gym-0050'$q$,
-        $q$update public.gyms set state = 'confirmed', angle = 40 where id = 'gym-0050'$q$,
-        $q$update public.gyms set angle = null where id = 'gym-0901'$q$,
-        $q$update public.gyms set layout_id = null where id = 'gym-0903'$q$,
-        -- unconfirmed or closed with any part of a setup left
-        $q$update public.gyms set layout_id = 5 where id = 'gym-0050'$q$,
-        $q$update public.gyms set angle = 40 where id = 'gym-0050'$q$,
-        $q$update public.gyms set hold_sets = '{17}' where id = 'gym-0050'$q$,
-        $q$update public.gyms set state = 'closed' where id = 'gym-0901'$q$,
-        $q$update public.gyms set state = 'unconfirmed' where id = 'gym-0903'$q$,
-        $q$update public.gyms set state = 'unconfirmed', layout_id = null, angle = null where id = 'gym-0903'$q$,
-        $q$update public.gyms set hold_sets = '{17}' where id = 'gym-0902'$q$
-    ] loop
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'verified' where id = 'gym-0050'$q$),
+        -- R4: reported or confirmed with no board
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'reported' where id = 'gym-0050'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'confirmed' where id = 'gym-0050'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set boards = '[]' where id = 'gym-0901'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set boards = '[]' where id = 'gym-0903'$q$),
+        -- R4: confirmed with no confirmed board
+        ('gyms_state_fits_boards',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'
+            where id = 'gym-0050'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'confirmed' where id = 'gym-0903'$q$),
+        -- R4: reported with a confirmed board
+        ('gyms_state_fits_boards',
+         $q$update public.gyms set state = 'reported',
+                boards = '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+                           {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+            where id = 'gym-0050'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'reported' where id = 'gym-0901'$q$),
+        -- R4: unconfirmed or closed with a board
+        ('gyms_state_fits_boards',
+         $q$update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'
+            where id = 'gym-0050'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'closed' where id = 'gym-0901'$q$),
+        ('gyms_state_fits_boards', $q$update public.gyms set state = 'unconfirmed' where id = 'gym-0903'$q$),
+        ('gyms_state_fits_boards',
+         $q$update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+            where id = 'gym-0902'$q$),
+        -- R3: the same board and angle twice
+        ('gyms_boards_valid',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+                           {"layout_id": 5, "angle": 40, "hold_sets": [17], "state": "reported"}]'
+            where id = 'gym-0050'$q$),
+        -- KTD2: out of order, by layout and by angle
+        ('gyms_boards_valid',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+                           {"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"}]'
+            where id = 'gym-0050'$q$),
+        ('gyms_boards_valid',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 2, "angle": 25, "hold_sets": null, "state": "confirmed"},
+                           {"layout_id": 2, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+            where id = 'gym-0050'$q$),
+        -- a board the app does not have at that angle
+        ('gyms_boards_valid',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 6, "angle": 25, "hold_sets": null, "state": "confirmed"}]'
+            where id = 'gym-0050'$q$),
+        -- an entry with a key too many, and hold sets out of order
+        ('gyms_boards_valid',
+         $q$update public.gyms set state = 'confirmed',
+                boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed", "photo": "wall.jpg"}]'
+            where id = 'gym-0050'$q$),
+        ('gyms_boards_valid',
+         $q$update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": [18, 17], "state": "confirmed"}]'
+            where id = 'gym-0901'$q$),
+        -- not a list
+        ('gyms_boards_valid', $q$update public.gyms set boards = 'null' where id = 'gym-0050'$q$),
+        ('gyms_boards_valid', $q$update public.gyms set boards = '{}' where id = 'gym-0050'$q$),
+        ('gyms_boards_valid',
+         $q$insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, boards)
+            values ('gym-9100', 'broken', 'sweden', 'umea', 'Broken', 'Sweden', 'Umeå', 1, 1, '"none"')$q$)
+    ) as t(check_name, sql) loop
         begin
-            execute v_sql;
-            raise exception 'FAIL: a broken gym row was accepted: %', v_sql;
-        exception when check_violation then null;
+            execute c.sql;
+            raise exception 'FAIL: a broken gym row was accepted: %', c.sql;
+        exception when check_violation then
+            get stacked diagnostics v_name = constraint_name;
+            assert v_name = c.check_name,
+                format('FAIL: refused by %s, expected %s: %s', v_name, c.check_name, c.sql);
         end;
     end loop;
-    raise notice 'PASS: state is one of four; a listed gym has a layout and an angle; an unlisted gym has no setup at all';
+
+    -- An SQL null in place of the list is refused by the column itself.
+    begin
+        update public.gyms set boards = null where id = 'gym-0050';
+        raise exception 'FAIL: a gym with a null list of boards was accepted';
+    exception when not_null_violation then null;
+    end;
+
+    -- And a valid gym with two boards is written: two board types, then one type at both angles.
+    update public.gyms set state = 'confirmed',
+        boards = '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"},
+                   {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+    where id = 'gym-0050';
+    assert (select jsonb_array_length(boards) = 2 and state = 'confirmed' from public.gyms where id = 'gym-0050'),
+        'FAIL: a valid gym with two boards was not written';
+    update public.gyms set state = 'reported',
+        boards = '[{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "reported"},
+                   {"layout_id": 2, "angle": 25, "hold_sets": [], "state": "reported"}]'
+    where id = 'gym-0050';
+    update public.gyms set state = 'unconfirmed', boards = '[]' where id = 'gym-0050';
+    raise notice 'PASS: the row checks keep the list valid and the state in agreement with it, for the service role; a valid two-board gym is written';
+end $$;
+reset role;
+
+-- Exactly two checks on gyms, and they are the two above.
+do $$
+begin
+    assert (select array_agg(conname::text order by conname) from pg_constraint
+            where conrelid = 'public.gyms'::regclass and contype = 'c')
+           = array['gyms_boards_valid', 'gyms_state_fits_boards'],
+        'FAIL: the check constraints on gyms are not exactly gyms_boards_valid and gyms_state_fits_boards';
+    raise notice 'PASS: gyms has exactly its two checks';
 end $$;
 
 -- The moves the owner makes are all allowed by the checks, and updated_at follows each one.
@@ -234,10 +547,20 @@ do $$
 declare t0 timestamptz; t1 timestamptz;
 begin
     select updated_at into t0 from public.gyms where id = 'gym-0051';
-    update public.gyms set state = 'confirmed', layout_id = 4, angle = 25, hold_sets = '{11,12}' where id = 'gym-0051';
+    update public.gyms set state = 'confirmed',
+        boards = '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "confirmed"}]'
+    where id = 'gym-0051';
     select updated_at into t1 from public.gyms where id = 'gym-0051';
     assert t1 > t0, 'FAIL: updated_at did not move on an update';
-    update public.gyms set state = 'closed', layout_id = null, angle = null, hold_sets = null where id = 'gym-0051';
+    -- a further board next to it, then that one confirmed too, then the first removed (AE11)
+    update public.gyms set
+        boards = '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "confirmed"},
+                   {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'
+    where id = 'gym-0051';
+    update public.gyms set state = 'reported',
+        boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'
+    where id = 'gym-0051';
+    update public.gyms set state = 'closed', boards = '[]' where id = 'gym-0051';
     update public.gyms set state = 'unconfirmed' where id = 'gym-0051';
     -- updated_at is the server's: a value a writer sends is replaced.
     update public.gyms set name = 'Gym 51', updated_at = '2001-01-01' where id = 'gym-0051';
@@ -246,34 +569,96 @@ begin
     raise notice 'PASS: confirm, close and reopen pass the checks; updated_at is stamped by the server';
 end $$;
 
--- The log's own rules: one live row per gym and device, any number of voided ones; one flag
--- per gym and device; both logs point at a real gym and keep it from being deleted.
+-- The log's own rules: one live row per gym, device and board, any number of voided ones (R12);
+-- a row marked `further` is an applied one; one flag per gym and device, with a list as its
+-- snapshot and a whole pair or none as the board it is about; both logs point at a real gym
+-- and keep it from being deleted.
 do $$
-declare d constant uuid := '00000000-0000-4000-8000-00000000f001';
+declare
+    d constant uuid := '00000000-0000-4000-8000-00000000f001';
+    v_name text;
+    one_board constant jsonb := '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]';
 begin
     insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 5, 40, false);
     begin
-        insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 3, 40, false);
-        raise exception 'FAIL: two live reports for one gym and device';
-    exception when unique_violation then null;
+        insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 5, 40, true);
+        raise exception 'FAIL: two live reports of one board for one gym and device';
+    exception when unique_violation then
+        get stacked diagnostics v_name = constraint_name;
+        assert v_name = 'gym_reports_live_gym_device_board_key', 'FAIL: unexpected constraint ' || v_name;
     end;
-    update public.gym_reports set voided = true where gym_id = 'gym-0052' and device_id = d;
+    -- another board type, and the same type at the other angle, are other boards
     insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 3, 40, false);
+    insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 5, 25, false);
+    -- a voided row frees its board, and voided rows stack
     update public.gym_reports set voided = true where gym_id = 'gym-0052' and device_id = d;
-    insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 2, 40, false);
+    insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 5, 40, false);
+    update public.gym_reports set voided = true where gym_id = 'gym-0052' and device_id = d;
+    insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-0052', d, 5, 40, false);
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0052' and device_id = d) = 5,
+        'FAIL: expected five rows, four of them voided';
+    -- the old index, over gym and device alone, is gone
+    assert to_regclass('public.gym_reports_live_gym_device_key') is null,
+        'FAIL: the one-report-per-gym index is still there';
 
-    insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle) values ('gym-0052', d, 5, 40);
+    -- `further` starts false, and a row that did not apply cannot carry it
+    assert (select bool_and(not further) from public.gym_reports where gym_id = 'gym-0052'),
+        'FAIL: further does not default to false';
     begin
-        insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle) values ('gym-0052', d, 5, 40);
+        insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied, further)
+        values ('gym-0052', gen_random_uuid(), 4, 40, false, true);
+        raise exception 'FAIL: a report that did not apply was stored as a further board';
+    exception when check_violation then null;
+    end;
+
+    insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', d, one_board);
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', d, one_board);
         raise exception 'FAIL: two flags for one gym and device';
     exception when unique_violation then null;
     end;
     update public.gym_flags set resolved = true where gym_id = 'gym-0052' and device_id = d;
     begin
-        insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle) values ('gym-0052', d, 5, 40);
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', d, one_board);
         raise exception 'FAIL: a resolved flag let the same device flag the gym again';
     exception when unique_violation then null;
     end;
+    -- the snapshot is a list (its shape is all the check looks at, KTD11) …
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', gen_random_uuid(), '{}');
+        raise exception 'FAIL: a flag whose snapshot is not a list was stored';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', gen_random_uuid(), 'null');
+        raise exception 'FAIL: a flag whose snapshot is JSON null was stored';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-0052', gen_random_uuid(), null);
+        raise exception 'FAIL: a flag with no snapshot was stored';
+    exception when not_null_violation then null;
+    end;
+    -- … and "about" is a board and an angle, or neither
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards, about_layout_id)
+        values ('gym-0052', gen_random_uuid(), one_board, 5);
+        raise exception 'FAIL: a flag about a board with no angle was stored';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.gym_flags (gym_id, device_id, listed_boards, about_angle)
+        values ('gym-0052', gen_random_uuid(), one_board, 40);
+        raise exception 'FAIL: a flag about an angle with no board was stored';
+    exception when check_violation then null;
+    end;
+    -- a snapshot that today's rules would refuse can still be resolved: the row's check does not
+    -- look inside the list
+    insert into public.gym_flags (gym_id, device_id, listed_boards, about_layout_id, about_angle)
+    values ('gym-0052', '00000000-0000-4000-8000-00000000f002',
+            '[{"layout_id": 99, "angle": 10, "hold_sets": null, "state": "confirmed"}]', 5, 40);
+    update public.gym_flags set resolved = true
+    where gym_id = 'gym-0052' and device_id = '00000000-0000-4000-8000-00000000f002';
 
     begin
         insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied) values ('gym-nope', d, 5, 40, false);
@@ -281,7 +666,7 @@ begin
     exception when foreign_key_violation then null;
     end;
     begin
-        insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle) values ('gym-nope', d, 5, 40);
+        insert into public.gym_flags (gym_id, device_id, listed_boards) values ('gym-nope', d, one_board);
         raise exception 'FAIL: a flag for a gym that does not exist';
     exception when foreign_key_violation then null;
     end;
@@ -294,7 +679,19 @@ begin
     -- Leave no trace: later sections count rows.
     delete from public.gym_reports where gym_id = 'gym-0052';
     delete from public.gym_flags where gym_id = 'gym-0052';
-    raise notice 'PASS: one live report and one flag per gym and device; voided reports stack; logs reference a gym and pin it';
+    raise notice 'PASS: one live report per gym, device and board and one flag per gym and device; voided reports stack; a further row is an applied one; logs reference a gym and pin it';
+end $$;
+
+-- The indexes the functions count on are the ones the contract names.
+do $$
+begin
+    assert (select indexdef from pg_indexes where schemaname = 'public' and indexname = 'gym_reports_live_gym_device_board_key')
+           ~ 'UNIQUE INDEX .* \(gym_id, device_id, layout_id, angle\) WHERE \(NOT voided\)',
+        'FAIL: the live-row index is not unique over gym, device, board and angle where not voided';
+    assert (select indexdef from pg_indexes where schemaname = 'public' and indexname = 'gym_reports_further_created_idx')
+           ~ '\(created_at\) WHERE further',
+        'FAIL: there is no index over the further rows by time';
+    raise notice 'PASS: the unique index over live rows is by gym, device, board and angle; the further rows have their index';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -316,11 +713,14 @@ begin
         assert n = v_total - 1, format('FAIL: %s reads %s gyms, expected all %s but the closed one', r, n, v_total);
         -- every column is readable: this is the public list
         perform id, slug, country_slug, city_slug, name, country, city, lat, lng, address, website, led,
-                state, layout_id, angle, hold_sets, reported_at, updated_at
+                state, boards, updated_at
         from public.gyms where id = 'gym-0901';
+        assert (select boards from public.gyms where id = 'gym-0903')
+               = '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]'::jsonb,
+            format('FAIL: %s does not read the boards of a gym', r);
         reset role;
     end loop;
-    raise notice 'PASS: anon and authenticated read unconfirmed, reported and confirmed gyms and no closed gym';
+    raise notice 'PASS: anon and authenticated read unconfirmed, reported and confirmed gyms with their boards, and no closed gym';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -336,7 +736,12 @@ begin
             $q$insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng)
                values ('gym-9001', 'forged', 'sweden', 'umea', 'Forged', 'Sweden', 'Umeå', 1, 1)$q$,
             $q$update public.gyms set name = 'Hacked' where id = 'gym-0001'$q$,
-            $q$update public.gyms set state = 'confirmed', layout_id = 5, angle = 40 where id = 'gym-0001'$q$,
+            $q$update public.gyms set state = 'confirmed',
+                   boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+               where id = 'gym-0001'$q$,
+            $q$update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": [17, 18], "state": "confirmed"}]'
+               where id = 'gym-0901'$q$,
+            $q$update public.gyms set boards = boards where id = 'gym-0901'$q$,
             $q$update public.gyms set state = 'unconfirmed' where id = 'gym-0902'$q$,
             $q$delete from public.gyms where id = 'gym-0001'$q$,
             $q$truncate public.gyms cascade$q$,
@@ -347,8 +752,8 @@ begin
                values ('gym-0001', gen_random_uuid(), 5, 40, true)$q$,
             $q$update public.gym_reports set voided = true$q$,
             $q$delete from public.gym_reports$q$,
-            $q$insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle)
-               values ('gym-0901', gen_random_uuid(), 5, 40)$q$,
+            $q$insert into public.gym_flags (gym_id, device_id, listed_boards)
+               values ('gym-0901', gen_random_uuid(), '[]')$q$,
             $q$update public.gym_flags set resolved = true$q$,
             $q$delete from public.gym_flags$q$,
             $q$insert into public.gym_report_settings (id) values (true)$q$,
@@ -373,8 +778,10 @@ begin
     assert (select name from public.gyms where id = 'gym-0001') = 'Gym 1'
        and (select state from public.gyms where id = 'gym-0001') = 'unconfirmed'
        and (select state from public.gyms where id = 'gym-0902') = 'closed'
+       and (select boards from public.gyms where id = 'gym-0901')
+           = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'::jsonb
        and not exists (select 1 from public.gyms where id = 'gym-9001')
-       and (select count(*) from public.gyms) = 72
+       and (select count(*) from public.gyms) = 132
        and (select count(*) from public.gym_reports) = 0
        and (select count(*) from public.gym_flags) = 0
        and (select reports_open and flags_open from public.gym_report_settings),
@@ -437,7 +844,7 @@ declare f text;
 begin
     foreach f in array array[
         'public.report_gym_setup(text, uuid, int, int, int[])',
-        'public.flag_gym_setup(text, uuid, int, int, int[], text)'
+        'public.flag_gym_setup(text, uuid, int, int, int[], text, int, int)'
     ] loop
         assert not has_function_privilege('public', f, 'execute'), 'FAIL: PUBLIC can execute ' || f;
         assert has_function_privilege('anon', f, 'execute'), 'FAIL: anon cannot execute ' || f;
@@ -449,17 +856,36 @@ begin
             'FAIL: ' || f || ' is not a volatile SECURITY DEFINER function returning jsonb with search_path = ''''';
     end loop;
 
-    -- The validation helper is for the two functions only.
-    assert not has_function_privilege('public', 'public.gym_setup_is_valid(int, int, int[])', 'execute')
-       and not has_function_privilege('anon', 'public.gym_setup_is_valid(int, int, int[])', 'execute')
-       and not has_function_privilege('authenticated', 'public.gym_setup_is_valid(int, int, int[])', 'execute'),
-        'FAIL: a client role can execute the validation helper';
+    -- The three validation helpers are for the two functions and the row checks only: no client
+    -- role may call them. The service role must be able to, because a check runs with the
+    -- privileges of the role that writes the row, and the owner's scripts write as that role.
+    foreach f in array array[
+        'public.gym_setup_is_valid(int, int, int[])',
+        'public.gym_boards_are_valid(jsonb)',
+        'public.gym_state_fits_boards(text, jsonb)'
+    ] loop
+        assert not has_function_privilege('public', f, 'execute')
+           and not has_function_privilege('anon', f, 'execute')
+           and not has_function_privilege('authenticated', f, 'execute'),
+            'FAIL: a client role can execute the validation helper ' || f;
+        assert has_function_privilege('service_role', f, 'execute'),
+            'FAIL: the service role cannot execute ' || f || ', so its writes to gyms would fail on the row checks';
+        -- immutable, as a check needs; not strict (a strict function answers null for null);
+        -- and with the caller's rights and a pinned search path
+        assert (select p.provolatile = 'i' and not p.proisstrict and not p.prosecdef
+                       and p.proconfig = array['search_path=""'] and p.prorettype = 'boolean'::regtype
+                from pg_proc p where p.oid = f::regprocedure),
+            'FAIL: ' || f || ' is not an immutable, non-strict boolean function with search_path = ''''';
+    end loop;
 
-    -- Nothing else of this migration is callable: exactly these three functions exist.
-    assert (select count(*) from pg_proc
-            where pronamespace = 'public'::regnamespace and proname ~ '^(report_gym|flag_gym|gym_)') = 3,
-        'FAIL: unexpected gym functions (an overload would make the API call ambiguous)';
-    raise notice 'PASS: PUBLIC cannot execute either function, anon and authenticated can; the helper is private; no overloads';
+    -- Nothing else of this migration is callable: exactly these five functions exist, and each
+    -- name has one signature. A second one would make the API call ambiguous, and a constraint
+    -- would go on using the old one.
+    assert (select array_agg(proname::text order by proname) from pg_proc
+            where pronamespace = 'public'::regnamespace and proname ~ '^(report_gym|flag_gym|gym_)')
+           = array['flag_gym_setup', 'gym_boards_are_valid', 'gym_setup_is_valid', 'gym_state_fits_boards', 'report_gym_setup'],
+        'FAIL: the gym functions are not exactly the five of the contract, each with one signature';
+    raise notice 'PASS: PUBLIC cannot execute either function, anon and authenticated can; the three helpers are private to the service role; five functions, one signature each';
 end $$;
 
 -- The same, by doing it: a role with no grants of its own has only what PUBLIC has.
@@ -484,16 +910,35 @@ begin
     end;
     reset role;
 
-    set local role anon;
-    begin
-        perform public.gym_setup_is_valid(5, 40, null);
-        raise exception 'FAIL: anon executed the validation helper';
-    exception when insufficient_privilege then null;
-    end;
+    foreach v_msg in array array['gym_no_grants', 'anon', 'authenticated'] loop
+        execute format('set local role %I', v_msg);
+        begin
+            perform public.gym_setup_is_valid(5, 40, null);
+            raise exception 'FAIL: % executed gym_setup_is_valid', v_msg;
+        exception when insufficient_privilege then null;
+        end;
+        begin
+            perform public.gym_boards_are_valid('[]'::jsonb);
+            raise exception 'FAIL: % executed gym_boards_are_valid', v_msg;
+        exception when insufficient_privilege then null;
+        end;
+        begin
+            perform public.gym_state_fits_boards('unconfirmed', '[]'::jsonb);
+            raise exception 'FAIL: % executed gym_state_fits_boards', v_msg;
+        exception when insufficient_privilege then null;
+        end;
+        reset role;
+    end loop;
+
+    set local role service_role;
+    assert public.gym_setup_is_valid(5, 40, null)
+       and public.gym_boards_are_valid('[]'::jsonb)
+       and public.gym_state_fits_boards('unconfirmed', '[]'::jsonb),
+        'FAIL: the service role does not get an answer from the three helpers';
     reset role;
     assert (select count(*) from public.gym_reports) = 0 and (select count(*) from public.gym_flags) = 0,
         'FAIL: a refused call wrote a row';
-    raise notice 'PASS: a role with only PUBLIC''s rights is refused both functions; anon is refused the helper';
+    raise notice 'PASS: a role with only PUBLIC''s rights is refused both functions; every client role is refused the three helpers; the service role runs them';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -501,9 +946,10 @@ end $$;
 -- Devices in this section: …0001 and …0002 report gym-0001; …0003 tries the listed, closed and
 -- unknown gyms.
 
--- A signed-out report on an unconfirmed gym applies: the answer carries the gym's new setup,
--- the gym is reported with that layout and angle and a report time, and the log has one row
--- with applied true. Hold sets sent as null stay null (not known).
+-- Covers AE1. A signed-out report on a gym with no board applies: the answer carries the gym's
+-- state and its list, the gym is reported with that one board as reported, and the log has one
+-- row with applied true that is not a further board and names no account. Hold sets sent as
+-- null stay null (not known).
 do $$
 declare
     d1 constant uuid := '00000000-0000-4000-8000-000000000001';
@@ -513,12 +959,13 @@ begin
     set local role anon;
     v := public.report_gym_setup('gym-0001', d1, 5, 40, null);
     reset role;
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 5, "angle": 40, "hold_sets": null}'::jsonb,
-        'FAIL: a first report did not answer applied with the setup: ' || v::text;
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (AE1) a first report did not answer applied with the gym''s list: ' || v::text;
     select * into g1 from public.gyms where id = 'gym-0001';
-    assert g1.state = 'reported' and g1.layout_id = 5 and g1.angle = 40 and g1.hold_sets is null,
-        'FAIL: the gym is not reported with the sent layout and angle and null hold sets';
-    assert g1.reported_at = now(), 'FAIL: the gym has no report time';
+    assert g1.state = 'reported'
+       and g1.boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'::jsonb,
+        'FAIL: (AE1) the gym is not reported with the one board, as reported and with hold sets not known';
     assert g1.updated_at > g0.updated_at, 'FAIL: the gym''s updated_at did not move';
     assert (g1.id, g1.slug, g1.country_slug, g1.city_slug, g1.name, g1.country, g1.city, g1.lat, g1.lng,
             g1.address, g1.website, g1.led)
@@ -530,19 +977,22 @@ begin
     assert n = 1, 'FAIL: expected one log row, got ' || n;
     select * into l from public.gym_reports;
     assert l.gym_id = 'gym-0001' and l.device_id = d1 and l.user_id is null and l.layout_id = 5
-       and l.angle = 40 and l.hold_sets is null and l.applied and not l.voided and l.created_at = now(),
-        'FAIL: the log row does not record the applied report';
-    raise notice 'PASS: a signed-out report on an unconfirmed gym applies, with null hold sets left null and one applied log row';
+       and l.angle = 40 and l.hold_sets is null and l.applied and not l.further and not l.voided
+       and l.created_at = now(),
+        'FAIL: (AE1) the log row does not record the applied report, not further and with no account';
+    raise notice 'PASS: (AE1) a signed-out report on a gym with no board applies: one reported board, one applied log row that is not further';
 end $$;
 
--- The reported gym is what everyone now reads.
+-- The reported board is what everyone now reads.
 do $$
 begin
     set local role anon;
-    assert (select state = 'reported' and layout_id = 5 and angle = 40 from public.gyms where id = 'gym-0001'),
-        'FAIL: anon does not read the reported setup';
+    assert (select state = 'reported'
+                   and boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'::jsonb
+            from public.gyms where id = 'gym-0001'),
+        'FAIL: anon does not read the reported board';
     reset role;
-    raise notice 'PASS: the reported setup is in the public read at once';
+    raise notice 'PASS: the reported board is in the public read at once';
 end $$;
 
 -- Hold sets sent as [18, 17, 17] are stored as [17, 18], in the gym and in the log. An empty
@@ -555,26 +1005,30 @@ begin
     set local role anon;
     v := public.report_gym_setup('gym-0002', d1, 5, 25, array[18, 17, 17]);
     reset role;
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 5, "angle": 25, "hold_sets": [17, 18]}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 25, "hold_sets": [17, 18], "state": "reported"}]}'::jsonb,
         'FAIL: hold sets [18,17,17] did not come back as [17,18]: ' || v::text;
-    assert (select hold_sets from public.gyms where id = 'gym-0002') = array[17, 18],
-        'FAIL: the gym''s hold sets are not stored sorted and without duplicates';
+    assert (select boards -> 0 -> 'hold_sets' from public.gyms where id = 'gym-0002') = '[17, 18]'::jsonb,
+        'FAIL: the board''s hold sets are not stored sorted and without duplicates';
     assert (select hold_sets from public.gym_reports where gym_id = 'gym-0002') = array[17, 18],
         'FAIL: the log''s hold sets are not stored sorted and without duplicates';
 
     set local role anon;
     v := public.report_gym_setup('gym-0004', d1, 7, 40, '{}');
     reset role;
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 7, "angle": 40, "hold_sets": null}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 7, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
         'FAIL: an empty hold-set list was not taken as not known: ' || v::text;
-    assert (select hold_sets is null from public.gyms where id = 'gym-0004')
+    assert (select boards -> 0 -> 'hold_sets' = 'null'::jsonb from public.gyms where id = 'gym-0004')
        and (select hold_sets is null from public.gym_reports where gym_id = 'gym-0004'),
         'FAIL: an empty hold-set list was stored as a list';
     raise notice 'PASS: hold sets are stored sorted and de-duplicated; an empty list is stored as not known';
 end $$;
 
--- A second device with a different setup: "already_known" with the FIRST setup, the gym
--- unchanged, and a second log row with applied false that keeps what the second device sent.
+-- First report wins. A second device with the same board type at another angle and with hold
+-- sets: "already_known" with the gym's list, the gym unchanged, and a second log row with
+-- applied false that keeps what the second device sent. A second device with ANOTHER board
+-- type, signed out, changes nothing either and leaves no row at all (see (N)).
 do $$
 declare
     d1 constant uuid := '00000000-0000-4000-8000-000000000001';
@@ -583,23 +1037,37 @@ declare
 begin
     select * into g0 from public.gyms where id = 'gym-0001';
     set local role anon;
-    v := public.report_gym_setup('gym-0001', d2, 3, 25, array[6, 5]);
+    v := public.report_gym_setup('gym-0001', d2, 5, 25, array[18, 17]);
     reset role;
-    assert v = '{"result": "already_known", "state": "reported", "layout_id": 5, "angle": 40, "hold_sets": null}'::jsonb,
-        'FAIL: a second device did not get already_known with the first setup: ' || v::text;
+    assert v = '{"result": "already_known", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: a second device did not get already_known with the gym''s list: ' || v::text;
     select * into g1 from public.gyms where id = 'gym-0001';
     assert g1 is not distinct from g0, 'FAIL: a second report changed the gym (first report must win)';
     select count(*) into n from public.gym_reports where gym_id = 'gym-0001';
     assert n = 2, 'FAIL: expected two log rows for the gym, got ' || n;
     select * into l from public.gym_reports where gym_id = 'gym-0001' and device_id = d2;
-    assert not l.applied and not l.voided and l.layout_id = 3 and l.angle = 25 and l.hold_sets = array[5, 6],
+    assert not l.applied and not l.further and not l.voided and l.layout_id = 5 and l.angle = 25
+       and l.hold_sets = array[17, 18],
         'FAIL: the losing report is not logged as unapplied with what it sent';
     assert (select applied from public.gym_reports where gym_id = 'gym-0001' and device_id = d1),
         'FAIL: the first report''s log row lost its applied mark';
-    raise notice 'PASS: a second device gets already_known with the first setup; the gym is unchanged; its row is logged unapplied';
+
+    set local role anon;
+    v := public.report_gym_setup('gym-0001', d2, 3, 25, array[6, 5]);
+    reset role;
+    assert v = '{"result": "sign_in_needed", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: a signed-out report of another board type on a gym that lists one: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0001') is not distinct from g0,
+        'FAIL: a signed-out report of another board type changed the gym';
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0001') = 2,
+        'FAIL: a signed-out report of another board type left a log row';
+    raise notice 'PASS: a second device gets already_known with the gym''s list; the gym is unchanged; its row is logged unapplied';
 end $$;
 
--- The same device reporting the same gym again, whatever it sends: "already_sent", no row.
+-- One device reports one board of a gym once (R12): the same board again is "already_sent" and
+-- adds no row. Another board of the same gym is another report, answered on its own terms.
 do $$
 declare
     d1 constant uuid := '00000000-0000-4000-8000-000000000001';
@@ -611,19 +1079,28 @@ begin
     set local role anon;
     v := public.report_gym_setup('gym-0001', d1, 5, 40, null);
     assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: the same report again: ' || v::text;
-    v := public.report_gym_setup('gym-0001', d1, 2, 25, array[2]);
-    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: the same device with another setup: ' || v::text;
-    v := public.report_gym_setup('gym-0001', d2, 5, 40, null);
+    v := public.report_gym_setup('gym-0001', d1, 5, 40, array[17]);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: the same board again with other hold sets: ' || v::text;
+    v := public.report_gym_setup('gym-0001', d2, 5, 25, null);
     assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: the losing device again: ' || v::text;
     reset role;
     assert (select count(*) from public.gym_reports) = n0, 'FAIL: an already_sent report added a log row';
+
+    -- the first device with the listed type at the OTHER angle: a board it has not sent
+    set local role anon;
+    v := public.report_gym_setup('gym-0001', d1, 5, 25, null);
+    assert v ->> 'result' = 'already_known', 'FAIL: another board from a device that has reported the gym: ' || v::text;
+    v := public.report_gym_setup('gym-0001', d1, 5, 25, null);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: that board again: ' || v::text;
+    reset role;
+    assert (select count(*) from public.gym_reports) = n0 + 1, 'FAIL: expected exactly one more log row';
     assert (select g from public.gyms g where id = 'gym-0001') is not distinct from g0,
-        'FAIL: an already_sent report changed the gym';
-    raise notice 'PASS: one device reports one gym once: again is already_sent and adds no row';
+        'FAIL: a repeated report changed the gym';
+    raise notice 'PASS: one device reports one board of a gym once: again is already_sent and adds no row';
 end $$;
 
--- A report on a confirmed gym and on a reported gym leaves it unchanged, also when it sends
--- the very setup that is listed.
+-- A report of a board type the gym lists leaves a confirmed gym and a reported gym unchanged:
+-- at another angle (R10), and with other hold sets (R11). Signed out here; (N) does both signed in.
 do $$
 declare
     d3 constant uuid := '00000000-0000-4000-8000-000000000003';
@@ -633,21 +1110,23 @@ begin
     select * into r0 from public.gyms where id = 'gym-0903';
     select count(*) into n0 from public.gym_reports;
     set local role anon;
-    v := public.report_gym_setup('gym-0901', d3, 2, 40, array[2, 3]);
-    assert v = '{"result": "already_known", "state": "confirmed", "layout_id": 5, "angle": 40, "hold_sets": null}'::jsonb,
+    v := public.report_gym_setup('gym-0901', d3, 5, 25, array[17, 18]);
+    assert v = '{"result": "already_known", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
         'FAIL: a report on a confirmed gym: ' || v::text;
-    v := public.report_gym_setup('gym-0903', d3, 3, 25, array[5, 6]);
-    assert v = '{"result": "already_known", "state": "reported", "layout_id": 3, "angle": 25, "hold_sets": [5, 6]}'::jsonb,
+    v := public.report_gym_setup('gym-0903', d3, 3, 25, array[5, 6, 7]);
+    assert v = '{"result": "already_known", "state": "reported",
+                 "boards": [{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]}'::jsonb,
         'FAIL: a report on a reported gym: ' || v::text;
     reset role;
     assert (select g from public.gyms g where id = 'gym-0901') is not distinct from c0,
         'FAIL: a report changed a confirmed gym';
     assert (select g from public.gyms g where id = 'gym-0903') is not distinct from r0,
         'FAIL: a report changed a reported gym';
-    assert (select count(*) from public.gym_reports where device_id = d3 and not applied) = 2
+    assert (select count(*) from public.gym_reports where device_id = d3 and not applied and not further) = 2
        and (select count(*) from public.gym_reports) = n0 + 2,
         'FAIL: reports on listed gyms are not logged as two unapplied rows';
-    raise notice 'PASS: a report never changes a confirmed or a reported gym; it is logged unapplied';
+    raise notice 'PASS: a report of a listed board type never changes a confirmed or a reported gym; it is logged unapplied';
 end $$;
 
 -- A closed gym and an id that does not exist: "unknown_gym", no row, and the closed gym stays
@@ -687,7 +1166,8 @@ begin
     from json_to_record('{"p_gym_id": "gym-0006", "p_device_id": "00000000-0000-4000-8000-000000000005",
                           "p_layout_id": 3, "p_angle": 25, "p_hold_sets": [7, 5, 5]}')
          as b(p_gym_id text, p_device_id uuid, p_layout_id int, p_angle int, p_hold_sets int[]);
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 3, "angle": 25, "hold_sets": [5, 7]}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 3, "angle": 25, "hold_sets": [5, 7], "state": "reported"}]}'::jsonb,
         'FAIL: a report from a JSON body: ' || v::text;
 
     select public.report_gym_setup(p_gym_id := b.p_gym_id, p_device_id := b.p_device_id,
@@ -696,11 +1176,13 @@ begin
     from json_to_record('{"p_gym_id": "gym-0007", "p_device_id": "00000000-0000-4000-8000-000000000005",
                           "p_layout_id": 6, "p_angle": 40, "p_hold_sets": null}')
          as b(p_gym_id text, p_device_id uuid, p_layout_id int, p_angle int, p_hold_sets int[]);
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 6, "angle": 40, "hold_sets": null}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 6, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
         'FAIL: a report with JSON null hold sets: ' || v::text;
 
     v := public.report_gym_setup(p_angle := 40, p_layout_id := 2, p_device_id := d, p_gym_id := 'gym-0008');
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 2, "angle": 40, "hold_sets": null}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
         'FAIL: a report with the hold sets left out: ' || v::text;
 
     v := public.flag_gym_setup(p_gym_id := 'gym-0006', p_device_id := d);
@@ -708,16 +1190,24 @@ begin
     v := public.flag_gym_setup(p_note := 'only a note', p_device_id := d, p_gym_id := 'gym-0007');
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag with only a note: ' || v::text;
     select public.flag_gym_setup(p_gym_id := b.p_gym_id, p_device_id := b.p_device_id, p_layout_id := b.p_layout_id,
-               p_angle := b.p_angle, p_hold_sets := b.p_hold_sets, p_note := b.p_note)
+               p_angle := b.p_angle, p_hold_sets := b.p_hold_sets, p_note := b.p_note,
+               p_about_layout_id := b.p_about_layout_id, p_about_angle := b.p_about_angle)
     into v
     from json_to_record('{"p_gym_id": "gym-0008", "p_device_id": "00000000-0000-4000-8000-000000000005",
-                          "p_layout_id": null, "p_angle": null, "p_hold_sets": null, "p_note": null}')
-         as b(p_gym_id text, p_device_id uuid, p_layout_id int, p_angle int, p_hold_sets int[], p_note text);
+                          "p_layout_id": null, "p_angle": null, "p_hold_sets": null, "p_note": null,
+                          "p_about_layout_id": null, "p_about_angle": null}')
+         as b(p_gym_id text, p_device_id uuid, p_layout_id int, p_angle int, p_hold_sets int[], p_note text,
+              p_about_layout_id int, p_about_angle int);
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag with every optional argument JSON null: ' || v::text;
+    -- the board a flag is about, by name and out of order, with the suggestion left out
+    v := public.flag_gym_setup(p_about_angle := 40, p_about_layout_id := 5, p_device_id := d, p_gym_id := 'gym-0002');
+    assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag about a board, called by name: ' || v::text;
     reset role;
     assert (select note from public.gym_flags where gym_id = 'gym-0007' and device_id = d) = 'only a note'
        and (select count(*) from public.gym_flags where device_id = d and suggested_layout_id is null
-                                                    and suggested_angle is null and suggested_hold_sets is null) = 3,
+                                                    and suggested_angle is null and suggested_hold_sets is null) = 4
+       and (select count(*) from public.gym_flags where device_id = d and about_layout_id is null and about_angle is null) = 3
+       and (select about_layout_id = 5 and about_angle = 40 from public.gym_flags where gym_id = 'gym-0002' and device_id = d),
         'FAIL: the flags called by name were not stored as sent';
     raise notice 'PASS: both functions take their arguments by name from a JSON body, optional ones left out or null';
 end $$;
@@ -787,20 +1277,24 @@ end $$;
 
 -- The whole board and angle matrix, against the app's registry (web/src/board/boards.ts):
 -- layouts 2, 3, 4, 5 are the full-size boards and offer 40 and 25; layouts 6 and 7 are the
--- Minis and offer 40 only. Tried on a confirmed gym with a fresh device each time, so an
--- accepted call answers already_known and changes nothing.
+-- Minis and offer 40 only. Tried signed out on a confirmed gym that lists a Masters 2019
+-- (layout 5), with a fresh device each time, so an accepted call changes nothing: it answers
+-- already_known for the two pairs of the listed type, which are logged, and sign_in_needed for
+-- the eight of another type, which are not.
 do $$
 declare
-    v_layout int; v_angle int; v jsonb; v_want text; n0 int; n_ok int := 0;
+    v_layout int; v_angle int; v jsonb; v_want text; n0 int; n_ok int := 0; g0 public.gyms;
 begin
     select count(*) into n0 from public.gym_reports;
+    select * into g0 from public.gyms where id = 'gym-0901';
     set local role anon;
     for v_layout in -1 .. 10 loop
         foreach v_angle in array array[-40, 0, 20, 24, 25, 26, 30, 39, 40, 41, 45, 70] loop
             v := public.report_gym_setup('gym-0901', gen_random_uuid(), v_layout, v_angle);
             v_want := case
-                when v_layout in (2, 3, 4, 5) and v_angle in (40, 25) then 'already_known'
-                when v_layout in (6, 7) and v_angle = 40 then 'already_known'
+                when v_layout = 5 and v_angle in (40, 25) then 'already_known'
+                when v_layout in (2, 3, 4) and v_angle in (40, 25) then 'sign_in_needed'
+                when v_layout in (6, 7) and v_angle = 40 then 'sign_in_needed'
                 else 'invalid'
             end;
             assert v ->> 'result' = v_want,
@@ -810,7 +1304,8 @@ begin
     end loop;
     reset role;
     assert n_ok = 10, 'FAIL: expected exactly 10 supported board and angle pairs, got ' || n_ok;
-    assert (select count(*) from public.gym_reports) = n0 + 10, 'FAIL: the matrix logged something other than its 10 valid calls';
+    assert (select count(*) from public.gym_reports) = n0 + 2, 'FAIL: the matrix logged something other than its 2 already_known calls';
+    assert (select g from public.gyms g where id = 'gym-0901') is not distinct from g0, 'FAIL: the matrix changed the gym';
     raise notice 'PASS: exactly the 10 board and angle pairs of the app are accepted (2-5 at 40 and 25, 6-7 at 40)';
 end $$;
 
@@ -821,8 +1316,9 @@ begin
     set local role anon;
     v := public.report_gym_setup('gym-0005', gen_random_uuid(), 5, 40, array[99, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 1]);
     reset role;
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 5, "angle": 40,
-                 "hold_sets": [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 99]}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 40, "state": "reported",
+                             "hold_sets": [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 99]}]}'::jsonb,
         'FAIL: 12 hold sets between 1 and 99 were not accepted: ' || v::text;
     raise notice 'PASS: 12 hold sets with ids from 1 to 99 are accepted';
 end $$;
@@ -927,17 +1423,17 @@ declare
     v jsonb; i int;
 begin
     set local role anon;
-    for i in 10 .. 14 loop   -- all reported by now: every one of these is already_known
-        v := public.report_gym_setup('gym-00' || i, d, 2, 25);
+    for i in 10 .. 14 loop   -- all list a Masters 2017 at 40 by now: each of these is already_known
+        v := public.report_gym_setup('gym-00' || i, d, 4, 25);
         assert v ->> 'result' = 'already_known', format('FAIL: expected already_known on gym-00%s: %s', i, v);
     end loop;
-    v := public.report_gym_setup('gym-0016', d, 2, 25);
+    v := public.report_gym_setup('gym-0016', d, 4, 25);
     reset role;
     assert v = '{"result": "limit"}'::jsonb, 'FAIL: five unapplied reports did not use up the device''s limit: ' || v::text;
 
     update public.gym_reports set voided = true where device_id = d;
     set local role anon;
-    v := public.report_gym_setup('gym-0016', d, 2, 25);
+    v := public.report_gym_setup('gym-0016', d, 4, 25);
     reset role;
     assert v = '{"result": "limit"}'::jsonb, 'FAIL: voiding a device''s rows gave it a fresh allowance: ' || v::text;
     assert (select state from public.gyms where id = 'gym-0016') = 'unconfirmed', 'FAIL: gym-0016 changed';
@@ -1110,8 +1606,10 @@ begin
     raise notice 'PASS: signed-in rows carry the user id, signed-out rows do not, and deleting the user keeps the rows without the link';
 end $$;
 
--- A token outlives its account by up to an hour. A report or a flag sent with such a token is
--- taken, without a user id, instead of failing on the reference to auth.users.
+-- A token outlives its account by up to an hour. A report of a gym's FIRST board, a report of
+-- a board type the gym lists, or a flag sent with such a token is taken, without a user id,
+-- instead of failing on the reference to auth.users. (A further board is another matter: it is
+-- never stored without its account. See (N), AE9.)
 do $$
 declare
     d constant uuid := '00000000-0000-4000-8000-000000000022';
@@ -1120,9 +1618,10 @@ begin
     set local role authenticated;
     perform set_config('test.uid', '99999999-9999-9999-9999-999999999999', true);
     v := public.report_gym_setup('gym-0026', d, 2, 40);
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 2, "angle": 40, "hold_sets": null}'::jsonb,
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 2, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
         'FAIL: a report with a token whose account is gone: ' || v::text;
-    v := public.report_gym_setup('gym-0901', d, 2, 40);
+    v := public.report_gym_setup('gym-0901', d, 5, 25);
     assert v ->> 'result' = 'already_known', 'FAIL: an unapplied report with such a token: ' || v::text;
     v := public.flag_gym_setup('gym-0901', d, 2, 40, null, 'my account is gone');
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag with a token whose account is gone: ' || v::text;
@@ -1131,13 +1630,15 @@ begin
     assert (select count(*) from public.gym_reports where device_id = d and user_id is null) = 2
        and (select count(*) from public.gym_flags where device_id = d and user_id is null) = 1,
         'FAIL: the rows were not kept with a null user id';
-    assert (select state = 'reported' and layout_id = 2 and reported_at is not null from public.gyms where id = 'gym-0026'),
+    assert (select state = 'reported' and boards -> 0 -> 'layout_id' = '2'::jsonb from public.gyms where id = 'gym-0026'),
         'FAIL: the report did not apply';
-    raise notice 'PASS: a token whose account no longer exists still reports and flags, logged without a user id';
+    assert (select bool_and(not further) from public.gym_reports where device_id = d),
+        'FAIL: a first board was logged as a further one';
+    raise notice 'PASS: a token whose account no longer exists still reports a first board and flags, logged without a user id';
 end $$;
 
 -- The owner undoes a report: the gym returns to unconfirmed and its log rows are voided. A
--- voided row no longer blocks its device, so the same device can report the gym again.
+-- voided row no longer blocks its device, so the same device can report that board again.
 do $$
 declare
     d constant uuid := '00000000-0000-4000-8000-000000000023';
@@ -1146,20 +1647,20 @@ begin
     set local role anon;
     v := public.report_gym_setup('gym-0027', d, 5, 40);
     assert v ->> 'result' = 'applied', 'FAIL: setup for the undo case: ' || v::text;
-    v := public.report_gym_setup('gym-0027', d, 5, 25);
+    v := public.report_gym_setup('gym-0027', d, 5, 40);
     assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: setup for the undo case: ' || v::text;
     reset role;
 
     -- what `gym_admin.py undo` does, as the service-role equivalent
-    update public.gyms set state = 'unconfirmed', layout_id = null, angle = null, hold_sets = null, reported_at = null
-        where id = 'gym-0027';
+    update public.gyms set state = 'unconfirmed', boards = '[]' where id = 'gym-0027';
     update public.gym_reports set voided = true where gym_id = 'gym-0027';
 
     set local role anon;
-    v := public.report_gym_setup('gym-0027', d, 5, 25, array[18, 17]);
+    v := public.report_gym_setup('gym-0027', d, 5, 40, array[18, 17]);
     reset role;
-    assert v = '{"result": "applied", "state": "reported", "layout_id": 5, "angle": 25, "hold_sets": [17, 18]}'::jsonb,
-        'FAIL: after the undo the same device could not report the gym again: ' || v::text;
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": [17, 18], "state": "reported"}]}'::jsonb,
+        'FAIL: after the undo the same device could not report the board again: ' || v::text;
     assert (select count(*) from public.gym_reports where gym_id = 'gym-0027' and device_id = d and voided) = 1
        and (select count(*) from public.gym_reports where gym_id = 'gym-0027' and device_id = d and not voided and applied) = 1,
         'FAIL: expected the voided row kept and one new applied row';
@@ -1181,7 +1682,7 @@ begin
     v := public.report_gym_setup('gym-0049', d, 5, 40);
     assert v ->> 'result' = 'applied', 'FAIL: setup for the closed-later case: ' || v::text;
     reset role;
-    update public.gyms set state = 'closed', layout_id = null, angle = null, hold_sets = null where id = 'gym-0049';
+    update public.gyms set state = 'closed', boards = '[]' where id = 'gym-0049';
     select count(*) into n0 from public.gym_reports;
 
     set local role anon;
@@ -1191,9 +1692,473 @@ begin
         'FAIL: another device, after the gym was closed, should get unknown_gym';
     reset role;
     assert (select count(*) from public.gym_reports) = n0
-       and (select state = 'closed' and layout_id is null from public.gyms where id = 'gym-0049'),
+       and (select state = 'closed' and boards = '[]'::jsonb from public.gyms where id = 'gym-0049'),
         'FAIL: a report on a gym closed later wrote something';
     raise notice 'PASS: already_sent comes before the gym is looked at, also for a gym closed since';
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (N) A further board: a board of a type the gym does not list, at a gym that lists one
+-- gym-0921 … gym-0980 each list a confirmed Masters 2019 (layout 5) at 40°. Accounts: A (…000a),
+-- B (…000b) and C (…000c, whose ban has run out) are signed in; …00a1 is anonymous, …00b1 banned,
+-- …00d1 soft-deleted, …00e1 has no confirmed email, and 99999999-… is not in auth.users.
+update public.gym_reports set created_at = created_at - interval '3 days';
+update public.gym_flags   set created_at = created_at - interval '3 days';
+
+-- _test_report(account, gym, device, board, angle, hold sets): the call as that account (role
+-- `authenticated`, with that id as auth.uid()), or signed out (role `anon`) when the account is
+-- null. Run as dynamic SQL, so that each call is planned and permission-checked on its own.
+create function public._test_report(p_uid uuid, p_gym_id text, p_device_id uuid, p_layout_id int,
+                                    p_angle int, p_hold_sets int[] default null)
+    returns jsonb language plpgsql as $f$
+declare v jsonb;
+begin
+    if p_uid is null then
+        perform set_config('test.uid', '', true);
+        set local role anon;
+    else
+        perform set_config('test.uid', p_uid::text, true);
+        set local role authenticated;
+    end if;
+    execute 'select public.report_gym_setup($1, $2, $3, $4, $5)' into v
+        using p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets;
+    reset role;
+    perform set_config('test.uid', '', true);
+    return v;
+end $f$;
+
+-- Covers AE3. Signed out, a gym listing a Masters 2019 at 40°, a report of a Masters 2017 at
+-- 25°: "sign_in_needed" with the gym's list. The gym is unchanged, there is no log row, and the
+-- device's daily count is unchanged: six such refusals leave the device free to report.
+do $$
+declare
+    d constant uuid := '00000000-0000-4000-8000-000000000101';
+    v jsonb; g0 public.gyms; n0 int; i int;
+begin
+    select * into g0 from public.gyms where id = 'gym-0921';
+    select count(*) into n0 from public.gym_reports;
+    v := public._test_report(null, 'gym-0921', d, 4, 25, array[12, 11]);
+    assert v = '{"result": "sign_in_needed", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE3) a signed-out report of a further board: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0921') is not distinct from g0,
+        'FAIL: (AE3) a signed-out report of a further board changed the gym';
+    assert (select count(*) from public.gym_reports) = n0,
+        'FAIL: (AE3) a signed-out report of a further board left a log row';
+
+    -- the role `authenticated` with no account behind it is no better
+    perform set_config('test.uid', '', true);
+    set local role authenticated;
+    v := public.report_gym_setup('gym-0921', d, 4, 25);
+    reset role;
+    assert v ->> 'result' = 'sign_in_needed', 'FAIL: (AE3) the authenticated role with no user id: ' || v::text;
+
+    -- the refusals used none of the device's 5 a day
+    for i in 922 .. 926 loop
+        v := public._test_report(null, 'gym-0' || i, d, 4, 25);
+        assert v ->> 'result' = 'sign_in_needed', format('FAIL: (AE3) refusal on gym-0%s: %s', i, v);
+    end loop;
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: (AE3) a refusal left a log row';
+    v := public._test_report(null, 'gym-0053', d, 4, 25);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE3) seven refusals used up the device''s daily limit: ' || v::text;
+    raise notice 'PASS: (AE3) a signed-out report of a further board answers sign_in_needed with the gym''s list and writes nothing, not even to the device''s count';
+end $$;
+
+-- Covers AE2. Signed in, the same call: "applied". Both boards are listed, in order (layout 4
+-- before layout 5), the new one as reported with its hold sets sorted. The earlier entry and
+-- the gym's state are exactly as before, and so is every column the gym file owns. updated_at
+-- moved. The log row is applied, further, and carries the account.
+do $$
+declare
+    a constant uuid := '22222222-2222-2222-2222-00000000000a';
+    d constant uuid := '00000000-0000-4000-8000-000000000102';
+    v jsonb; g0 public.gyms; g1 public.gyms; l public.gym_reports; n0 int;
+begin
+    select * into g0 from public.gyms where id = 'gym-0921';
+    select count(*) into n0 from public.gym_reports;
+    v := public._test_report(a, 'gym-0921', d, 4, 25, array[12, 11]);
+    assert v = '{"result": "applied", "state": "confirmed",
+                 "boards": [{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"},
+                            {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE2) a signed-in report of a further board: ' || v::text;
+    select * into g1 from public.gyms where id = 'gym-0921';
+    assert g1.boards = (v -> 'boards'), 'FAIL: (AE2) the answer''s list is not the gym''s list';
+    assert jsonb_array_length(g1.boards) = 2
+       and g1.boards -> 0 = '{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"}'::jsonb,
+        'FAIL: (AE2) the new board is not listed first (layout 4 before 5), as reported';
+    assert g1.boards -> 1 = g0.boards -> 0, 'FAIL: (AE2) the board the gym already listed changed';
+    assert g1.state = g0.state and g1.state = 'confirmed', 'FAIL: (AE2) the gym''s state changed';
+    assert g1.updated_at > g0.updated_at, 'FAIL: (AE2) the gym''s updated_at did not move';
+    assert (g1.id, g1.slug, g1.country_slug, g1.city_slug, g1.name, g1.country, g1.city, g1.lat, g1.lng,
+            g1.address, g1.website, g1.led)
+           is not distinct from
+           (g0.id, g0.slug, g0.country_slug, g0.city_slug, g0.name, g0.country, g0.city, g0.lat, g0.lng,
+            g0.address, g0.website, g0.led),
+        'FAIL: (AE2) a further board changed a column the gym file owns';
+    assert (select count(*) from public.gym_reports) = n0 + 1, 'FAIL: (AE2) expected one new log row';
+    select * into l from public.gym_reports where gym_id = 'gym-0921' and device_id = d;
+    assert l.applied and l.further and not l.voided and l.user_id = a and l.layout_id = 4 and l.angle = 25
+       and l.hold_sets = array[11, 12],
+        'FAIL: (AE2) the log row is not applied, further and with the account';
+
+    -- The public read has both at once.
+    set local role anon;
+    assert (select jsonb_array_length(boards) = 2 from public.gyms where id = 'gym-0921'),
+        'FAIL: (AE2) anon does not read the further board';
+    reset role;
+    raise notice 'PASS: (AE2) a signed-in report adds a further board as reported, in order, and leaves the listed board and the gym''s state as they were';
+end $$;
+
+-- A further board lands in its place in the order whatever is listed: before, between and
+-- after, and the gym's state is kept when it is "reported" too.
+do $$
+declare
+    v jsonb;
+begin
+    update public.gyms set state = 'reported',
+        boards = '[{"layout_id": 3, "angle": 25, "hold_sets": null, "state": "reported"},
+                   {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"},
+                   {"layout_id": 5, "angle": 25, "hold_sets": null, "state": "reported"}]'
+    where id = 'gym-0057';
+    v := public._test_report(('33333333-3333-3333-3333-' || lpad('27', 12, '0'))::uuid, 'gym-0057', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'applied' and v ->> 'state' = 'reported', 'FAIL: a further board between two types: ' || v::text;
+    v := public._test_report(('33333333-3333-3333-3333-' || lpad('28', 12, '0'))::uuid, 'gym-0057', gen_random_uuid(), 2, 25);
+    assert v ->> 'result' = 'applied', 'FAIL: a further board before every type: ' || v::text;
+    v := public._test_report(('33333333-3333-3333-3333-' || lpad('29', 12, '0'))::uuid, 'gym-0057', gen_random_uuid(), 7, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: a further board after every type: ' || v::text;
+    assert (select state = 'reported' and boards =
+                '[{"layout_id": 2, "angle": 25, "hold_sets": null, "state": "reported"},
+                  {"layout_id": 3, "angle": 25, "hold_sets": null, "state": "reported"},
+                  {"layout_id": 4, "angle": 40, "hold_sets": null, "state": "reported"},
+                  {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"},
+                  {"layout_id": 5, "angle": 25, "hold_sets": null, "state": "reported"},
+                  {"layout_id": 7, "angle": 40, "hold_sets": null, "state": "reported"}]'::jsonb
+            from public.gyms where id = 'gym-0057'),
+        'FAIL: three further boards did not land in order: ' || (select boards::text from public.gyms where id = 'gym-0057');
+    raise notice 'PASS: a further board lands in its place in the order, and a reported gym stays reported';
+end $$;
+update public.gym_reports set created_at = created_at - interval '3 days';
+
+-- Covers AE4. Signed in, a Masters 2019 at 40° for a gym listing a Masters 2019 at 25°:
+-- "already_known". The gym is unchanged, and the log row is not applied and not further. Only
+-- the owner adds a second angle of a board type (R10).
+do $$
+declare
+    b constant uuid := '22222222-2222-2222-2222-00000000000b';
+    d constant uuid := '00000000-0000-4000-8000-000000000103';
+    v jsonb; g0 public.gyms; l public.gym_reports;
+begin
+    update public.gyms set boards = '[{"layout_id": 5, "angle": 25, "hold_sets": null, "state": "confirmed"}]'
+    where id = 'gym-0927';
+    select * into g0 from public.gyms where id = 'gym-0927';
+    v := public._test_report(b, 'gym-0927', d, 5, 40);
+    assert v = '{"result": "already_known", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 25, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE4) a signed-in report of a listed board type at another angle: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0927') is not distinct from g0,
+        'FAIL: (AE4) a report of a listed board type at another angle changed the gym';
+    select * into l from public.gym_reports where gym_id = 'gym-0927' and device_id = d;
+    assert not l.applied and not l.further and l.user_id = b and l.layout_id = 5 and l.angle = 40,
+        'FAIL: (AE4) the log row is not an unapplied row of what was sent';
+    raise notice 'PASS: (AE4) the same board type at another angle is already_known, signed in too: the gym is unchanged and the row is not applied';
+end $$;
+
+-- Covers AE5. A gym listing a MoonBoard 2024 at 40° with hold sets D and E (5, 6); a report of
+-- the same board with D, E and F (5, 6, 7), signed out and signed in: "already_known", and the
+-- listed hold sets are unchanged (R11).
+do $$
+declare
+    b constant uuid := '22222222-2222-2222-2222-00000000000b';
+    v jsonb; g0 public.gyms;
+begin
+    update public.gyms set boards = '[{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"}]'
+    where id = 'gym-0928';
+    select * into g0 from public.gyms where id = 'gym-0928';
+    v := public._test_report(null, 'gym-0928', '00000000-0000-4000-8000-000000000104', 3, 40, array[5, 6, 7]);
+    assert v = '{"result": "already_known", "state": "confirmed",
+                 "boards": [{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE5) a signed-out report of a listed board with other hold sets: ' || v::text;
+    v := public._test_report(b, 'gym-0928', '00000000-0000-4000-8000-000000000105', 3, 40, array[5, 6, 7]);
+    assert v = '{"result": "already_known", "state": "confirmed",
+                 "boards": [{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE5) a signed-in report of a listed board with other hold sets: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0928') is not distinct from g0,
+        'FAIL: (AE5) a report changed the hold sets of a listed board';
+    assert (select count(*) from public.gym_reports
+            where gym_id = 'gym-0928' and not applied and not further and hold_sets = array[5, 6, 7]) = 2,
+        'FAIL: (AE5) the two reports are not logged as unapplied with what they sent';
+    raise notice 'PASS: (AE5) a report of a listed board with other hold sets is already_known, signed in or not, and the listed hold sets stay';
+end $$;
+
+-- Covers AE7. One device, two boards at one gym: its report of a Masters 2019 at 40° became the
+-- gym's first board; signed in, the same device's Masters 2017 at 25° is added. Each of the two
+-- again is "already_sent". After the owner undoes the 2017 and voids its row, the same device
+-- can send that board again.
+do $$
+declare
+    b constant uuid := '22222222-2222-2222-2222-00000000000b';
+    c constant uuid := '22222222-2222-2222-2222-00000000000c';
+    d constant uuid := '00000000-0000-4000-8000-000000000106';
+    v jsonb; n0 int;
+begin
+    v := public._test_report(null, 'gym-0054', d, 5, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE7) the device''s first board: ' || v::text;
+    v := public._test_report(b, 'gym-0054', d, 4, 25);
+    assert v = '{"result": "applied", "state": "reported",
+                 "boards": [{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "reported"},
+                            {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (AE7) the same device''s second board, signed in: ' || v::text;
+    select count(*) into n0 from public.gym_reports;
+    v := public._test_report(b, 'gym-0054', d, 5, 40);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: (AE7) the first board again: ' || v::text;
+    v := public._test_report(b, 'gym-0054', d, 4, 25);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: (AE7) the second board again: ' || v::text;
+    v := public._test_report(null, 'gym-0054', d, 4, 25);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: (AE7) the second board again, signed out: ' || v::text;
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: (AE7) an already_sent report added a row';
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0054' and device_id = d and applied) = 2
+       and (select count(*) from public.gym_reports where gym_id = 'gym-0054' and device_id = d and further) = 1,
+        'FAIL: (AE7) expected two applied rows for the device, one of them further';
+
+    -- what `gym_admin.py undo --board` does: the board goes, and the gym's live rows of that
+    -- board type are voided
+    update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'
+    where id = 'gym-0054';
+    update public.gym_reports set voided = true where gym_id = 'gym-0054' and layout_id = 4 and not voided;
+
+    -- B has had its one further board of the day (the voided row counts), so another account
+    -- on the same device shows that the DEVICE is free again. C's ban ran out yesterday.
+    v := public._test_report(b, 'gym-0054', d, 4, 25);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE7) an undone further board gave its account a fresh allowance: ' || v::text;
+    v := public._test_report(c, 'gym-0054', d, 4, 25);
+    assert v ->> 'result' = 'applied' and jsonb_array_length(v -> 'boards') = 2,
+        'FAIL: (AE7) after its row was voided the same board was not accepted again: ' || v::text;
+    v := public._test_report(c, 'gym-0054', d, 4, 25);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: (AE7) the new live row should block the device again: ' || v::text;
+    raise notice 'PASS: (AE7) one device reports two boards of one gym; each again is already_sent; a voided row frees its board';
+end $$;
+
+-- Covers AE8, one account. An account that added a further board adds no second one within 24
+-- hours, from any device and at any gym: "limit" with the gym's list, and no row. The window is
+-- 24 hours to the minute. A first board by a signed-in caller is not a further board and does
+-- not count.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare
+    a  constant uuid := '22222222-2222-2222-2222-00000000000a';
+    d1 constant uuid := '00000000-0000-4000-8000-000000000107';
+    d2 constant uuid := '00000000-0000-4000-8000-000000000108';
+    v jsonb; g0 public.gyms; n0 int;
+begin
+    -- a first board of an empty gym, signed in: applied, with the account, and not further
+    v := public._test_report(a, 'gym-0055', d1, 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) a signed-in first board: ' || v::text;
+    assert (select applied and not further and user_id = a from public.gym_reports where gym_id = 'gym-0055'),
+        'FAIL: (AE8) a first board by a signed-in caller was logged as further';
+    -- so the account's one further board of the day is still to come
+    v := public._test_report(a, 'gym-0929', d1, 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) the account''s first further board of the day: ' || v::text;
+
+    -- the second, an hour later in effect, from another device at another gym
+    select * into g0 from public.gyms where id = 'gym-0930';
+    select count(*) into n0 from public.gym_reports;
+    v := public._test_report(a, 'gym-0930', d2, 2, 40);
+    assert v = '{"result": "limit", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE8) an account''s second further board in 24 hours: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0930') is not distinct from g0,
+        'FAIL: (AE8) a further board over the account''s limit changed the gym';
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: (AE8) a further board over the account''s limit left a row';
+
+    -- the refusal is the account's: another account is not held back, and this account can
+    -- still report a first board and a listed type
+    v := public._test_report('22222222-2222-2222-2222-00000000000b', 'gym-0930', gen_random_uuid(), 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) another account was held back by this account''s limit: ' || v::text;
+    v := public._test_report(a, 'gym-0058', d2, 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) an account at its further limit could not report a first board: ' || v::text;
+    v := public._test_report(a, 'gym-0931', d2, 5, 25);
+    assert v ->> 'result' = 'already_known', 'FAIL: (AE8) an account at its further limit, a listed type: ' || v::text;
+
+    -- 23 hours 59 minutes on, still refused; 24 hours 1 minute on, accepted, and used again
+    update public.gym_reports set created_at = now() - interval '23 hours 59 minutes' where user_id = a and further;
+    v := public._test_report(a, 'gym-0931', d2, 2, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) a further board 23h59m old no longer counts: ' || v::text;
+    update public.gym_reports set created_at = now() - interval '24 hours 1 minute' where user_id = a and further;
+    v := public._test_report(a, 'gym-0931', d2, 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) with its further board aged past 24 hours the account should add one: ' || v::text;
+    v := public._test_report(a, 'gym-0932', d2, 2, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) the account''s new further board did not count: ' || v::text;
+
+    -- a voided further board still counts: an undo does not hand out a fresh allowance
+    update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+    where id = 'gym-0931';
+    update public.gym_reports set voided = true where gym_id = 'gym-0931' and layout_id = 2;
+    v := public._test_report(a, 'gym-0932', d2, 2, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) voiding an account''s further board gave it a fresh allowance: ' || v::text;
+    raise notice 'PASS: (AE8) one further board per account in 24 hours, voided ones included; a first board does not count; the refusal carries the gym''s list and writes nothing';
+end $$;
+
+-- Covers AE8, all accounts. Twenty further boards in 24 hours, from twenty accounts; the 21st,
+-- from an account that has added none, is "limit" with the gym's list and no row. Voided ones
+-- count. With one aged past 24 hours one more fits.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare
+    v jsonb; i int; g0 public.gyms; n0 int;
+    v_21 constant uuid := ('33333333-3333-3333-3333-' || lpad('21', 12, '0'))::uuid;
+    v_22 constant uuid := ('33333333-3333-3333-3333-' || lpad('22', 12, '0'))::uuid;
+begin
+    for i in 1 .. 20 loop
+        v := public._test_report(('33333333-3333-3333-3333-' || lpad(i::text, 12, '0'))::uuid,
+                                 'gym-0' || (932 + i)::text, gen_random_uuid(), 4, 40);
+        assert v ->> 'result' = 'applied', format('FAIL: (AE8) further board %s of 20 was refused: %s', i, v);
+    end loop;
+    assert (select count(*) from public.gym_reports where further and created_at > now() - interval '24 hours') = 20,
+        'FAIL: (AE8) the window does not hold exactly 20 further boards';
+    select * into g0 from public.gyms where id = 'gym-0953';
+    select count(*) into n0 from public.gym_reports;
+
+    v := public._test_report(v_21, 'gym-0953', gen_random_uuid(), 4, 40);
+    assert v = '{"result": "limit", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (AE8) the 21st further board of all accounts: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0953') is not distinct from g0,
+        'FAIL: (AE8) the 21st further board changed the gym';
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: (AE8) the 21st further board left a row';
+
+    -- first boards and listed types are not held back by it, signed in or not
+    v := public._test_report(v_21, 'gym-0059', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) with further boards at their limit a first board should be taken: ' || v::text;
+    v := public._test_report(null, 'gym-0953', gen_random_uuid(), 5, 25);
+    assert v ->> 'result' = 'already_known', 'FAIL: (AE8) with further boards at their limit, a listed type: ' || v::text;
+    -- and a caller who is not signed in is told so, not told to wait
+    v := public._test_report(null, 'gym-0953', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'sign_in_needed', 'FAIL: (AE8) signed out with further boards at their limit: ' || v::text;
+
+    -- the owner undoes the lot: they still count
+    update public.gym_reports set voided = true where further and created_at > now() - interval '24 hours';
+    v := public._test_report(v_21, 'gym-0953', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) voiding the day''s further boards reopened the limit: ' || v::text;
+
+    -- an account deleted since still counts: the row keeps its mark when it loses its link
+    delete from auth.users where id = ('33333333-3333-3333-3333-' || lpad('1', 12, '0'))::uuid;
+    assert (select count(*) from public.gym_reports where further and user_id is null) = 1,
+        'FAIL: (AE8) deleting an account did not leave its further row without the link';
+    v := public._test_report(v_21, 'gym-0953', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) deleting an account reopened the limit of all accounts: ' || v::text;
+
+    -- one leaves the window: one fits, and the next does not
+    update public.gym_reports set created_at = now() - interval '24 hours 1 minute'
+        where id = (select min(id) from public.gym_reports where further and created_at > now() - interval '24 hours');
+    v := public._test_report(v_21, 'gym-0953', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE8) with 19 in the window a further board should be added: ' || v::text;
+    v := public._test_report(v_22, 'gym-0954', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'limit', 'FAIL: (AE8) the freed slot was not used up: ' || v::text;
+    raise notice 'PASS: (AE8) 20 further boards a day for all accounts, voided ones and deleted accounts included; the 21st answers limit with the gym''s list and writes nothing';
+end $$;
+
+-- Covers AE9. "Signed in" is an account that exists, is not anonymous, is not banned, is not
+-- soft-deleted and has a confirmed email (R8). A caller that fails any one of these gets
+-- "sign_in_needed" for a further board, with nothing written, whatever its token says. The
+-- caller whose account is gone can still report the first board of an empty gym, which is kept
+-- without the account, as before.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare
+    v jsonb; c record; g0 public.gyms; n0 int;
+begin
+    select * into g0 from public.gyms where id = 'gym-0955';
+    select count(*) into n0 from public.gym_reports;
+    for c in select * from (values
+        ('an id that is not in auth.users',     '99999999-9999-9999-9999-999999999999'::uuid),
+        ('an anonymous account',                '22222222-2222-2222-2222-0000000000a1'::uuid),
+        ('a banned account',                    '22222222-2222-2222-2222-0000000000b1'::uuid),
+        ('a soft-deleted account',              '22222222-2222-2222-2222-0000000000d1'::uuid),
+        ('an account with no confirmed email',  '22222222-2222-2222-2222-0000000000e1'::uuid)
+    ) as t(what, uid) loop
+        v := public._test_report(c.uid, 'gym-0955', gen_random_uuid(), 4, 25);
+        assert v = '{"result": "sign_in_needed", "state": "confirmed",
+                     "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+            format('FAIL: (AE9) a further board from %s: %s', c.what, v);
+    end loop;
+    assert (select g from public.gyms g where id = 'gym-0955') is not distinct from g0,
+        'FAIL: (AE9) a caller that is not signed in changed the gym';
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: (AE9) a caller that is not signed in left a log row';
+
+    -- each of the four accounts becomes a signed-in one when its one fault is put right
+    update auth.users set is_anonymous = false where id = '22222222-2222-2222-2222-0000000000a1';
+    update auth.users set banned_until = null where id = '22222222-2222-2222-2222-0000000000b1';
+    update auth.users set deleted_at = null where id = '22222222-2222-2222-2222-0000000000d1';
+    update auth.users set email_confirmed_at = now() where id = '22222222-2222-2222-2222-0000000000e1';
+    v := public._test_report('22222222-2222-2222-2222-0000000000a1', 'gym-0955', gen_random_uuid(), 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE9) an account that is no longer anonymous: ' || v::text;
+    v := public._test_report('22222222-2222-2222-2222-0000000000b1', 'gym-0955', gen_random_uuid(), 3, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE9) an account that is no longer banned: ' || v::text;
+    v := public._test_report('22222222-2222-2222-2222-0000000000d1', 'gym-0955', gen_random_uuid(), 4, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE9) an account that is no longer soft-deleted: ' || v::text;
+    v := public._test_report('22222222-2222-2222-2222-0000000000e1', 'gym-0955', gen_random_uuid(), 6, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE9) an account whose email is now confirmed: ' || v::text;
+    -- every further row there is carries its account: a further board is never stored without one
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0955' and further and user_id is not null) = 4
+       and (select count(*) from public.gym_reports where gym_id = 'gym-0955') = 4,
+        'FAIL: (AE9) expected exactly four further rows on the gym, each with its account';
+
+    -- the first board of an empty gym from the caller whose account is gone: kept, without the account
+    v := public._test_report('99999999-9999-9999-9999-999999999999', 'gym-0056', gen_random_uuid(), 4, 25);
+    assert v ->> 'result' = 'applied', 'FAIL: (AE9) a first board from a caller whose account is gone: ' || v::text;
+    assert (select applied and not further and user_id is null from public.gym_reports where gym_id = 'gym-0056'),
+        'FAIL: (AE9) that first board was not kept without the account';
+    raise notice 'PASS: (AE9) a caller that is missing, anonymous, banned, soft-deleted or unconfirmed gets sign_in_needed for a further board and writes nothing; its first board of an empty gym is kept without the account';
+end $$;
+
+-- Where the two new answers come in the order of the checks: after invalid, paused, already
+-- sent, the device's limit, the all-devices limit and the gym itself. "sign_in_needed" comes
+-- before the further-board limits. A general "limit" carries no list; a further-board "limit"
+-- does (KTD12).
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare
+    a constant uuid := '22222222-2222-2222-2222-00000000000a';
+    d constant uuid := '00000000-0000-4000-8000-000000000109';
+    v jsonb; v_gym text; n0 int;
+begin
+    -- invalid first, signed in or not
+    v := public._test_report(null, 'gym-0956', d, 6, 25);
+    assert v = '{"result": "invalid"}'::jsonb, 'FAIL: invalid should come before sign_in_needed: ' || v::text;
+    v := public._test_report(a, 'gym-0956', d, 4, 30);
+    assert v = '{"result": "invalid"}'::jsonb, 'FAIL: invalid should come first for a signed-in further board: ' || v::text;
+
+    -- paused: a bare limit
+    update public.gym_report_settings set reports_open = false;
+    v := public._test_report(null, 'gym-0956', d, 4, 25);
+    assert v = '{"result": "limit"}'::jsonb, 'FAIL: paused should come before sign_in_needed: ' || v::text;
+    v := public._test_report(a, 'gym-0956', d, 4, 25);
+    assert v = '{"result": "limit"}'::jsonb, 'FAIL: paused should stop a signed-in further board, with no list: ' || v::text;
+    update public.gym_report_settings set reports_open = true;
+
+    -- a closed gym and an unknown one, for a signed-in caller
+    v := public._test_report(a, 'gym-0902', d, 4, 25);
+    assert v = '{"result": "unknown_gym"}'::jsonb, 'FAIL: a signed-in report on a closed gym: ' || v::text;
+    v := public._test_report(a, 'gym-9999', d, 4, 25);
+    assert v = '{"result": "unknown_gym"}'::jsonb, 'FAIL: a signed-in report on an unknown gym: ' || v::text;
+
+    -- the device's 5 a day come before the gym is looked at: a bare limit, not sign_in_needed
+    foreach v_gym in array array['gym-0009', 'gym-0018', 'gym-0019', 'gym-0028', 'gym-0029'] loop
+        v := public._test_report(null, v_gym, d, 4, 25);
+        assert v ->> 'result' = 'applied', format('FAIL: filling the device''s day on %s: %s', v_gym, v);
+    end loop;
+    select count(*) into n0 from public.gym_reports;
+    v := public._test_report(null, 'gym-0956', d, 4, 25);
+    assert v = '{"result": "limit"}'::jsonb, 'FAIL: the device''s limit should come before sign_in_needed: ' || v::text;
+    v := public._test_report(a, 'gym-0956', d, 4, 25);
+    assert v = '{"result": "limit"}'::jsonb, 'FAIL: the device''s limit should stop a signed-in further board, with no list: ' || v::text;
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: a refused further board left a row';
+    assert (select jsonb_array_length(boards) = 1 from public.gyms where id = 'gym-0956'), 'FAIL: a refused further board was added';
+
+    -- from a fresh device the same account adds it
+    v := public._test_report(a, 'gym-0956', gen_random_uuid(), 4, 25);
+    assert v ->> 'result' = 'applied', 'FAIL: the same further board from a device with room: ' || v::text;
+    raise notice 'PASS: invalid, paused, the device''s limit and the gym come before sign_in_needed and before a further board is added; a general limit carries no list';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1201,7 +2166,7 @@ end $$;
 update public.gym_reports set created_at = created_at - interval '3 days';
 update public.gym_flags   set created_at = created_at - interval '3 days';
 
--- A flag on a reported gym is stored open with the setup listed at that moment, the suggested
+-- A flag on a reported gym is stored open with the boards listed at that moment, the suggested
 -- setup (hold sets sorted and de-duplicated) and the note. The gym does not change.
 do $$
 declare
@@ -1217,15 +2182,17 @@ begin
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag on a reported gym: ' || v::text;
     assert (select count(*) from public.gym_flags where gym_id = 'gym-0903') = n0 + 1, 'FAIL: the flag was not stored';
     select * into f from public.gym_flags where gym_id = 'gym-0903' and device_id = d;
-    assert f.listed_layout_id = 3 and f.listed_angle = 25 and f.listed_hold_sets = array[5, 6],
-        'FAIL: the flag does not record the setup that was listed';
+    assert f.listed_boards = '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]'::jsonb,
+        'FAIL: the flag does not record the boards that were listed';
+    assert f.about_layout_id is null and f.about_angle is null,
+        'FAIL: a flag that names no board is stored as being about one';
     assert f.suggested_layout_id = 4 and f.suggested_angle = 40 and f.suggested_hold_sets = array[11, 13],
         'FAIL: the flag does not record the suggested setup, hold sets sorted and de-duplicated';
     assert f.note = 'Moved to the Masters 2017 last spring.', 'FAIL: the note was not stored as sent';
     assert not f.resolved and f.user_id is null and f.created_at = now(), 'FAIL: the flag is not stored open and anonymous';
     assert (select g from public.gyms g where id = 'gym-0903') is not distinct from g0, 'FAIL: a flag changed the gym';
     assert (select count(*) from public.gym_reports) = r0, 'FAIL: a flag wrote to the report log';
-    raise notice 'PASS: a flag is stored open with the listed setup, the suggestion and the note, and changes nothing anyone sees';
+    raise notice 'PASS: a flag is stored open with the listed boards, the suggestion and the note, and changes nothing anyone sees';
 end $$;
 
 -- A flag with nothing but the gym: no suggestion, no note. On a confirmed gym.
@@ -1240,12 +2207,67 @@ begin
     reset role;
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: a bare flag on a confirmed gym: ' || v::text;
     select * into f from public.gym_flags where gym_id = 'gym-0901' and device_id = d;
-    assert f.listed_layout_id = 5 and f.listed_angle = 40 and f.listed_hold_sets is null
+    assert f.listed_boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'::jsonb
+       and f.about_layout_id is null and f.about_angle is null
        and f.suggested_layout_id is null and f.suggested_angle is null and f.suggested_hold_sets is null
        and f.note is null and not f.resolved,
-        'FAIL: a bare flag is not stored with the listed setup and nothing else';
+        'FAIL: a bare flag is not stored with the listed boards and nothing else';
     assert (select g from public.gyms g where id = 'gym-0901') is not distinct from g0, 'FAIL: a flag changed the gym';
     raise notice 'PASS: a flag needs no suggestion and no note';
+end $$;
+
+-- R16, KTD11. A gym with two boards (gym-0921, since AE2: a reported Masters 2017 at 25° next to
+-- a confirmed Masters 2019 at 40°). The snapshot holds every listed board, in the stored order,
+-- and is built from the gym's row: nothing the caller sends reaches it. The flag can say which
+-- board it is about. That pair is checked as a board the app has and NOT against the gym's
+-- list, because the caller's copy of the list may be old. No flag changes the gym.
+do $$
+declare
+    d1 constant uuid := '00000000-0000-4000-8000-000000000039';
+    d2 constant uuid := '00000000-0000-4000-8000-00000000003a';
+    d3 constant uuid := '00000000-0000-4000-8000-00000000003b';
+    v jsonb; g0 public.gyms; f public.gym_flags;
+    v_listed constant jsonb := '[{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"},
+                                 {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]';
+begin
+    select * into g0 from public.gyms where id = 'gym-0921';
+    assert g0.boards = v_listed, 'FAIL: gym-0921 is not the two-board gym this case expects: ' || g0.boards::text;
+    set local role anon;
+    -- about the 2017, with a suggestion and a note
+    v := public.flag_gym_setup('gym-0921', d1, 4, 40, array[13, 11], 'It is at 40 now.', 4, 25);
+    assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag about one of two boards: ' || v::text;
+    -- about the 2019, with nothing else
+    v := public.flag_gym_setup(p_gym_id := 'gym-0921', p_device_id := d2, p_about_layout_id := 5, p_about_angle := 40);
+    assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag about a board, with no suggestion: ' || v::text;
+    -- about a board the gym does not list (the caller's list was old): taken as sent
+    v := public.flag_gym_setup(p_gym_id := 'gym-0921', p_device_id := d3, p_about_layout_id := 2, p_about_angle := 25,
+                               p_note := 'Board gone or gym closed.');
+    assert v = '{"result": "sent"}'::jsonb, 'FAIL: a flag about a board the gym does not list: ' || v::text;
+    reset role;
+
+    select * into f from public.gym_flags where gym_id = 'gym-0921' and device_id = d1;
+    assert f.listed_boards = v_listed, 'FAIL: the snapshot is not every listed board in order: ' || f.listed_boards::text;
+    assert f.about_layout_id = 4 and f.about_angle = 25, 'FAIL: the board the flag is about was not stored';
+    assert f.suggested_layout_id = 4 and f.suggested_angle = 40 and f.suggested_hold_sets = array[11, 13]
+       and f.note = 'It is at 40 now.' and not f.resolved,
+        'FAIL: the suggestion and note of a flag about a board were not stored';
+    select * into f from public.gym_flags where gym_id = 'gym-0921' and device_id = d2;
+    assert f.listed_boards = v_listed and f.about_layout_id = 5 and f.about_angle = 40
+       and f.suggested_layout_id is null and f.note is null,
+        'FAIL: a flag about a board with nothing else is not stored as that';
+    select * into f from public.gym_flags where gym_id = 'gym-0921' and device_id = d3;
+    assert f.listed_boards = v_listed and f.about_layout_id = 2 and f.about_angle = 25,
+        'FAIL: a flag about a board the gym does not list was not stored with the gym''s own list';
+    assert (select g from public.gyms g where id = 'gym-0921') is not distinct from g0, 'FAIL: a flag changed the gym';
+
+    -- the owner resolves a flag later, after the gym has changed: the row's check must let that be
+    update public.gyms set boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+    where id = 'gym-0921';
+    update public.gym_flags set resolved = true where gym_id = 'gym-0921' and device_id = d1;
+    assert (select listed_boards = v_listed from public.gym_flags where gym_id = 'gym-0921' and device_id = d1),
+        'FAIL: the snapshot followed the gym';
+    update public.gyms set boards = v_listed where id = 'gym-0921';
+    raise notice 'PASS: a flag stores every listed board in order and the board it is about; that pair is not checked against the gym''s list; no flag changes a gym';
 end $$;
 
 -- No setup to flag; one flag per device and gym; the note is cleaned and cut.
@@ -1367,6 +2389,15 @@ begin
             ('a hold-set id of 100',            $q$public.flag_gym_setup('gym-0901', $1, 5, 40, array[100])$q$),
             ('a null element in the hold sets', $q$public.flag_gym_setup('gym-0901', $1, 5, 40, array[17, null])$q$),
             ('hold sets as a list of lists',    $q$public.flag_gym_setup('gym-0901', $1, 5, 40, '{{17,18},{19,20}}')$q$),
+            -- the board the flag is about: a pair the app has, whole or not at all
+            ('about a board with no angle',     $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, 5, null)$q$),
+            ('about an angle with no board',    $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, null, 40)$q$),
+            ('about a board the app lacks',     $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, 8, 40)$q$),
+            ('about layout 1',                  $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, 1, 40)$q$),
+            ('about an angle the board lacks',  $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, 5, 30)$q$),
+            ('about a Mini at 25',              $q$public.flag_gym_setup('gym-0901', $1, null, null, null, null, 7, 25)$q$),
+            ('a valid suggestion, about half a pair',
+             $q$public.flag_gym_setup('gym-0901', $1, 5, 40, null, 'the angle is wrong', 5, null)$q$),
             ('a null device id',                $q$public.flag_gym_setup('gym-0901', null, 5, 40)$q$),
             ('a null gym id',                   $q$public.flag_gym_setup(null, $1, 5, 40)$q$),
             ('everything null',                 $q$public.flag_gym_setup(null, null)$q$),
@@ -1403,7 +2434,7 @@ begin
     assert (select suggested_hold_sets is null and suggested_layout_id is null from public.gym_flags where gym_id = 'gym-0911' and device_id = d)
        and (select suggested_hold_sets is null and suggested_layout_id = 5 and suggested_angle = 25 from public.gym_flags where gym_id = 'gym-0912' and device_id = d),
         'FAIL: an empty hold-set list was stored as a list';
-    raise notice 'PASS: a flag''s suggestion follows the report''s rule; half a suggestion and hold sets without a board are invalid; closed and unknown gyms are unknown_gym';
+    raise notice 'PASS: a flag''s suggestion follows the report''s rule; half a suggestion, hold sets without a board, and an "about" that is half a pair or not a board of the app are invalid; closed and unknown gyms are unknown_gym';
 end $$;
 
 -- The same matrix as for reports, on the suggestion. A fresh device each time, on a confirmed gym.
@@ -1554,17 +2585,18 @@ end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (J) The unique-index path
--- The "already sent" check and the write are two statements. A live row for the same gym and
--- device can only appear between them from outside the two functions (the owner un-voiding a
--- row by hand), so it is injected here with a test-only trigger. The function must answer
--- "already_sent", not raise, and a report must leave the gym exactly as it was.
+-- The "already sent" check and the write are two statements. A live row for the same gym,
+-- device and board can only appear between them from outside the two functions (the owner
+-- un-voiding a row by hand), so it is injected here with a test-only trigger. The function must
+-- answer "already_sent", not raise, and a report must leave the gym exactly as it was.
 update public.gym_reports set created_at = created_at - interval '3 days';
 update public.gym_flags   set created_at = created_at - interval '3 days';
 
 create function public._test_inject_report() returns trigger language plpgsql as $f$
 begin
     insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied)
-    values (current_setting('test.inject_gym'), '00000000-0000-4000-8000-000000000050', 2, 40, false);
+    values (current_setting('test.inject_gym'), '00000000-0000-4000-8000-000000000050',
+            current_setting('test.inject_layout')::int, 40, false);
     return null;
 end $f$;
 create trigger zz_test_inject_report after update on public.gyms
@@ -1579,6 +2611,7 @@ begin
     -- on an unconfirmed gym: the update of the gym has already happened when the insert collides
     select * into g0 from public.gyms where id = 'gym-0038';
     perform set_config('test.inject_gym', 'gym-0038', true);
+    perform set_config('test.inject_layout', '5', true);
     set local role anon;
     v := public.report_gym_setup('gym-0038', d, 5, 40, array[17]);
     reset role;
@@ -1587,23 +2620,71 @@ begin
         'FAIL: the gym kept a setup whose log row was never written';
     assert (select count(*) from public.gym_reports) = n0, 'FAIL: a row was left behind';
 
-    -- on a listed gym: nothing to undo, the same answer
+    -- on a gym that lists the board type: nothing to undo, the same answer
     perform set_config('test.inject_gym', 'gym-0901', true);
     set local role anon;
     v := public.report_gym_setup('gym-0901', d, 5, 40);
     reset role;
     assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: a collision on the unique index (listed gym): ' || v::text;
     assert (select count(*) from public.gym_reports) = n0, 'FAIL: a row was left behind';
+
+    -- on a further board, signed in: the board that was just added is taken out again
+    select * into g0 from public.gyms where id = 'gym-0957';
+    perform set_config('test.inject_gym', 'gym-0957', true);
+    perform set_config('test.inject_layout', '4', true);
+    v := public._test_report('22222222-2222-2222-2222-00000000000a', 'gym-0957', d, 4, 40);
+    assert v = '{"result": "already_sent"}'::jsonb, 'FAIL: a collision on the unique index (further board): ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0957') is not distinct from g0,
+        'FAIL: the gym kept a further board whose log row was never written';
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: a row was left behind';
     raise notice 'PASS: a report that collides on the unique index answers already_sent and leaves the gym as it was';
 end $$;
 drop trigger zz_test_inject_report on public.gyms;
 drop function public._test_inject_report();
 
+-- A further board is never stored without its account (KTD6). The account is looked up before
+-- the write, so it can only vanish in between when its deletion commits in that instant. That is
+-- injected here: the trigger deletes the caller's account as the gym is updated, and the log row
+-- then fails on its reference. A first board would be kept without the link. A further board is
+-- not kept at all: "sign_in_needed", the gym as it was, and no row.
+create function public._test_delete_caller() returns trigger language plpgsql security definer as $f$
+begin
+    delete from auth.users where id = current_setting('test.delete_user')::uuid;
+    return null;
+end $f$;
+create trigger zz_test_delete_caller after update on public.gyms
+    for each statement execute function public._test_delete_caller();
+do $$
+declare
+    u constant uuid := '33333333-3333-3333-3333-000000000030';
+    v jsonb; g0 public.gyms; n0 int;
+begin
+    select count(*) into n0 from public.gym_reports;
+    select * into g0 from public.gyms where id = 'gym-0957';
+    perform set_config('test.delete_user', u::text, true);
+    v := public._test_report(u, 'gym-0957', '00000000-0000-4000-8000-000000000053', 4, 40);
+    assert v = '{"result": "sign_in_needed", "state": "confirmed",
+                 "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: a further board whose account vanished before the log row: ' || v::text;
+    assert (select g from public.gyms g where id = 'gym-0957') is not distinct from g0,
+        'FAIL: a further board was kept without its account';
+    assert (select count(*) from public.gym_reports) = n0, 'FAIL: a further board without its account left a log row';
+
+    -- the same on an empty gym is a first board: kept, without the link, as before
+    v := public._test_report(u, 'gym-0060', '00000000-0000-4000-8000-000000000053', 4, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: a first board whose account vanished before the log row: ' || v::text;
+    assert (select applied and not further and user_id is null from public.gym_reports where gym_id = 'gym-0060'),
+        'FAIL: that first board was not kept without the link';
+    raise notice 'PASS: a further board whose account vanishes before the log row is written is not kept: sign_in_needed, the gym as it was';
+end $$;
+drop trigger zz_test_delete_caller on public.gyms;
+drop function public._test_delete_caller();
+
 create function public._test_inject_flag() returns trigger language plpgsql as $f$
 begin
     if pg_trigger_depth() = 1 then
-        insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle)
-        values ('gym-0901', '00000000-0000-4000-8000-000000000051', 5, 40);
+        insert into public.gym_flags (gym_id, device_id, listed_boards)
+        values ('gym-0901', '00000000-0000-4000-8000-000000000051', '[]');
     end if;
     return null;
 end $f$;
@@ -1673,7 +2754,7 @@ begin
     v := public.flag_gym_setup('gym-0901', d);
     assert v = '{"result": "sent"}'::jsonb, 'FAIL: after the sequence was put right: ' || v::text;
     reset role;
-    raise notice 'PASS: a unique violation that is not the gym-and-device one stays an error and leaves nothing behind';
+    raise notice 'PASS: a unique violation that is not the gym, device and board one stays an error and leaves nothing behind';
 end $$;
 
 -- Both functions take a lock and then count. That is sound only when a statement sees what was
@@ -1723,12 +2804,28 @@ begin
     values ('gym-9500', 'pushed', 'norway', 'oslo', 'Pushed', 'Norway', 'Oslo', 59.91, 10.75);
     update public.gyms set name = 'Pushed gym' where id = 'gym-9500';
 
-    -- sets, promotes, undoes, closes and reopens (gym_admin.py)
-    update public.gyms set state = 'confirmed', layout_id = 3, angle = 40, hold_sets = '{5,6}' where id = 'gym-9500';
-    update public.gyms set state = 'confirmed' where id = 'gym-0903';
-    update public.gyms set state = 'reported' where id = 'gym-0903';
-    update public.gyms set state = 'closed', layout_id = null, angle = null, hold_sets = null where id = 'gym-9500';
+    -- adds a board, adds another, promotes, removes, undoes, closes and reopens (gym_admin.py).
+    -- Every one of these runs the two row checks, and so the three helpers, as this role.
+    update public.gyms set state = 'confirmed',
+        boards = '[{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"}]'
+    where id = 'gym-9500';
+    update public.gyms set
+        boards = '[{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"},
+                   {"layout_id": 3, "angle": 25, "hold_sets": null, "state": "confirmed"}]'
+    where id = 'gym-9500';
+    update public.gyms set state = 'confirmed',
+        boards = '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "confirmed"}]'
+    where id = 'gym-0903';
+    update public.gyms set state = 'reported',
+        boards = '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]'
+    where id = 'gym-0903';
+    update public.gyms set state = 'closed', boards = '[]' where id = 'gym-9500';
     update public.gyms set state = 'unconfirmed' where id = 'gym-9500';
+    -- inserts a new gym with its boards (sync_gyms.py push of a gym the table lacks)
+    insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, state, boards)
+    values ('gym-9501', 'pushed-with-boards', 'norway', 'oslo', 'Pushed with boards', 'Norway', 'Oslo', 59.92, 10.76,
+            'confirmed', '[{"layout_id": 4, "angle": 25, "hold_sets": null, "state": "confirmed"},
+                           {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]');
 
     -- voids reports, resolves flags, pauses and resumes
     select min(id) into v_id from public.gym_reports where not voided;
@@ -1746,17 +2843,20 @@ reset role;
 -- Everything above ran one call at a time. Here connection ONE stops in the middle of a call (an
 -- open transaction) while connection TWO makes a competing call, TWO is seen to WAIT, ONE
 -- commits, and TWO's answer is read. dblink ships with Postgres (contrib); the connections are
--- plain local ones. TWO is always `anon`; ONE is `anon` or, for the last three, the owner.
+-- plain local ones. ONE is `anon`, `authenticated` or the owner; TWO is always a client.
 update public.gym_reports set created_at = created_at - interval '3 days';
 update public.gym_flags   set created_at = created_at - interval '3 days';
 
 create extension if not exists dblink;
 
--- _test_race(first role, first statement, second statement): runs the first statement on ONE
--- inside a transaction and leaves it open, sends the second on TWO, waits until TWO is queued
--- behind a lock (and fails if it never is: a call that does not wait was not serialized), commits
--- ONE and hands back both answers. Each statement returns one jsonb value.
+-- _test_race(first role, first statement, second statement, first account, second account):
+-- runs the first statement on ONE inside a transaction and leaves it open, sends the second on
+-- TWO, waits until TWO is queued behind a lock (and fails if it never is: a call that does not
+-- wait was not serialized), commits ONE and hands back both answers. Each statement returns one
+-- jsonb value. The first role is `anon`, `authenticated` or `owner`; an account makes its
+-- connection that signed-in user, and TWO is `authenticated` when it has one and `anon` when not.
 create function public._test_race(p_first_role text, p_first text, p_second text,
+                                  p_first_uid uuid default null, p_second_uid uuid default null,
                                   out first_answer jsonb, out second_answer jsonb)
     language plpgsql
 as $f$
@@ -1769,9 +2869,11 @@ begin
     if not ('one' = any (coalesce(dblink_get_connections(), '{}'))) then
         perform dblink_connect('one', v_conninfo);
         perform dblink_connect('two', v_conninfo);
-        perform dblink_exec('two', 'set role anon');
     end if;
     perform dblink_exec('one', case p_first_role when 'owner' then 'reset role' else format('set role %I', p_first_role) end);
+    perform dblink_exec('one', format('set test.uid = %L', coalesce(p_first_uid::text, '')));
+    perform dblink_exec('two', format('set role %I', case when p_second_uid is null then 'anon' else 'authenticated' end));
+    perform dblink_exec('two', format('set test.uid = %L', coalesce(p_second_uid::text, '')));
     perform dblink_exec('one', 'begin');
     select t.v into first_answer from dblink('one', p_first) as t(v jsonb);
     perform dblink_send_query('two', p_second);
@@ -1789,22 +2891,42 @@ begin
     perform * from dblink_get_result('two') as t(v jsonb);   -- drained, so TWO can be used again
 end $f$;
 
--- (L1) Two devices report the same unconfirmed gym at once: exactly one applies.
+-- (L1) Two devices report the same board type for the same empty gym at once: exactly one applies.
 do $$
 declare r record;
 begin
     select * into r from public._test_race('anon',
         $q$select public.report_gym_setup('gym-0040', '00000000-0000-4000-8000-0000000000a1', 5, 40)$q$,
-        $q$select public.report_gym_setup('gym-0040', '00000000-0000-4000-8000-0000000000b1', 3, 25)$q$);
+        $q$select public.report_gym_setup('gym-0040', '00000000-0000-4000-8000-0000000000b1', 5, 25)$q$);
     assert r.first_answer ->> 'result' = 'applied', 'FAIL: (L1) the first report: ' || r.first_answer::text;
-    assert r.second_answer = '{"result": "already_known", "state": "reported", "layout_id": 5, "angle": 40, "hold_sets": null}'::jsonb,
+    assert r.second_answer = '{"result": "already_known", "state": "reported",
+                               "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
         'FAIL: (L1) the second of two simultaneous reports: ' || r.second_answer::text;
-    assert (select layout_id = 5 and angle = 40 from public.gyms where id = 'gym-0040'),
-        'FAIL: (L1) the gym does not have the first report''s setup';
+    assert (select boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]'::jsonb
+            from public.gyms where id = 'gym-0040'),
+        'FAIL: (L1) the gym does not list the first report''s board, alone';
     assert (select count(*) from public.gym_reports where gym_id = 'gym-0040' and applied) = 1
        and (select count(*) from public.gym_reports where gym_id = 'gym-0040' and not applied) = 1,
         'FAIL: (L1) expected one applied and one unapplied log row';
-    raise notice 'PASS: (L1) of two simultaneous reports on one gym exactly one applies; the other waits and gets already_known';
+    raise notice 'PASS: (L1) of two simultaneous first reports on one gym exactly one applies; the other waits and gets already_known';
+end $$;
+
+-- (L1b) The same with two board types, both signed out: the second finds a gym that lists a
+-- board and is not signed in, so it changes nothing and leaves no row.
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('anon',
+        $q$select public.report_gym_setup('gym-0048', '00000000-0000-4000-8000-0000000000a1', 5, 40)$q$,
+        $q$select public.report_gym_setup('gym-0048', '00000000-0000-4000-8000-0000000000b1', 3, 25)$q$);
+    assert r.first_answer ->> 'result' = 'applied', 'FAIL: (L1b) the first report: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "sign_in_needed", "state": "reported",
+                               "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (L1b) the second of two simultaneous first reports, of another board type: ' || r.second_answer::text;
+    assert (select jsonb_array_length(boards) = 1 from public.gyms where id = 'gym-0048')
+       and (select count(*) from public.gym_reports where gym_id = 'gym-0048') = 1,
+        'FAIL: (L1b) the second report wrote something';
+    raise notice 'PASS: (L1b) a signed-out first report that loses the race to another board type gets sign_in_needed and writes nothing';
 end $$;
 
 -- (L2) One device sends the same report twice at once: one row, the second is already_sent.
@@ -1858,8 +2980,8 @@ begin
 end $$;
 
 -- (L5) The same for flags: four in the window, two flags of different gyms at once.
-insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle)
-select 'gym-091' || n, '00000000-0000-4000-8000-0000000000c5', 2, 40 from generate_series(1, 4) as n;
+insert into public.gym_flags (gym_id, device_id, listed_boards)
+select 'gym-091' || n, '00000000-0000-4000-8000-0000000000c5', '[]' from generate_series(1, 4) as n;
 do $$
 declare r record;
 begin
@@ -1897,8 +3019,8 @@ end $$;
 
 -- (L7) The same for flags: 199 in the window, two devices at once.
 update public.gym_flags set created_at = created_at - interval '3 days';
-insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle)
-select 'gym-0901', gen_random_uuid(), 5, 40 from generate_series(1, 199);
+insert into public.gym_flags (gym_id, device_id, listed_boards)
+select 'gym-0901', gen_random_uuid(), '[]' from generate_series(1, 199);
 do $$
 declare r record;
 begin
@@ -1913,26 +3035,51 @@ begin
     raise notice 'PASS: (L7) two simultaneous flags cannot both take the last of the 200 slots';
 end $$;
 
--- (L8) The owner confirms a gym while a report on it is in flight. The report must see the
--- owner's committed setup and answer already_known with it. It must not apply over it, and it
--- must not answer from what the gym was when the call began.
+-- (L8) The owner confirms a gym while a first report on it is in flight. The report must see the
+-- owner's committed board and answer from it. It must not apply over it, and it must not answer
+-- from what the gym was when the call began. Signed out, with the owner's board type at another
+-- angle: already_known with the owner's list.
 update public.gym_reports set created_at = created_at - interval '3 days';
 update public.gym_flags   set created_at = created_at - interval '3 days';
 do $$
 declare r record;
 begin
     select * into r from public._test_race('owner',
-        $q$update public.gyms set state = 'confirmed', layout_id = 2, angle = 25, hold_sets = '{2,3}'
+        $q$update public.gyms set state = 'confirmed',
+               boards = '[{"layout_id": 2, "angle": 25, "hold_sets": [2, 3], "state": "confirmed"}]'
            where id = 'gym-0046' returning to_jsonb(state)$q$,
-        $q$select public.report_gym_setup('gym-0046', '00000000-0000-4000-8000-0000000000b8', 5, 40)$q$);
+        $q$select public.report_gym_setup('gym-0046', '00000000-0000-4000-8000-0000000000b8', 2, 40)$q$);
     assert r.first_answer = '"confirmed"'::jsonb, 'FAIL: (L8) the owner''s update: ' || r.first_answer::text;
-    assert r.second_answer = '{"result": "already_known", "state": "confirmed", "layout_id": 2, "angle": 25, "hold_sets": [2, 3]}'::jsonb,
+    assert r.second_answer = '{"result": "already_known", "state": "confirmed",
+                               "boards": [{"layout_id": 2, "angle": 25, "hold_sets": [2, 3], "state": "confirmed"}]}'::jsonb,
         'FAIL: (L8) a report in flight while the owner confirmed the gym: ' || r.second_answer::text;
-    assert (select state = 'confirmed' and layout_id = 2 and angle = 25 and hold_sets = array[2, 3] and reported_at is null
+    assert (select state = 'confirmed'
+                   and boards = '[{"layout_id": 2, "angle": 25, "hold_sets": [2, 3], "state": "confirmed"}]'::jsonb
             from public.gyms where id = 'gym-0046'),
-        'FAIL: (L8) the report overwrote the owner''s setup';
+        'FAIL: (L8) the report overwrote the owner''s board';
     assert (select not applied from public.gym_reports where gym_id = 'gym-0046'), 'FAIL: (L8) the report is logged as applied';
-    raise notice 'PASS: (L8) a report in flight while the owner confirms the gym waits, then answers already_known with the owner''s setup';
+    raise notice 'PASS: (L8) a report in flight while the owner confirms the gym waits, then answers already_known with the owner''s list';
+end $$;
+
+-- (L8b) The same with a signed-in caller and another board type. What began as a first report is
+-- a further board by the time it runs: it is added next to the owner's board, which stands.
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('owner',
+        $q$update public.gyms set state = 'confirmed',
+               boards = '[{"layout_id": 2, "angle": 25, "hold_sets": [2, 3], "state": "confirmed"}]'
+           where id = 'gym-0045' returning to_jsonb(state)$q$,
+        $q$select public.report_gym_setup('gym-0045', '00000000-0000-4000-8000-0000000000b8', 5, 40)$q$,
+        null, '22222222-2222-2222-2222-00000000000b');
+    assert r.second_answer = '{"result": "applied", "state": "confirmed",
+                               "boards": [{"layout_id": 2, "angle": 25, "hold_sets": [2, 3], "state": "confirmed"},
+                                          {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (L8b) a signed-in report in flight while the owner confirmed the gym with another board: ' || r.second_answer::text;
+    assert (select applied and further and user_id = '22222222-2222-2222-2222-00000000000b'
+            from public.gym_reports where gym_id = 'gym-0045'),
+        'FAIL: (L8b) the report is not logged as a further board with its account';
+    raise notice 'PASS: (L8b) a signed-in report in flight while the owner confirms the gym with another board is added next to it, as a further board';
 end $$;
 
 -- (L9) The owner closes a gym while a report on it is in flight: unknown_gym, and no log row.
@@ -1944,7 +3091,7 @@ begin
         $q$select public.report_gym_setup('gym-0047', '00000000-0000-4000-8000-0000000000b9', 5, 40)$q$);
     assert r.second_answer = '{"result": "unknown_gym"}'::jsonb,
         'FAIL: (L9) a report in flight while the owner closed the gym: ' || r.second_answer::text;
-    assert (select state = 'closed' and layout_id is null from public.gyms where id = 'gym-0047'),
+    assert (select state = 'closed' and boards = '[]'::jsonb from public.gyms where id = 'gym-0047'),
         'FAIL: (L9) the report reopened or changed the closed gym';
     assert not exists (select 1 from public.gym_reports where gym_id = 'gym-0047'), 'FAIL: (L9) a log row was written';
     raise notice 'PASS: (L9) a report in flight while the owner closes the gym answers unknown_gym and writes nothing';
@@ -1955,7 +3102,7 @@ do $$
 declare r record;
 begin
     select * into r from public._test_race('owner',
-        $q$update public.gyms set state = 'unconfirmed', layout_id = null, angle = null, hold_sets = null, reported_at = null
+        $q$update public.gyms set state = 'unconfirmed', boards = '[]'
            where id = 'gym-0040' returning to_jsonb(state)$q$,
         $q$select public.flag_gym_setup('gym-0040', '00000000-0000-4000-8000-0000000000ba', 3, 40, null, 'wrong board')$q$);
     assert r.second_answer = '{"result": "no_setup"}'::jsonb,
@@ -1964,10 +3111,255 @@ begin
     raise notice 'PASS: (L10) a flag in flight while the owner undoes the report answers no_setup and stores nothing';
 end $$;
 
+-- (L11) Two signed-in climbers add different board types to one gym at once: both are added, and
+-- the list holds both in order, whichever came first. The second one's place is BEFORE the
+-- boards that are there, so an append that only ever added at the end would fail here.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('authenticated',
+        $q$select public.report_gym_setup('gym-0958', '00000000-0000-4000-8000-0000000000ab', 6, 40)$q$,
+        $q$select public.report_gym_setup('gym-0958', '00000000-0000-4000-8000-0000000000bb', 2, 25)$q$,
+        '22222222-2222-2222-2222-00000000000a', '22222222-2222-2222-2222-00000000000b');
+    assert r.first_answer = '{"result": "applied", "state": "confirmed",
+                              "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+                                         {"layout_id": 6, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (L11) the first further board: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "applied", "state": "confirmed",
+                               "boards": [{"layout_id": 2, "angle": 25, "hold_sets": null, "state": "reported"},
+                                          {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"},
+                                          {"layout_id": 6, "angle": 40, "hold_sets": null, "state": "reported"}]}'::jsonb,
+        'FAIL: (L11) the second of two simultaneous further boards of different types: ' || r.second_answer::text;
+    assert (select boards from public.gyms where id = 'gym-0958') = (r.second_answer -> 'boards'),
+        'FAIL: (L11) the gym does not list both further boards in order';
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0958' and applied and further and user_id is not null) = 2,
+        'FAIL: (L11) expected two applied further rows, each with its account';
+    raise notice 'PASS: (L11) two simultaneous further boards of different types are both added, in order';
+end $$;
+
+-- (L12) Two signed-in climbers add the same board type at once, at different angles: one is
+-- added, the other finds the type listed.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('authenticated',
+        $q$select public.report_gym_setup('gym-0959', '00000000-0000-4000-8000-0000000000ac', 4, 40)$q$,
+        $q$select public.report_gym_setup('gym-0959', '00000000-0000-4000-8000-0000000000bc', 4, 25)$q$,
+        '22222222-2222-2222-2222-00000000000a', '22222222-2222-2222-2222-00000000000b');
+    assert r.first_answer ->> 'result' = 'applied', 'FAIL: (L12) the first further board: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "already_known", "state": "confirmed",
+                               "boards": [{"layout_id": 4, "angle": 40, "hold_sets": null, "state": "reported"},
+                                          {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (L12) the second of two simultaneous further boards of one type: ' || r.second_answer::text;
+    assert (select jsonb_array_length(boards) = 2 from public.gyms where id = 'gym-0959'),
+        'FAIL: (L12) the gym lists the board type twice';
+    assert (select count(*) from public.gym_reports where gym_id = 'gym-0959' and applied and further) = 1
+       and (select count(*) from public.gym_reports where gym_id = 'gym-0959' and not applied and not further) = 1,
+        'FAIL: (L12) expected one further row and one unapplied row';
+    raise notice 'PASS: (L12) of two simultaneous further boards of one type one is added; the other waits and gets already_known';
+end $$;
+
+-- (L13) One account on two devices at once, at two gyms: its one further board of the day is
+-- used once.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('authenticated',
+        $q$select public.report_gym_setup('gym-0960', '00000000-0000-4000-8000-0000000000ad', 3, 40)$q$,
+        $q$select public.report_gym_setup('gym-0961', '00000000-0000-4000-8000-0000000000bd', 3, 40)$q$,
+        '22222222-2222-2222-2222-00000000000a', '22222222-2222-2222-2222-00000000000a');
+    assert r.first_answer ->> 'result' = 'applied', 'FAIL: (L13) the account''s further board: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "limit", "state": "confirmed",
+                               "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (L13) one account on two devices at once added two further boards: ' || r.second_answer::text;
+    assert (select jsonb_array_length(boards) = 1 from public.gyms where id = 'gym-0961'), 'FAIL: (L13) the refused board was added';
+    assert (select count(*) from public.gym_reports
+            where user_id = '22222222-2222-2222-2222-00000000000a' and further and created_at > now() - interval '24 hours') = 1,
+        'FAIL: (L13) the account has other than one further board in the window';
+    raise notice 'PASS: (L13) one account on two devices at once cannot add two further boards';
+end $$;
+
+-- (L14) The last of the 20 for all accounts: with 19 further boards in the window, two accounts
+-- at once use it once.
+update public.gym_reports set created_at = created_at - interval '3 days';
+insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied, further)
+select 'gym-0901', gen_random_uuid(), 4, 40, true, true from generate_series(1, 19);
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('authenticated',
+        $q$select public.report_gym_setup('gym-0962', '00000000-0000-4000-8000-0000000000ae', 3, 40)$q$,
+        $q$select public.report_gym_setup('gym-0963', '00000000-0000-4000-8000-0000000000be', 3, 40)$q$,
+        '22222222-2222-2222-2222-00000000000a', '22222222-2222-2222-2222-00000000000b');
+    assert r.first_answer ->> 'result' = 'applied', 'FAIL: (L14) further board 20: ' || r.first_answer::text;
+    assert r.second_answer ->> 'result' = 'limit' and r.second_answer ? 'boards',
+        'FAIL: (L14) two accounts at once both took the day''s last further board: ' || r.second_answer::text;
+    assert (select jsonb_array_length(boards) = 1 from public.gyms where id = 'gym-0963'), 'FAIL: (L14) the refused board was added';
+    assert (select count(*) from public.gym_reports where further and created_at > now() - interval '24 hours') = 20,
+        'FAIL: (L14) the window holds other than 20 further boards';
+    raise notice 'PASS: (L14) two simultaneous further boards cannot both take the last of the 20';
+end $$;
+
+-- (L15) The owner adds a board type while a climber's further board of that type waits: the
+-- climber's report then finds the type listed, and the owner's write stands as written.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('owner',
+        $q$update public.gyms set
+               boards = '[{"layout_id": 4, "angle": 40, "hold_sets": [11], "state": "confirmed"},
+                          {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
+           where id = 'gym-0964' returning to_jsonb(state)$q$,
+        $q$select public.report_gym_setup('gym-0964', '00000000-0000-4000-8000-0000000000bf', 4, 25, '{12}')$q$,
+        null, '22222222-2222-2222-2222-00000000000b');
+    assert r.second_answer = '{"result": "already_known", "state": "confirmed",
+                               "boards": [{"layout_id": 4, "angle": 40, "hold_sets": [11], "state": "confirmed"},
+                                          {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}'::jsonb,
+        'FAIL: (L15) a further board in flight while the owner added that board type: ' || r.second_answer::text;
+    assert (select boards from public.gyms where id = 'gym-0964') = (r.second_answer -> 'boards'),
+        'FAIL: (L15) the climber''s report changed the owner''s list';
+    assert (select not applied and not further from public.gym_reports where gym_id = 'gym-0964'),
+        'FAIL: (L15) the report is not logged as unapplied';
+    raise notice 'PASS: (L15) a further board in flight while the owner adds that board type answers already_known; the owner''s write stands';
+end $$;
+
+-- (L16) The owner closes the gym while a further board waits: unknown_gym, nothing written.
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('owner',
+        $q$update public.gyms set state = 'closed', boards = '[]' where id = 'gym-0965' returning to_jsonb(state)$q$,
+        $q$select public.report_gym_setup('gym-0965', '00000000-0000-4000-8000-0000000000c0', 4, 25)$q$,
+        null, '22222222-2222-2222-2222-00000000000b');
+    assert r.second_answer = '{"result": "unknown_gym"}'::jsonb,
+        'FAIL: (L16) a further board in flight while the owner closed the gym: ' || r.second_answer::text;
+    assert (select state = 'closed' and boards = '[]'::jsonb from public.gyms where id = 'gym-0965'),
+        'FAIL: (L16) the report reopened or changed the closed gym';
+    assert not exists (select 1 from public.gym_reports where gym_id = 'gym-0965'), 'FAIL: (L16) a log row was written';
+    raise notice 'PASS: (L16) a further board in flight while the owner closes the gym answers unknown_gym and writes nothing';
+end $$;
+
+-- (L17) The owner changes a gym's boards while a flag on it is in flight: the flag's snapshot is
+-- the list as it stands when the flag commits, not the one the gym had when the call began.
+do $$
+declare r record;
+begin
+    select * into r from public._test_race('owner',
+        $q$update public.gyms set
+               boards = '[{"layout_id": 3, "angle": 25, "hold_sets": null, "state": "confirmed"},
+                          {"layout_id": 5, "angle": 40, "hold_sets": [17, 18], "state": "confirmed"}]'
+           where id = 'gym-0966' returning to_jsonb(state)$q$,
+        $q$select public.flag_gym_setup('gym-0966', '00000000-0000-4000-8000-0000000000c1', null, null, null, null, 5, 40)$q$);
+    assert r.second_answer = '{"result": "sent"}'::jsonb,
+        'FAIL: (L17) a flag in flight while the owner changed the gym''s boards: ' || r.second_answer::text;
+    assert (select listed_boards = '[{"layout_id": 3, "angle": 25, "hold_sets": null, "state": "confirmed"},
+                                     {"layout_id": 5, "angle": 40, "hold_sets": [17, 18], "state": "confirmed"}]'::jsonb
+                   and about_layout_id = 5 and about_angle = 40
+            from public.gym_flags where gym_id = 'gym-0966'),
+        'FAIL: (L17) the flag''s snapshot is not the gym''s list at commit';
+    raise notice 'PASS: (L17) a flag in flight while the owner changes the boards stores the list as it is at commit';
+end $$;
+
 do $$ begin perform dblink_disconnect('one'); perform dblink_disconnect('two'); end $$;
-drop function public._test_race(text, text, text);
+drop function public._test_race(text, text, text, uuid, uuid);
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- (T) The owner's compare-and-set (KTD10)
+-- The owner's scripts change a gym with one UPDATE filtered on its id AND on `updated_at`
+-- exactly as they read it, so a write that crossed another one changes no row. They read the
+-- value as JSON text and send it back as text, in a filter the API casts to timestamptz. What
+-- must hold: the text finds the row again, to the microsecond; it stops finding it after any
+-- write, a climber's report included; and it does not depend on the time zone of either session.
+-- Each block below is its own transaction, because the trigger stamps `updated_at` with now(),
+-- which is the START of the transaction: two writes in one transaction leave the same value.
+update public.gym_reports set created_at = created_at - interval '3 days';
+do $$
+declare v_json text; v_text text;
+begin
+    -- as the API hands it out (JSON), and as a plain cast to text
+    select to_jsonb(g.updated_at) #>> '{}', g.updated_at::text into v_json, v_text
+    from public.gyms g where g.id = 'gym-0967';
+    assert v_json ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?[+-]\d\d:\d\d$',
+        'FAIL: (T) the JSON form of updated_at is not what the scripts are written for: ' || v_json;
+    perform set_config('test.cas_json', v_json, false);
+    perform set_config('test.cas_text', v_text, false);
+    assert (select count(*) from public.gyms g
+            where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_json')::timestamptz) = 1
+       and (select count(*) from public.gyms g
+            where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_text')::timestamptz) = 1,
+        'FAIL: (T) updated_at read as text does not find its row again';
+    raise notice 'PASS: (T) updated_at read as text and sent back as a filter matches its one row';
+end $$;
+
+-- Another session time zone, on either side: the token read under one zone matches under another.
+do $$
+declare v_other text; v_zone text;
+begin
+    foreach v_zone in array array['Asia/Kolkata', 'America/St_Johns', 'Pacific/Chatham', 'UTC'] loop
+        perform set_config('timezone', v_zone, true);
+        assert (select count(*) from public.gyms g
+                where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_json')::timestamptz) = 1
+           and (select count(*) from public.gyms g
+                where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_text')::timestamptz) = 1,
+            'FAIL: (T) a token read under one time zone does not match under ' || v_zone;
+        -- and one read under THIS zone names the same instant
+        select to_jsonb(g.updated_at) #>> '{}' into v_other from public.gyms g where g.id = 'gym-0967';
+        assert v_other::timestamptz = current_setting('test.cas_json')::timestamptz,
+            'FAIL: (T) the token read under ' || v_zone || ' is another instant: ' || v_other;
+    end loop;
+    raise notice 'PASS: (T) the token matches its row under any session time zone';
+end $$;
+
+-- A climber's further board on that gym, in its own transaction: the old token finds nothing.
+do $$
+declare v jsonb;
+begin
+    v := public._test_report('22222222-2222-2222-2222-00000000000b', 'gym-0967', gen_random_uuid(), 2, 40);
+    assert v ->> 'result' = 'applied', 'FAIL: (T) setting up the report: ' || v::text;
+end $$;
+do $$
+declare v_json text;
+begin
+    assert (select count(*) from public.gyms g
+            where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_json')::timestamptz) = 0
+       and (select count(*) from public.gyms g
+            where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_text')::timestamptz) = 0,
+        'FAIL: (T) a token read before a climber''s report still matches after it: an owner write would overwrite the report';
+    -- the token for the next write is the one the row has now
+    select to_jsonb(g.updated_at) #>> '{}' into v_json from public.gyms g where g.id = 'gym-0967';
+    perform set_config('test.cas_json', v_json, false);
+    raise notice 'PASS: (T) a token read before a report on the gym matches no row after it';
+end $$;
+
+-- An owner write that touches nothing but a file-owned field (a push) moves it too …
+update public.gyms set name = 'Further 47, renamed' where id = 'gym-0967';
+do $$
+begin
+    assert (select count(*) from public.gyms g
+            where g.id = 'gym-0967' and g.updated_at = current_setting('test.cas_json')::timestamptz) = 0,
+        'FAIL: (T) a token read before a push still matches after it';
+    raise notice 'PASS: (T) a token read before any write to the gym, a push included, matches no row after it';
+end $$;
+
+-- … and two writes in ONE transaction leave one value, which is why a script writes a gym once,
+-- or takes its next token from the row its write returned (KTD10).
+do $$
+declare t1 timestamptz; t2 timestamptz;
+begin
+    update public.gyms set name = 'Further 47, once' where id = 'gym-0967' returning updated_at into t1;
+    update public.gyms set name = 'Further 47, twice' where id = 'gym-0967' returning updated_at into t2;
+    assert t1 = t2, 'FAIL: (T) two writes in one transaction were expected to leave one updated_at';
+    raise notice 'PASS: (T) updated_at is the start of the writing transaction: an equality is the only sound filter';
+end $$;
+
+drop function public._test_report(uuid, text, uuid, int, int, int[]);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+
 -- (M) Row level security as the second layer
 -- Hand the table privileges back, as a stray GRANT or a dashboard toggle one day might. With no
 -- policy on the three private tables and only a SELECT policy on gyms, clients still read and
@@ -1995,8 +3387,8 @@ begin
                values ('gym-9002', 'forged', 'sweden', 'umea', 'Forged', 'Sweden', 'Umeå', 1, 1)$q$,
             $q$insert into public.gym_reports (gym_id, device_id, layout_id, angle, applied)
                values ('gym-0001', gen_random_uuid(), 5, 40, true)$q$,
-            $q$insert into public.gym_flags (gym_id, device_id, listed_layout_id, listed_angle)
-               values ('gym-0901', gen_random_uuid(), 5, 40)$q$
+            $q$insert into public.gym_flags (gym_id, device_id, listed_boards)
+               values ('gym-0901', gen_random_uuid(), '[]')$q$
         ] loop
             begin
                 execute v_sql;

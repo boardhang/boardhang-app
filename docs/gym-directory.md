@@ -105,8 +105,9 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `layoutId`, `angle`, `boardName` | The board, for a reported or confirmed gym only; `null` otherwise. Validation rejects a board or angle the app lacks and a name that is not that board's. |
 | `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. `null` for a gym without a board. |
 
-The `gyms` table mirrors this in snake_case, without `boardName`, plus `reported_at` (when a
-climber's report became the setup) and `updated_at`.
+The `gyms` table holds the same gym fields in snake_case, `updated_at`, and the gym's boards
+as one list, `boards` (see [The database](#the-database)). When a board was reported is in
+the report log, not on the gym.
 
 Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
 text on its page and not its address. A gym moved to another city keeps its old `citySlug`
@@ -142,15 +143,56 @@ the contract.
 
 | Table | Holds | Client access |
 | --- | --- | --- |
-| `gyms` | One row per gym. | `anon` and `authenticated` may select rows that are not closed. No write. |
-| `gym_reports` | Append-only log of every accepted report: what was sent, `applied` (it became the gym's setup), `voided` (the owner undid it). | None. |
-| `gym_flags` | One row per flag: the setup listed at that moment, the suggested setup, the note, `resolved`. | None. |
+| `gyms` | One row per gym, with its `state` and `boards`, the list of every board it has. | `anon` and `authenticated` may select rows that are not closed. No write. |
+| `gym_reports` | Append-only log of every accepted report: what was sent, `applied` (it became one of the gym's boards), `further` (it was added to a gym that already listed a board), `voided` (the owner undid it). | None. |
+| `gym_flags` | One row per flag: every board listed at that moment (`listed_boards`), the board the flag is about (`about_layout_id`, `about_angle`), the suggested setup, the note, `resolved`. | None. |
 | `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
 
 Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
 deleted, so the record stays and the link goes. Row level security is on for all four
 tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
 service-role key; no policy or function reads an admin claim.
+
+### A gym's boards
+
+`gyms.boards` is one JSON list on the gym's row, empty for a gym without a board. An entry
+is one board at one angle:
+
+```json
+{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"}
+```
+
+- `state` is `reported` (a climber sent it in) or `confirmed` (the owner checked it).
+- `hold_sets` is a sorted list of ids, or `null` when not known.
+- The same board type at two angles is two entries. That is how a wall that tilts is listed.
+- The entries are in one order: layout id rising, then angle falling. No board and angle is
+  in the list twice.
+
+Two row checks hold for every writer, the owner's scripts included:
+
+| Check | Refuses |
+| --- | --- |
+| `gyms_boards_valid` | A value that is not such a list: an entry with a missing or extra key, a board or angle the app lacks, hold sets that are not sorted ids, a status other than the two, entries out of order or repeated. |
+| `gyms_state_fits_boards` | A `state` that disagrees with the list, or is none of the four. |
+
+| `state` | `boards` |
+| --- | --- |
+| `unconfirmed` | Empty. |
+| `reported` | At least one board, none confirmed. |
+| `confirmed` | At least one confirmed board. A reported one may stand next to it. |
+| `closed` | Empty. |
+
+The checks call three private functions: `gym_boards_are_valid`, `gym_state_fits_boards`
+and `gym_setup_is_valid`, which holds the board and angle pairs. No client role may execute
+them. A later migration replaces one only with the same arguments and only to accept more:
+Postgres checks a row again on its next write, not when a function changes, so a function
+that began to refuse a stored board would make that gym's next write fail.
+
+`updated_at` changes on every write to the row, a climber's report included. A writer that
+replaces the list sends the `updated_at` it read as an equality filter, so a write that
+crossed another one changes no row.
+
+### The two functions
 
 Two `security definer` functions are the only way a client writes, and both are granted to
 `anon` as well as `authenticated`. They answer with one JSON object and raise nothing a
@@ -160,26 +202,47 @@ client must tell apart.
 
 | `result` | Means |
 | --- | --- |
-| `applied` | The gym had no setup; it is reported with this one. Carries `state`, `layout_id`, `angle`, `hold_sets`. |
-| `already_known` | The gym had a setup; nothing changed. Carries the listed setup. A log row is written with `applied` false. |
-| `already_sent` | This device has reported this gym. |
+| `applied` | The board is one of the gym's boards now. A gym that listed none is reported with this one. A gym that listed others keeps its state and every board it had. |
+| `already_known` | The gym lists this board type, at this or another angle. Nothing changed. A log row is written with `applied` false. |
+| `sign_in_needed` | The gym lists boards, none of this type, and the caller is not signed in. Nothing is written. |
+| `already_sent` | This device has reported this board for this gym. |
 | `limit` | Over a limit, or reports are paused. |
 | `invalid` | An argument is missing or is not a board, angle or hold-set list the app supports. |
 | `unknown_gym` | No such gym, or it is closed. |
 
-`flag_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets, p_note)`, where
-everything after the device id is optional:
+`applied`, `already_known` and `sign_in_needed` carry `state` and `boards`: the gym's state
+and its full list as the call ends. So does a `limit` that is about further boards. A
+`limit` without a list is a general limit or a pause and says nothing about the gym.
+
+Once the arguments, the pause switch, "already sent" and the general limits have passed,
+what the gym lists decides:
+
+| The gym | The caller | Answer |
+| --- | --- | --- |
+| Does not exist, or is closed | Anyone | `unknown_gym` |
+| Lists no board | Anyone | `applied` |
+| Lists this board type, at any angle | Anyone | `already_known` |
+| Lists boards, none of this type | Not signed in | `sign_in_needed` |
+| Lists boards, none of this type | Signed in, over a further-board limit | `limit` |
+| Lists boards, none of this type | Signed in | `applied` |
+
+`flag_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets, p_note,
+p_about_layout_id, p_about_angle)`, where everything after the device id is optional:
 
 | `result` | Means |
 | --- | --- |
-| `sent` | Stored, open. The gym is not changed. |
+| `sent` | Stored, open, with every board the gym lists. The gym is not changed. |
 | `already_sent` | This device has flagged this gym. |
 | `limit` | Over a limit, or flags are paused. |
-| `invalid` | As for a report. A suggested board needs its angle; hold sets without a board are refused. |
+| `invalid` | As for a report. A suggested board needs its angle; hold sets without a board are refused. The board the flag is about is a board and an angle the app has, or neither. |
 | `unknown_gym` | No such gym, or it is closed. |
-| `no_setup` | The gym has no setup to flag. |
+| `no_setup` | The gym lists no board to flag. |
 
-The checks run in this order: arguments, paused, already sent, the limits, then the gym. Only
+The board a flag is about is not checked against the gym's list. The list on a climber's
+device can be older than the gym's row, and the stored list shows what the gym had.
+
+The checks run in this order: arguments, paused, already sent, the general limits, then the
+gym, and for a report only then who the caller is and the limits on further boards. Only
 `applied`, `already_known` and `sent` write a row.
 
 - **What is accepted.** Layout ids 2 to 7; angle 40 on every board and 25 on the four
@@ -188,16 +251,27 @@ The checks run in this order: arguments, paused, already sent, the limits, then 
   made one line and is cut to 280 characters. The board and angle pairs live in
   `gym_setup_is_valid` and mirror `web/src/board/boards.ts`; a board or angle added to the
   app needs a migration that replaces that function.
-- **First report wins.** One conditional update sets the setup only where the gym is
-  unconfirmed. A report never changes a gym that has a setup.
-- **Limits.** One device reports a given gym once and flags a given gym once. One device
-  sends at most 5 reports and 5 flags in 24 hours. All devices together send at most 200
-  reports and 200 flags in 24 hours. Reports and flags are counted apart.
+- **What a report can do.** Give a gym that lists no board its first one: anyone, signed in
+  or not, and the first report wins. Add one board of a type the gym does not list: a
+  signed-in climber only. The new board is stored as reported, in its place in the list. A
+  report never changes or removes a board a gym lists, its hold sets included, and never
+  adds a second angle of a listed board type: that is the owner's to do. Each of these is
+  one conditional update of the gym's row.
+- **Signed in** is looked up in `auth.users` at the moment of the call, not read from the
+  token: the account exists and is not anonymous, not banned, not deleted and has a
+  confirmed email. A further board is never stored without the account that added it. A
+  first board is kept without one, as before.
+- **Limits.** One device reports a given board of a given gym once and flags a given gym
+  once. One device sends at most 5 reports and 5 flags in 24 hours. All devices together
+  send at most 200 reports and 200 flags in 24 hours. Reports and flags are counted apart.
+  Further boards have two limits of their own: one account adds at most 1 in 24 hours, and
+  all accounts together at most 20.
 - **What counts.** Every row written in the last 24 hours: a report that was not applied
   counts, and so does one the owner has voided, so an undo does not hand out a fresh
-  allowance. A refused call writes nothing and uses nothing. Voiding a report lets its
-  device report that gym again; resolving a flag does not let its device flag that gym
-  again.
+  allowance. The further-board limits count the rows marked `further`, voided ones
+  included. A refused call writes nothing and uses nothing; `sign_in_needed` and the
+  further-board `limit` are refusals. Voiding a report lets its device report that board of
+  that gym again; resolving a flag does not let its device flag that gym again.
 - **The device id** is a random UUID the app makes on first use and keeps in localStorage
   under `gymReportsDeviceId`. It is not a secret and a determined sender can rotate it: the
   all-devices limit, the pause switch and bulk undo are the backstop. When the id cannot be
