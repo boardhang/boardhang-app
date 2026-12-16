@@ -30,7 +30,7 @@ Gym names, positions and the `led` flag were copied once from a public list of M
 locations as it stood in May 2026. Home boards on that list were left out. Nothing refreshes it.
 
 A few ids are missing from the sequence: twelve entries that were the same gym as another
-entry were taken out before the list was first published, and 66 entries were taken out
+entry were taken out before the list was first published, and 70 entries were taken out
 in December 2026 after the owner went through the list: home boards, entries named after a
 person or with no gym name, entries whose pin sat on a city centre or on another entry, and
 double entries. Those ids are not reused either.
