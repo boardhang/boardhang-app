@@ -40,3 +40,7 @@ The `city` and `country` fields were looked up from each gym's position with
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and are made
 available here under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/).
 Names corrected by hand afterwards are part of the same file.
+
+Most `address` and `website` values were read from OpenStreetMap in December 2026 with
+`scripts/find_gym_addresses.py`, each one checked against the gym's own website before it
+was taken, and are under the same credit and licence. The rest were written by hand.
