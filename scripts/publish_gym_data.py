@@ -13,7 +13,8 @@ can read gym-data/ at build time. This writes a copy into each, and both are com
     site/lib/gyms.generated.json   every gym, closed ones included (a closed gym keeps its page),
                                    plus `holdSetNames`: the site has no board registry
     web/public/gyms.json           what the map needs; closed gyms left out; null fields dropped;
-                                   `state` only when it is "reported"
+                                   `boards` only when the gym has one; `state`, on a gym and on
+                                   a board, only when it is "reported"
 
 It also writes gym-data/boards.generated.json, the board table of gym_lib as JSON. Nothing
 ships it: web/src/gyms/gymData.test.ts reads it to compare that table with the app's registry.
@@ -33,14 +34,14 @@ WEB_COPY = os.path.join("web", "public", "gyms.json")
 
 BOARDS_COPY = os.path.join("gym-data", "boards.generated.json")
 
-# The app copy's keys, in order. A gym with a `layoutId` has a board: one a climber reported
-# when `state` is there, a confirmed one when it is not.
-WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "layoutId", "angle",
-            "boardName", "holdSets")
+# The app copy's keys, in order. A gym with `boards` has a board. A board with a `state` is
+# one a climber reported and a board without is confirmed; a gym with a `state` has reported
+# boards only.
+WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "boards")
 
-# Both copies hold ONE board per gym, in four fields on the gym, while gym-data/gyms.json
-# holds a list. Each copy takes the list in the commit that changes its reader (the site,
-# then the app); until then a copy is built from the gym's only board.
+# The site copy still holds ONE board per gym, in four fields on the gym, while
+# gym-data/gyms.json and the app copy hold a list. It takes the list in the commit that
+# changes the site; until then it is built from the gym's only board.
 _ONE_BOARD_KEYS = ("layoutId", "angle", "boardName", "holdSets")
 
 
@@ -50,14 +51,19 @@ def _one_board(g):
     return {**{k: g[k] for k in lib.GYM_KEYS if k != "boards"}, **{k: board.get(k) for k in _ONE_BOARD_KEYS}}
 
 
+def _in_order(gyms):
+    """The gyms in id order, or InvalidGyms."""
+    lib.render_gyms(gyms)  # validates
+    return sorted(gyms, key=lib.id_number)
+
+
 def _checked(gyms):
     """The gyms in id order, each with one board at most, or InvalidGyms."""
-    lib.render_gyms(gyms)  # validates
-    several = [f"{lib.label(g)}: has {len(g['boards'])} boards, and the published copies hold one per gym"
-               for g in gyms if len(g["boards"]) > 1]
+    several = [f"{lib.label(g)}: has {len(g['boards'])} boards, and the site copy holds one per gym"
+               for g in _in_order(gyms) if len(g["boards"]) > 1]
     if several:
         raise lib.InvalidGyms(several)
-    return [_one_board(g) for g in sorted(gyms, key=lib.id_number)]
+    return [_one_board(g) for g in _in_order(gyms)]
 
 
 def site_text(gyms):
@@ -66,15 +72,23 @@ def site_text(gyms):
                              for g in _checked(gyms)])
 
 
+def _only_reported(record):
+    """`record` without its nulls, and without its `state` unless that is "reported"."""
+    return {k: v for k, v in record.items() if v is not None and (k != "state" or v == lib.REPORTED)}
+
+
 def _web_record(g):
-    record = {k: g[k] for k in WEB_KEYS if g[k] is not None}
-    if record["state"] != lib.REPORTED:
-        del record["state"]
+    """A gym as the app copy holds it: every board it lists, and no `boards` when it has none."""
+    record = _only_reported({k: g[k] for k in WEB_KEYS})
+    if record["boards"]:
+        record["boards"] = [_only_reported({k: b[k] for k in lib.BOARD_ENTRY_KEYS}) for b in g["boards"]]
+    else:
+        del record["boards"]
     return record
 
 
 def web_text(gyms):
-    return lib.render_lines([_web_record(g) for g in _checked(gyms) if g["state"] != lib.CLOSED])
+    return lib.render_lines([_web_record(g) for g in _in_order(gyms) if g["state"] != lib.CLOSED])
 
 
 def boards_text():

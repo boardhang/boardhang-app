@@ -60,8 +60,8 @@ app admin edits identity, place, pin ─► gym-data/gyms.json ◄────�
                                            │     ┌──────┴───────────────────────┐
                                            │     ▼                              ▼
                                            │   site/lib/gyms.generated.json   web/public/gyms.json
-                                           │   every gym, closed included,    not closed, null fields dropped,
-                                           │   plus holdSetNames              state only when "reported"
+                                           │   every gym, closed included,    not closed, every board,
+                                           │   plus holdSetNames              empty fields dropped
                                            │     │                              │
                                            │     ▼                              ▼
                                            │   site pages, sitemap, robots    www.boardhang.app/gyms.json
@@ -75,13 +75,17 @@ The site's deploy uploads only `site/` and the app bundles only `web/`, so neith
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
 script automatically; a script test fails when a committed copy is stale.
 
-Both copies hold one board per gym, in four fields on the gym: `layoutId`, `angle`,
+The app copy holds every board of a gym in `boards`, each entry with `layoutId`, `angle`
+and `boardName`. It drops what says nothing: `null` fields, `boards` for a gym with no
+board, `holdSets` when they are not known, an entry's `state` unless it is `reported`, and
+the gym's `state` unless it is `reported` (a gym with boards and no `state` has a confirmed
+one). It has no hold-set names: the app takes them from its registry.
+
+The site copy holds one board per gym, in four fields on the gym: `layoutId`, `angle`,
 `boardName` and `holdSets`, taken from the gym's only board and `null` for a gym without
 one. The publish script stops, writing nothing, on a gym with more than one board. The site
 copy adds `holdSetNames` (the names of `holdSets` in the same order, or `null`), since the
-site has no board registry. The app copy drops `null` fields, carries `state` only when it
-is `reported` (a gym with a `layoutId` and no `state` is a confirmed one) and has no names:
-the app takes them from its registry.
+site has no board registry.
 
 The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
@@ -675,6 +679,12 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   once, and the live list replaces it when it arrives. So a climber's report shows on the
   next load of the list, with no app update and no deploy. The live read is paged, 1,000
   rows at a time in id order, because the API caps a response at 1,000 rows.
+- **The saved copy has a version** (`{ v, gyms }`), and a copy of another version is
+  dropped, not shown. The version goes up when the shape of a gym changes in a way the
+  shape check cannot see: a copy from when a gym held one board in fields of its own would
+  read as a list of gyms with no board. The static file is checked for that old shape too,
+  because the service worker can hand out its old copy once after an update; such a file
+  counts as a failed load.
 - **Time limits.** The live read gives up after 15 seconds and the static file after 10. The
   store does not retry a failed read itself: the Supabase client already retries a read
   three times. A report or flag call gives up after 15 seconds and counts as not sent.
@@ -686,20 +696,22 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   (`web/vite.config.ts`), so the page works offline after one visit. The app host answers an
   unknown path with the app's HTML, so a response that is not a JSON list of gyms counts as
   a failed load. With no list from any of the three steps the page shows a retry button.
-- A row whose board this version of the app lacks is shown as a gym with no known setup. A
-  hold-set id the board lacks is left out.
-- **Only gyms with a known board are on the page.** A gym with no setup, reported or
-  confirmed, has no pin and no card, and search and "Near me" do not find it. It stays in
-  the list for the add-board flow's gym picker, and a link with its id (`?gym=`) still
-  opens its sheet.
+- **A gym holds a list of boards** (`boards`, absent for a gym with none), in the table's
+  order. A board this version of the app lacks is left out and the gym keeps its other
+  boards; with none left it is shown as a gym with no known board. A hold-set id the board
+  lacks is left out.
+- **Only gyms that list a board are on the page.** A gym with no board has no pin and no
+  card, and search and "Near me" do not find it. It stays in the list for the add-board
+  flow's gym picker, and a link with its id (`?gym=`) still opens its sheet.
 - **The cards** are the gyms on the part of the map in view, nearest first: from the
   user's position after "Near me", else from the middle of the map. They follow every move
   of the map. With no gym in view the strip says so and offers "Go to the nearest". A
   search matches gym name, city and country without case or accents; it shows every match,
   wherever the map is, narrows the pins and fits the map to them. With no map the cards
   are every gym, as a plain list. The cards are the keyboard and screen-reader route to
-  the gyms, because the pins are canvas. A reported gym's card says "Reported by a
-  climber" under its board.
+  the gyms, because the pins are canvas. A card names every board of its gym, each on a
+  line of its own, with "Reported by a climber" under a board that is one. The gym picker
+  of the add flow lists a gym's boards the same way.
 - **Scrolling the cards marks a pin.** When the user scrolls the strip and it comes to
   rest, the card in the middle is marked, with its pin. The map moves only if it must: to
   a gym outside the view, or closer in, just far enough, when the pin is inside a cluster.
@@ -708,10 +720,12 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
 - **Filters** sit under the search box: one per board that at least one gym has
   ("MoonBoard 2019", without "Masters"). Each shows how many gyms in view (or in the
   search) have that board, 0 included, and keeps its place. They narrow the pins and the
-  cards and combine with each other and with the search.
+  cards and combine with each other and with the search. A gym passes a filter when any of
+  its boards is that board, and counts once under each board type it has, also when it has
+  the type at two angles.
 - **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
-  clustered GeoJSON source, a filled circle for a gym with a setup (the hollow layer for
-  one without is unused on this page), a ring on the selected gym. The user's position is an orange dot in a halo. The style follows the app theme. `mapLibre.ts` is the
+  clustered GeoJSON source, a filled circle for a gym that lists a board (the hollow layer
+  for one without is unused on this page), a ring on the selected gym. The user's position is an orange dot in a halo. The style follows the app theme. `mapLibre.ts` is the
   only import of the library and it is dynamic. The build names its chunk, stylesheet and
   worker `maplibre-gl-*`; those are kept out of the service worker's precache
   (`globIgnores`) and nothing caches them at runtime. Tiles are never cached either: the
@@ -719,13 +733,15 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
 - **No connection, or the map cannot load:** the page says "The map needs a connection",
   the map area goes away and the cards become a plain list. Search still works.
 - **The sheet** (`GymSheet.tsx`) shows the gym's name and place, and the website when
-  there is one. A gym with a setup also shows a box with the board's picture, name, angle,
-  known hold sets, a badge for the list's `led` flag ("LED lights" for `true`, "No LED
-  lights listed" for `false`, nothing for unknown) and "Reported by a climber" when it is
-  one; then "Open this board" (which behaves like any board link, `gymLinks.ts`) and the
-  link "Something not right? Tell us", which opens the flag sheet. A gym without a setup,
-  reachable only by a link, shows the "Not confirmed" note, "I climb here" and the "Tell
-  us" mail link with the address as text.
+  there is one. A gym that lists boards shows, for each board, a box with the board's
+  picture, name, angle, known hold sets and "Reported by a climber" when it is one, and
+  under the box its own "Open this board", which opens that board at that angle (it
+  behaves like any board link, `gymLinks.ts`). Two things are the gym's and show once: the
+  badge for the list's `led` flag ("LED lights" for `true`, "No LED lights listed" for
+  `false`, nothing for unknown), in the box of a gym's one board and above the boxes of a
+  gym with several, and the link "Something not right? Tell us", which opens the flag
+  sheet. A gym with no board, reachable only by a link, shows the "Not confirmed" note,
+  "I climb here" and the "Tell us" mail link with the address as text.
 - **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
   success it centres the map, shows a dot and puts distances on the cards; when the nearest
   gym is more than about 200 km away it shows the user and that gym together. Denied,
@@ -734,8 +750,8 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
 
 ## Reporting and flagging from the app
 
-`web/src/gyms/gymReports.ts` owns the device id, the two calls, the rule for when two
-setups match and the messages. Its functions never throw: a network error, a missing
+`web/src/gyms/gymReports.ts` owns the device id, the two calls, the rule for whether a
+climber's board is among the boards a gym lists and the messages. Its functions never throw: a network error, a missing
 client, an unexpected answer and `unknown_gym` all end as "unavailable".
 
 - **Where sending is on.** Only on the production host, `www.boardhang.app`. A preview or a
@@ -747,8 +763,12 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
 - **Hold sets** are sent only when the climber changed the hold-set selection on the setup
   page: the board's filterable hold-set ids in the selection, sorted. An untouched
   selection is sent as not known.
-- **When two setups match.** The same board and angle, and hold sets that do not
-  contradict: they are compared as sets, and only when both sides know them.
+- **Whether the climber's board is listed** (`setupsMatch`). The climber's board is
+  compared with one entry of the gym's list: the one of its board type at its angle, or
+  failing that the one of its board type. No such entry: the type is not listed. An entry
+  at another angle differs, and so does one whose hold sets contradict the climber's; hold
+  sets are compared as sets, and only when both sides know them. A gym that has the type
+  at both angles matches either.
 - **The gym step of the add flow** (`AddBoardSetup.tsx`, `GymPicker.tsx`). Step 2 has an
   optional row, "Is this board at a gym?", that opens a search over the gym list, as a list
   or on a map of every gym (a tapped pin shows a card with "Choose"; no position is asked
@@ -756,22 +776,22 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   chosen. The row is hidden when the list cannot be loaded. On "Add
   board" the board is added on the device first, exactly as with no gym chosen, and then,
   without being waited for:
-  - a gym with no listed setup gets a report of the climber's setup;
-  - a gym whose listed setup matches gets nothing;
-  - a gym whose listed setup differs gets nothing, unless the climber ticked "Tell Boardhang
-    this gym's listed setup is wrong" (off by default). Then a flag is sent with the
-    climber's setup as the suggestion. If the server answers `no_setup`, because the
-    device's list was old, the same setup is sent as a report instead.
-- **"I climb here"** on the sheet of a gym with no setup opens the add flow with that gym
+  - a gym that lists no board gets a report of the climber's setup;
+  - a gym that lists the climber's board gets nothing;
+  - any other gym, whose boards the row names one by one, gets nothing, unless the climber
+    ticked "Tell Boardhang this gym's listed setup is wrong" (off by default). Then a flag
+    is sent with the climber's setup as the suggestion. If the server answers `no_setup`,
+    because the device's list was old, the same setup is sent as a report instead.
+- **"I climb here"** on the sheet of a gym with no board opens the add flow with that gym
   chosen. The tap sends nothing. A board the climber has already added opens its edit page,
   and nothing is reported from there.
-- **"Something not right? Tell us"** on the sheet of a gym with a setup opens the flag sheet
-  (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three answers, and
-  each answer shows only what it needs, with "Back" to the question:
-  - **The board or the angle is wrong:** the boards as pictures to tap, the listed one
-    marked, and the angle under them. The listed board starts chosen when it has more than
-    one angle. A chosen board needs an angle before "Send" is enabled; a board with one
-    angle takes it. The listed board at the listed angle cannot be sent.
+- **"Something not right? Tell us"** on the sheet of a gym that lists a board opens the
+  flag sheet (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three
+  answers, and each answer shows only what it needs, with "Back" to the question:
+  - **The board or the angle is wrong:** the boards as pictures to tap, the listed ones
+    marked, and the angle under them. A gym's one listed board starts chosen when it has
+    more than one angle. A chosen board needs an angle before "Send" is enabled; a board
+    with one angle takes it. A board at an angle the gym lists cannot be sent.
   - **The board is gone or the gym is closed:** a note that starts "Board gone or gym
     closed. ". A flag has no reason field, so this text is how the owner tells such a flag
     apart; the climber can edit it.
@@ -781,15 +801,16 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
   "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
   keeps it open.
-- **The server's answer is the truth.** After `applied` and after `already_known` the gym
-  is updated in the loaded list and in the saved copy, so the map is right without a
-  reload. A live read that was already under way when the answer came does not undo it:
-  the store lays such setups over every list it shows until a read that started later
-  completes.
+- **The server's answer is the truth.** `applied` and `already_known` carry the gym's
+  state and its whole list of boards, and the gym's boards in the loaded list and in the
+  saved copy are replaced with them, so the map is right without a reload. An answer
+  without a list leaves the device's copy alone. A live read that was already under way
+  when the answer came does not undo it: the store lays such boards over every list it
+  shows until a read that started later completes.
 - **Messages after adding a board.** Applied: a thank-you that other climbers can now find
-  the board at the gym. Already known: what the gym is listed with. Both carry a "See it"
-  button that opens the gym on the map (the app shell hands `gymReports.ts` the way in with
-  `setOpenGymOnMap`). A stored flag: "Thanks. We'll check {gym}." Anything that was not
+  the board at the gym. Already known: the board of that type the gym lists, and its
+  angle. Both carry a "See it" button that opens the gym on the map (the app shell hands
+  `gymReports.ts` the way in with `setOpenGymOnMap`). A stored flag: "Thanks. We'll check {gym}." Anything that was not
   sent (the limit, no connection, sending off, already sent, invalid) says nothing: the
   board was added, and a message offers no retry. They are raised from `gymReports.ts`,
   because the add flow has moved on to the catalog by then.

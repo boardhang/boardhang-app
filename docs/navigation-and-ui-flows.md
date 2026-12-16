@@ -192,7 +192,7 @@ manage boards. It renders nothing while no board is added.
   switch to a map of every gym. The sheet
   takes one history entry (`useHistoryBackClose`, key `gymPicker`), so Back closes it and
   stays on step 2. Focus moves to the search field when it opens and back to the row when
-  it closes. A chosen gym shows in the row with its listed setup and a remove control;
+  it closes. A chosen gym shows in the row with the boards it lists and a remove control;
   tapping the gym reopens the picker. The row is hidden when the gym list cannot be loaded.
   What "Add board" sends for a chosen gym is in
   [gym-directory.md](gym-directory.md#reporting-and-flagging-from-the-app).
@@ -232,10 +232,11 @@ this is what it does to navigation:
   flag sheet and a second Back closes the gym sheet. Focus moves to the sheet's title when
   it opens and back to the action when it closes. After a flag is sent the action reads
   "Thanks, sent" and stays focusable.
-- **"Open this board"** on a reported or confirmed gym navigates to that board's catalog at the gym's
-  angle, like any board link: a board that is not added shows the ordinary preview, and an
-  added board takes that angle as its saved angle (`gyms/gymLinks.ts` writes it to the store
-  before navigating, see `boards/angleEdited.ts`).
+- **"Open this board"** sits under each board a gym lists, reported or confirmed, and
+  navigates to that board's catalog at the angle the gym has it, like any board link: a
+  board that is not added shows the ordinary preview, and an added board takes that angle as
+  its saved angle (`gyms/gymLinks.ts` writes it to the store before navigating, see
+  `boards/angleEdited.ts`).
 - **Back** from the page returns to where it was opened from; opened from the drawer, that
   reopens the drawer.
 

@@ -1,4 +1,4 @@
-// "Something not right? Tell us" for a gym's listed board: a small sheet over the gym sheet
+// "Something not right? Tell us" for what a gym lists: a small sheet over the gym sheet
 // that sends a flag. It opens on one question, "What is wrong?", and each answer shows only
 // what it needs: the board and its angle, or just a note. A flag changes nothing anyone
 // sees; it is stored for the owner.
@@ -19,7 +19,7 @@ import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { BOARDS, boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
 import { flagGymSetup, markGymFlagged, type FlagOutcome } from './gymReports'
-import { hasSetup, type Gym } from './gymsStore'
+import { gymBoards, type Gym } from './gymsStore'
 
 /** The key of the sheet's history entry. */
 const HISTORY_KEY = 'gymFlag'
@@ -123,7 +123,10 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     if (open) title.current?.focus()
   }, [answer, open])
 
-  const listed = hasSetup(gym) ? { layoutId: gym.layoutId, angle: gym.angle } : null
+  const listed = gymBoards(gym)
+  /** Whether the gym lists this board type, or this board type at this angle. */
+  const isListed = (id: number, at?: number) =>
+    listed.some((entry) => entry.layoutId === id && (at === undefined || entry.angle === at))
   const board = layoutId === null ? undefined : boardByLayoutId(layoutId)
 
   function chooseBoard(id: number) {
@@ -137,10 +140,10 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
   }
 
   function openAnswer(next: Answer) {
-    // "Only the angle is wrong" is the common case: the listed board starts chosen, when it
-    // has more than one angle to choose from.
-    if (next === 'setup' && listed && (boardByLayoutId(listed.layoutId)?.angles.length ?? 0) > 1) {
-      setLayoutId(listed.layoutId)
+    // "Only the angle is wrong" is the common case: a gym's one listed board starts chosen,
+    // when it has more than one angle to choose from.
+    if (next === 'setup' && listed.length === 1 && (boardByLayoutId(listed[0].layoutId)?.angles.length ?? 0) > 1) {
+      setLayoutId(listed[0].layoutId)
     }
     if (next === 'gone') setNote(GONE_NOTE)
     setAnswer(next)
@@ -148,8 +151,8 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
 
   /** A board is only a suggestion together with its angle. */
   const needsAngle = board !== undefined && angle === null
-  /** The board and angle chosen are the ones listed: there is nothing to tell us. */
-  const sameAsListed = listed !== null && layoutId === listed.layoutId && angle === listed.angle
+  /** The board and angle chosen are listed: there is nothing to tell us. */
+  const sameAsListed = layoutId !== null && angle !== null && isListed(layoutId, angle)
   /** Neither a board nor a note: a flag that says nothing. */
   const empty = layoutId === null && note.trim() === ''
   const blocked = needsAngle || sameAsListed || empty
@@ -205,7 +208,9 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
             {step?.title ?? 'What is wrong?'}
           </DrawerTitle>
           <DrawerDescription>
-            {hasSetup(gym) ? `Listed now: ${gym.boardName} at ${gym.angle}°` : `${gym.name} has no board listed.`}
+            {listed.length > 0
+              ? `Listed now: ${listed.map((entry) => `${entry.boardName} at ${entry.angle}°`).join(', ')}`
+              : `${gym.name} has no board listed.`}
           </DrawerDescription>
         </DrawerHeader>
 
@@ -238,7 +243,7 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
                         key={b.layoutId}
                         board={b}
                         chosen={layoutId === b.layoutId}
-                        listed={listed?.layoutId === b.layoutId}
+                        listed={isListed(b.layoutId)}
                         onChoose={() => chooseBoard(b.layoutId)}
                       />
                     ))}
@@ -248,19 +253,19 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
                       <div className="text-xs font-medium text-muted-foreground">At which angle?</div>
                       <div className="flex gap-2">
                         {board.angles.map((a) => {
-                          const isListed = listed?.layoutId === board.layoutId && listed.angle === a
+                          const listedNow = isListed(board.layoutId, a)
                           return (
                             <Toggle
                               key={a}
                               variant="outline"
                               size="lg"
-                              aria-label={isListed ? `${a}°, listed now` : `${a}°`}
+                              aria-label={listedNow ? `${a}°, listed now` : `${a}°`}
                               pressed={angle === a}
                               onPressedChange={() => setAngle(angle === a ? null : a)}
                               className="h-12 flex-1 gap-2 text-base"
                             >
                               {a}°
-                              {isListed && <span className="text-xs font-normal text-muted-foreground">Listed now</span>}
+                              {listedNow && <span className="text-xs font-normal text-muted-foreground">Listed now</span>}
                             </Toggle>
                           )
                         })}

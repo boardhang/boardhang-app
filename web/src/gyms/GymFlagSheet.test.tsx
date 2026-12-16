@@ -42,9 +42,7 @@ const KARBIN: Gym = {
   country: 'Sweden',
   lat: 59.34,
   lng: 18.05,
-  layoutId: 3,
-  angle: 25,
-  boardName: 'MoonBoard 2024',
+  boards: [{ layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }],
 }
 
 // history.back() is mocked: jsdom's real traversal is async and would fire stray popstates
@@ -67,7 +65,12 @@ afterEach(() => {
 })
 
 // A Mini has one angle, and a gym with no board is what a flag can meet after a change.
-const MINI: Gym = { ...KARBIN, id: 'gym-0008', name: 'Blocket', layoutId: 7, angle: 40, boardName: 'Mini MoonBoard 2025' }
+const MINI: Gym = {
+  ...KARBIN,
+  id: 'gym-0008',
+  name: 'Blocket',
+  boards: [{ layoutId: 7, angle: 40, boardName: 'Mini MoonBoard 2025' }],
+}
 const NO_BOARD: Gym = { id: 'gym-0009', name: 'Väggen', city: 'Lund', country: 'Sweden', lat: 55.7, lng: 13.19 }
 
 /** The flag sheet behind its action, as the gym sheet mounts it. */

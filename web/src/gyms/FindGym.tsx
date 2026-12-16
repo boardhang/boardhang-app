@@ -32,12 +32,15 @@ import {
   type MapArea,
 } from './gymSearch'
 import {
+  boardLabel,
+  boardLine,
   ensureGymsLoaded,
-  hasSetup,
-  isReported,
+  gymBoards,
+  gymLayoutIds,
+  hasBoards,
+  isReportedBoard,
   REPORTED_BY_CLIMBER,
   retryGyms,
-  setupLine,
   useGyms,
   type Gym,
 } from './gymsStore'
@@ -57,13 +60,9 @@ const SCROLL_SETTLE_MS = 140
 /** Beyond this, "Near me" shows the user and the nearest gym together. */
 const FAR_KM = 200
 
-function statusText(gym: Gym): string {
-  return setupLine(gym) ?? 'Not confirmed'
-}
-
-/** The card's state for a screen reader: the setup, and whose word it is. */
+/** The card's state for a screen reader: every board the gym lists, and whose word each is. */
 function statusLabel(gym: Gym): string {
-  return isReported(gym) ? `${statusText(gym)}. ${REPORTED_BY_CLIMBER}` : statusText(gym)
+  return hasBoards(gym) ? gymBoards(gym).map(boardLabel).join('. ') : 'Not confirmed'
 }
 
 /** A board's name on a filter pill: "MoonBoard Masters 2019" is "MoonBoard 2019" there. */
@@ -71,11 +70,20 @@ function pillName(name: string): string {
   return name.replace(' Masters', '')
 }
 
+/** What the gym lists: each board on a line of its own, with "Reported by a climber" under
+ *  a board that is one. */
 function StatusLine({ gym }: { gym: Gym }) {
+  if (!hasBoards(gym)) return <span className="block truncate text-sm text-muted-foreground">Not confirmed</span>
   return (
     <>
-      <span className={cn('block truncate text-sm', !hasSetup(gym) && 'text-muted-foreground')}>{statusText(gym)}</span>
-      {isReported(gym) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED_BY_CLIMBER}</span>}
+      {gymBoards(gym).map((board, i) => (
+        <span key={`${board.layoutId}-${board.angle}`} className={cn('block', i > 0 && 'mt-1')}>
+          <span className="block truncate text-sm">{boardLine(board)}</span>
+          {isReportedBoard(board) && (
+            <span className="mt-0.5 block truncate text-xs text-muted-foreground">{REPORTED_BY_CLIMBER}</span>
+          )}
+        </span>
+      ))}
     </>
   )
 }
@@ -119,10 +127,10 @@ export function FindGym() {
   // from the middle of the map until then.
   const origin = me ?? area?.center ?? initialView.center
 
-  // The map is of gyms whose board is known (reported or confirmed). A gym without one
-  // stays in the list for the add-board flow's picker, and a link with its id still opens
-  // its sheet; it has no pin and no card.
-  const shown = useMemo(() => gyms.filter(hasSetup), [gyms])
+  // The map is of gyms that list a board (reported or confirmed). A gym without one stays
+  // in the list for the add-board flow's picker, and a link with its id still opens its
+  // sheet; it has no pin and no card.
+  const shown = useMemo(() => gyms.filter(hasBoards), [gyms])
 
   const [filters, setFilters] = useState<GymFilters>(NO_FILTERS)
   const boards = useMemo(() => boardsPresent(shown), [shown])
@@ -147,13 +155,14 @@ export function FindGym() {
   }, [matches, origin, area, searching, mapFailed])
 
   // Each pill's number: the gyms with that board among what the cards would show with no
-  // board filter on, so it follows the map and the search. The pills themselves stay put.
+  // board filter on, so it follows the map and the search. A gym counts once under each
+  // board type it has. The pills themselves stay put.
   const boardCounts = useMemo(() => {
     const found = searchGyms(shown, query)
     const inView = area && !searching && !mapFailed ? found.filter((gym) => areaHolds(area, gym)) : found
     const counts = new Map<number, number>()
     for (const gym of inView) {
-      if (gym.layoutId !== undefined) counts.set(gym.layoutId, (counts.get(gym.layoutId) ?? 0) + 1)
+      for (const layoutId of gymLayoutIds(gym)) counts.set(layoutId, (counts.get(layoutId) ?? 0) + 1)
     }
     return counts
   }, [shown, query, area, searching, mapFailed])

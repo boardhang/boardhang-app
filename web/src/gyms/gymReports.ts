@@ -1,6 +1,7 @@
-// Telling Boardhang which board a gym has, and flagging a listed setup as wrong
-// (docs/gym-directory.md). This module owns the random device id, the rule for when two
-// setups match, the two database calls and the messages shown for their results.
+// Telling Boardhang which board a gym has, and flagging a listed board as wrong
+// (docs/gym-directory.md). This module owns the random device id, the rule for whether a
+// climber's board is among the boards a gym lists, the two database calls and the messages
+// shown for their results.
 //
 // The calls go to two database functions, `report_gym_setup` and `flag_gym_setup`, which
 // answer with a result instead of raising. Nothing here throws: whatever goes wrong ends
@@ -14,7 +15,15 @@ import { toast } from 'sonner'
 import { boardByLayoutId } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
 import { supabase } from '../supabase/client'
-import { normaliseHoldSetIds, setGymSetup, type GymSetup } from './gymsStore'
+import {
+  gymBoards,
+  listingFromTable,
+  normaliseHoldSetIds,
+  setGymBoards,
+  type Gym,
+  type GymBoard,
+  type GymListing,
+} from './gymsStore'
 import { withTimeLimit } from './timeLimit'
 
 /** The host of the production app (the same host as `CANONICAL_ORIGIN` in
@@ -32,12 +41,12 @@ export const GYM_REPORTS_DEV_KEY = 'gymReportsDev'
  *  secret and names no one; the database uses it to count one device's reports and flags. */
 export const GYM_REPORTS_DEVICE_KEY = 'gymReportsDeviceId'
 
-/** A board setup as the climber has it on the add-board page, or as a gym lists it. */
+/** A board setup as the climber has it on the add-board page. */
 export interface SetupDraft {
   layoutId: number
   angle: number
-  /** The hold-set selection: `holdSetContext().active` on the setup page, or a gym's
-   *  `holdSets`. Null, absent or empty means not known. */
+  /** The hold-set selection: `holdSetContext().active` on the setup page. Null, absent or
+   *  empty means not known. */
   holdSets?: Iterable<number> | null
   /** Whether the climber changed the selection on the setup page. Only `false` matters:
    *  an untouched selection counts as not known. A report or a flag sends hold sets only
@@ -59,11 +68,12 @@ export interface FlagOptions {
   note?: string | null
 }
 
-/** How a report ended. `applied`: the gym now lists this setup. `already-known`: the gym
- *  had a setup already, carried in `setup`, and nothing changed. */
+/** How a report ended. `applied`: the gym now lists this board. `already-known`: the gym
+ *  lists this board type already, at this angle or another, and nothing changed; `board`
+ *  is that entry, when the answer carried the gym's list. */
 export type ReportOutcome =
-  | { result: 'applied'; setup: GymSetup }
-  | { result: 'already-known'; setup: GymSetup }
+  | { result: 'applied' }
+  | { result: 'already-known'; board: GymBoard | null }
   | { result: 'already-sent' | 'limit' | 'invalid' | 'unavailable' }
 
 /** How a flag ended. `no-setup`: the gym has no setup to flag. */
@@ -149,18 +159,35 @@ export function reportHoldSets(draft: FlagSuggestion): number[] | null {
   return kept.length > 0 ? kept : null
 }
 
-/** Whether two setups agree: the same board and angle, and hold sets that do not
- *  contradict. Hold sets are compared as sets, and only when both sides know them. Either
- *  side may be a gym from the list; a gym with no setup matches nothing. */
-export function setupsMatch(
-  a: Partial<SetupDraft>,
-  b: Partial<SetupDraft>,
-): boolean {
-  if (a.layoutId === undefined || a.angle === undefined) return false
-  if (a.layoutId !== b.layoutId || a.angle !== b.angle) return false
-  const [setsA, setsB] = [knownHoldSets(a), knownHoldSets(b)]
-  if (!setsA || !setsB) return true
-  return setsA.length === setsB.length && setsA.every((id, i) => id === setsB[i])
+/** Where a climber's board is among the boards a gym lists. `entry` is the listed board it
+ *  was compared with. */
+export type SetupMatch =
+  | { listed: 'no' }
+  | { listed: 'same'; entry: GymBoard }
+  | { listed: 'differs'; entry: GymBoard; differs: 'angle' | 'hold-sets' }
+
+/** The entry of a list that a board of this type at this angle goes with: the one of the
+ *  type at the angle, or failing that the first one of the type. */
+export function entryOfType(boards: GymBoard[], layoutId: number, angle: number): GymBoard | null {
+  const ofType = boards.filter((board) => board.layoutId === layoutId)
+  return ofType.find((board) => board.angle === angle) ?? ofType[0] ?? null
+}
+
+/**
+ * Whether the climber's board is among the boards the gym lists. The entry it goes with is
+ * the one of its board type at its angle, or failing that the one of its board type. No
+ * such entry: the type is not listed. An entry at another angle differs, and so does one
+ * whose hold sets contradict the climber's. Hold sets are compared as sets, and only when
+ * both sides know them. A gym with no board lists nothing.
+ */
+export function setupsMatch(gym: Pick<Gym, 'boards'>, draft: SetupDraft): SetupMatch {
+  const entry = entryOfType(gymBoards(gym), draft.layoutId, draft.angle)
+  if (!entry) return { listed: 'no' }
+  if (entry.angle !== draft.angle) return { listed: 'differs', entry, differs: 'angle' }
+  const [listed, mine] = [sortedIds(entry.holdSets), knownHoldSets(draft)]
+  if (!listed || !mine) return { listed: 'same', entry }
+  const agree = listed.length === mine.length && listed.every((id, i) => id === mine[i])
+  return agree ? { listed: 'same', entry } : { listed: 'differs', entry, differs: 'hold-sets' }
 }
 
 // ─── The two calls ───────────────────────────────────────────────────────────────────────
@@ -190,18 +217,23 @@ async function call(
   }
 }
 
-/** The gym's listed setup out of an answer, or null when the answer does not carry one. */
-function listedSetup(body: Record<string, unknown>): GymSetup | null {
-  const { state, layout_id: layoutId, angle, hold_sets: holdSets } = body
-  if (state !== 'reported' && state !== 'confirmed') return null
-  if (typeof layoutId !== 'number' || !Number.isInteger(layoutId)) return null
-  if (typeof angle !== 'number' || !Number.isInteger(angle)) return null
-  return { state, layoutId, angle, holdSets: Array.isArray(holdSets) ? sortedIds(holdSets as number[]) : null }
+/** Hand the gym's list out of an answer to the store, which replaces this device's copy of
+ *  that gym's boards with it. An answer without a list leaves the copy alone. Returns the
+ *  list, or null when the answer carried none. */
+function takeListing(gymId: string, body: Record<string, unknown>): GymListing | null {
+  const listing = listingFromTable(body.state, body.boards)
+  if (!listing) return null
+  try {
+    setGymBoards(gymId, listing)
+  } catch {
+    // The map catches up on its next load.
+  }
+  return listing
 }
 
-/** Report which board a gym has. The first report of a gym becomes its setup; a gym that
- *  already has one is left as it is and the answer says what it lists. Either way this
- *  device's copy of the gym is updated. Never throws. */
+/** Report a board a gym has. The first report of a gym becomes its first board; a gym that
+ *  lists the board type already is left as it is. The answer says what the gym lists, and
+ *  this device's copy of the gym takes that. Never throws. */
 export async function reportGymSetup(gymId: string, draft: SetupDraft): Promise<ReportOutcome> {
   const holdSets = reportHoldSets(draft)
   const answer = await call('report_gym_setup', (device) => ({
@@ -214,19 +246,14 @@ export async function reportGymSetup(gymId: string, draft: SetupDraft): Promise<
   if (!answer) return UNAVAILABLE
   switch (answer.result) {
     case 'applied':
+      takeListing(gymId, answer.body)
+      return { result: 'applied' }
     case 'already_known': {
-      const applied = answer.result === 'applied'
-      const setup =
-        listedSetup(answer.body) ??
-        // The report was taken: what was sent is what the gym now lists.
-        (applied ? { state: 'reported' as const, layoutId: draft.layoutId, angle: draft.angle, holdSets } : null)
-      if (!setup) return UNAVAILABLE
-      try {
-        setGymSetup(gymId, setup)
-      } catch {
-        // The map catches up on its next load.
+      const listing = takeListing(gymId, answer.body)
+      return {
+        result: 'already-known',
+        board: entryOfType(listing?.boards ?? [], draft.layoutId, draft.angle),
       }
-      return { result: applied ? 'applied' : 'already-known', setup }
     }
     case 'already_sent':
       return { result: 'already-sent' }
@@ -238,7 +265,7 @@ export async function reportGymSetup(gymId: string, draft: SetupDraft): Promise<
   }
 }
 
-/** Flag a gym's listed setup as wrong, with an optional suggested setup and note. Changes
+/** Flag what a gym lists as wrong, with an optional suggested board and note. Changes
  *  nothing anyone sees and shows no message. Never throws. */
 export async function flagGymSetup(gymId: string, options: FlagOptions = {}): Promise<FlagOutcome> {
   const suggestion = options.suggestion ?? {}
@@ -266,7 +293,7 @@ export async function flagGymSetup(gymId: string, options: FlagOptions = {}): Pr
 }
 
 /** The add flow's flag: the climber's setup as the suggested correction. The device's
- *  list can be old, so when the server says the gym has no setup after all, the same
+ *  list can be old, so when the server says the gym lists no board after all, the same
  *  setup is sent as a report instead. Shows no message. Never throws. */
 export async function flagGymSetupOrReport(gymId: string, draft: SetupDraft): Promise<FlagOrReportOutcome> {
   const outcome = await flagGymSetup(gymId, { suggestion: draft })
@@ -329,16 +356,14 @@ export function reportMessage(gym: GymRef, outcome: ReportOutcome): Message | nu
         text: `Thanks. Other climbers can now find this board at ${gym.name}.`,
         seeGymId: gym.id,
       }
-    case 'already-known': {
-      const board = boardByLayoutId(outcome.setup.layoutId)
+    case 'already-known':
       return {
         kind: 'info',
-        text: board
-          ? `${gym.name} is listed with a ${shortName(board.name)} at ${outcome.setup.angle}°.`
-          : `${gym.name} already has a board listed.`,
+        text: outcome.board
+          ? `${gym.name} is listed with a ${shortName(outcome.board.boardName)} at ${outcome.board.angle}°.`
+          : `${gym.name} already has this board listed.`,
         seeGymId: gym.id,
       }
-    }
     // Not sent (the limit, no connection, sending off): nothing. The board was added, which
     // is what the climber came for, and there is no retry to offer from a message.
     default:

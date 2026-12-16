@@ -1,7 +1,7 @@
 // Pure helpers for the "Find a gym" page: text search and distance sorting over the gym
 // list. No React, no map.
 
-import { hasSetup, type Gym } from './gymsStore'
+import { gymBoards, gymLayoutIds, type Gym } from './gymsStore'
 
 export interface LatLng {
   lat: number
@@ -42,22 +42,25 @@ export function hasFilters(filters: GymFilters): boolean {
   return filters.layoutIds.length > 0
 }
 
-/** Gyms that pass the filter when it is on. A board filter leaves only gyms with a setup,
- *  reported or confirmed: any other gym has no known board to match. */
+/** Gyms that pass the filter when it is on: those that list one of the boards, as any of
+ *  their boards, reported or confirmed. A gym with no board has none to match. */
 export function filterGyms(gyms: Gym[], filters: GymFilters): Gym[] {
   if (!hasFilters(filters)) return gyms
-  return gyms.filter((gym) => hasSetup(gym) && filters.layoutIds.includes(gym.layoutId))
+  return gyms.filter((gym) => gymBoards(gym).some((board) => filters.layoutIds.includes(board.layoutId)))
 }
 
 /** The boards at least one gym is known to have, with how many gyms, most gyms first.
- *  A board nobody has is not offered as a filter. */
+ *  A gym counts once under each board type it has, also when it has the type at two
+ *  angles. A board nobody has is not offered as a filter. */
 export function boardsPresent(gyms: Gym[]): { layoutId: number; name: string; count: number }[] {
   const boards = new Map<number, { layoutId: number; name: string; count: number }>()
   for (const gym of gyms) {
-    if (!hasSetup(gym)) continue
-    const entry = boards.get(gym.layoutId) ?? { layoutId: gym.layoutId, name: gym.boardName, count: 0 }
-    entry.count += 1
-    boards.set(gym.layoutId, entry)
+    for (const layoutId of gymLayoutIds(gym)) {
+      const name = gymBoards(gym).find((board) => board.layoutId === layoutId)?.boardName ?? ''
+      const entry = boards.get(layoutId) ?? { layoutId, name, count: 0 }
+      entry.count += 1
+      boards.set(layoutId, entry)
+    }
   }
   return [...boards.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 }

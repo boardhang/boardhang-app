@@ -14,7 +14,7 @@ import {
   setOpenGymOnMap,
   setupsMatch,
 } from './gymReports'
-import { ensureGymsLoaded, GYMS_SAVED_KEY, resetGymsStore, useGyms, type Gym } from './gymsStore'
+import { ensureGymsLoaded, GYMS_SAVED_KEY, resetGymsStore, useGyms, type Gym, type GymBoard } from './gymsStore'
 
 // ── The fake Supabase client ───────────────────────────────────────────────────────────
 // `rpc` answers from `h`, per function name. The table read behind the gym list always
@@ -78,6 +78,22 @@ const gym = (n: number, over: Partial<Gym> = {}): Gym => ({
   ...over,
 })
 
+const NAMES: Record<number, string> = { 3: 'MoonBoard 2024', 4: 'MoonBoard Masters 2017', 5: 'MoonBoard Masters 2019' }
+/** One board of a gym, as the gym list carries it. */
+const board = (layoutId: number, angle: number, over: Partial<GymBoard> = {}): GymBoard => ({
+  layoutId,
+  angle,
+  boardName: NAMES[layoutId],
+  ...over,
+})
+/** One entry of a gym's `boards`, as the database answers with it. */
+const entry = (layoutId: number, angle: number, holdSets: number[] | null = null, state = 'confirmed') => ({
+  layout_id: layoutId,
+  angle,
+  hold_sets: holdSets,
+  state,
+})
+
 const onHost = (hostname: string) => vi.stubGlobal('location', { hostname })
 const answer = (fn: 'report_gym_setup' | 'flag_gym_setup', data: unknown) => (h.answers[fn] = data)
 const toasts = () => [
@@ -88,7 +104,7 @@ const toasts = () => [
 
 /** Load the gym list from a saved copy, as the map page would have. */
 async function loadGyms(list: Gym[]) {
-  localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 1, gyms: list }))
+  localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 2, gyms: list }))
   const hook = renderHook(() => useGyms())
   act(() => ensureGymsLoaded())
   await waitFor(() => expect(hook.result.current.status).toBe('loaded'))
@@ -243,26 +259,32 @@ describe('the requests', () => {
 })
 
 describe('outcomes', () => {
-  const listed = { state: 'confirmed', layout_id: 5, angle: 40, hold_sets: [17, 19] }
-
   it('each report result maps to its outcome', async () => {
     const send = () => reportGymSetup(GYM, { layoutId: 3, angle: 25 })
-    answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 3, angle: 25, hold_sets: null })
-    expect(await send()).toEqual({
-      result: 'applied',
-      setup: { state: 'reported', layoutId: 3, angle: 25, holdSets: null },
-    })
-    answer('report_gym_setup', { result: 'already_known', ...listed })
-    expect(await send()).toEqual({
-      result: 'already-known',
-      setup: { state: 'confirmed', layoutId: 5, angle: 40, holdSets: [17, 19] },
-    })
+    answer('report_gym_setup', { result: 'applied', state: 'reported', boards: [entry(3, 25, null, 'reported')] })
+    expect(await send()).toEqual({ result: 'applied' })
+    // "Already known": the gym lists this board type, here at another angle.
+    answer('report_gym_setup', { result: 'already_known', state: 'confirmed', boards: [entry(3, 40, [6, 5]), entry(5, 40)] })
+    expect(await send()).toEqual({ result: 'already-known', board: board(3, 40, { holdSets: [5, 6] }) })
     answer('report_gym_setup', { result: 'already_sent' })
     expect(await send()).toEqual({ result: 'already-sent' })
     answer('report_gym_setup', { result: 'limit' })
     expect(await send()).toEqual({ result: 'limit' })
     answer('report_gym_setup', { result: 'invalid' })
     expect(await send()).toEqual({ result: 'invalid' })
+  })
+
+  it('already known names the entry at the climber’s angle when the gym has the type at two', async () => {
+    const tilting = { result: 'already_known', state: 'confirmed', boards: [entry(3, 40), entry(3, 25, null, 'reported')] }
+    answer('report_gym_setup', tilting)
+    expect(await reportGymSetup(GYM, { layoutId: 3, angle: 25 })).toEqual({
+      result: 'already-known',
+      board: board(3, 25, { state: 'reported' }),
+    })
+    expect(await reportGymSetup('gym-0003', { layoutId: 3, angle: 40 })).toEqual({
+      result: 'already-known',
+      board: board(3, 40),
+    })
   })
 
   it('each flag result maps to its outcome', async () => {
@@ -322,19 +344,16 @@ describe('outcomes', () => {
       answer('flag_gym_setup', shape)
       expect(await flagGymSetup(GYM)).toEqual({ result: 'unavailable' })
     }
-    // "Already known" must say what is listed.
-    answer('report_gym_setup', { result: 'already_known' })
-    expect(await reportGymSetup(GYM, { layoutId: 3, angle: 25 })).toEqual({ result: 'unavailable' })
-    answer('report_gym_setup', { result: 'already_known', state: 'closed', layout_id: 3, angle: 25 })
-    expect(await reportGymSetup(GYM, { layoutId: 3, angle: 25 })).toEqual({ result: 'unavailable' })
   })
 
-  it('an applied answer that leaves out the setup is the sent setup, reported', async () => {
+  it('an answer without the gym’s list keeps its result and names no board', async () => {
+    const send = () => reportGymSetup(GYM, { layoutId: 3, angle: 25 })
     answer('report_gym_setup', { result: 'applied' })
-    expect(await reportGymSetup(GYM, { layoutId: 5, angle: 40, holdSets: [19, 17], holdSetsChanged: true })).toEqual({
-      result: 'applied',
-      setup: { state: 'reported', layoutId: 5, angle: 40, holdSets: [17, 19] },
-    })
+    expect(await send()).toEqual({ result: 'applied' })
+    for (const shape of [{}, { state: 'confirmed' }, { state: 'confirmed', boards: 'x' }, { boards: [entry(5, 40)] }]) {
+      answer('report_gym_setup', { result: 'already_known', ...shape })
+      expect(await send()).toEqual({ result: 'already-known', board: null })
+    }
   })
 })
 
@@ -368,34 +387,57 @@ describe('where sending is on', () => {
 })
 
 describe('the gym list after a report', () => {
-  it('an applied report updates the gym to reported with the sent setup', async () => {
+  it('an applied report makes the gym reported with the answer’s board', async () => {
     const hook = await loadGyms([gym(1), gym(2), gym(3)])
-    answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: [17, 19] })
+    answer('report_gym_setup', { result: 'applied', state: 'reported', boards: [entry(5, 40, [17, 19], 'reported')] })
     await act(async () => {
       await reportGymSetup(GYM, { layoutId: 5, angle: 40, holdSets: [19, 17], holdSetsChanged: true })
     })
     expect(hook.result.current.gyms[1]).toEqual({
       ...gym(2),
       state: 'reported',
-      layoutId: 5,
-      angle: 40,
-      boardName: 'MoonBoard Masters 2019',
-      holdSets: [17, 19],
+      boards: [board(5, 40, { holdSets: [17, 19], state: 'reported' })],
     })
     expect(hook.result.current.gyms[0]).toEqual(gym(1))
   })
 
-  it('an already-known answer updates the gym to the listed setup', async () => {
-    const hook = await loadGyms([gym(1), gym(2)])
-    answer('report_gym_setup', { result: 'already_known', state: 'confirmed', layout_id: 3, angle: 25, hold_sets: null })
+  it('an already-known answer replaces the gym’s boards with the listed ones', async () => {
+    // This device's copy is old: the gym has since got a second board, and the first was confirmed.
+    const hook = await loadGyms([gym(1), gym(2, { state: 'reported', boards: [board(5, 40, { state: 'reported' })] })])
+    answer('report_gym_setup', {
+      result: 'already_known',
+      state: 'confirmed',
+      boards: [entry(3, 25, null, 'reported'), entry(5, 40)],
+    })
     await act(async () => {
       await reportGymSetup(GYM, { layoutId: 5, angle: 40 })
     })
-    expect(hook.result.current.gyms[1]).toEqual({ ...gym(2), layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' })
+    expect(hook.result.current.gyms[1]).toEqual({
+      ...gym(2),
+      boards: [board(3, 25, { state: 'reported' }), board(5, 40)],
+    })
+  })
+
+  it('an answer without a list leaves the gym’s boards as they were', async () => {
+    const hook = await loadGyms([gym(1), gym(2, { boards: [board(3, 25)] })])
+    const before = hook.result.current.gyms
+    for (const result of ['applied', 'already_known']) {
+      answer('report_gym_setup', { result })
+      await act(async () => {
+        await reportGymSetup(GYM, { layoutId: 3, angle: 25 })
+      })
+      for (const half of [{ state: 'confirmed' }, { boards: [entry(5, 40)] }, { state: 'closed', boards: [] }]) {
+        answer('report_gym_setup', { result, ...half })
+        await act(async () => {
+          await reportGymSetup(GYM, { layoutId: 3, angle: 25 })
+        })
+      }
+    }
+    expect(hook.result.current.gyms).toBe(before)
   })
 
   it('any other outcome, and a flag, leave the list alone', async () => {
-    const hook = await loadGyms([gym(1), gym(2, { layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' })])
+    const hook = await loadGyms([gym(1), gym(2, { boards: [board(3, 25)] })])
     const before = hook.result.current.gyms
     for (const result of ['already_sent', 'limit', 'invalid', 'unknown_gym']) {
       answer('report_gym_setup', { result })
@@ -412,50 +454,82 @@ describe('the gym list after a report', () => {
 })
 
 describe('setupsMatch', () => {
-  const a = { layoutId: 5, angle: 40 }
+  const draft = { layoutId: 5, angle: 40 }
+  const m19 = (angle: number, holdSets?: number[]) => board(5, angle, holdSets ? { holdSets } : {})
+  const lists = (...boards: GymBoard[]) => ({ boards })
 
-  it('matches the same board and angle when one side does not know the hold sets', () => {
-    expect(setupsMatch(a, { ...a })).toBe(true)
-    expect(setupsMatch({ ...a, holdSets: [17, 19] }, a)).toBe(true)
-    expect(setupsMatch(a, { ...a, holdSets: [17, 19] })).toBe(true)
-    expect(setupsMatch({ ...a, holdSets: null }, { ...a, holdSets: [17] })).toBe(true)
-    expect(setupsMatch({ ...a, holdSets: [] }, { ...a, holdSets: [17] })).toBe(true)
+  it('finds the board type at the same angle listed, when one side does not know the hold sets', () => {
+    expect(setupsMatch(lists(m19(40)), draft)).toEqual({ listed: 'same', entry: m19(40) })
+    expect(setupsMatch(lists(m19(40, [17, 19])), draft).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40)), { ...draft, holdSets: [17, 19], holdSetsChanged: true }).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40, [17])), { ...draft, holdSets: null }).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40, [17])), { ...draft, holdSets: [], holdSetsChanged: true }).listed).toBe('same')
   })
 
-  it('matches the same hold sets in another order', () => {
-    expect(setupsMatch({ ...a, holdSets: [19, 17] }, { ...a, holdSets: [17, 19] })).toBe(true)
-    expect(setupsMatch({ ...a, holdSets: new Set([19, 17]) }, { ...a, holdSets: [17, 19, 17] })).toBe(true)
+  it('finds the same hold sets in another order listed', () => {
+    const mine = (holdSets: Iterable<number>) => ({ ...draft, holdSets, holdSetsChanged: true })
+    expect(setupsMatch(lists(m19(40, [17, 19])), mine([19, 17])).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40, [17, 19])), mine(new Set([19, 17]))).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40, [17, 19])), mine([17, 19, 17])).listed).toBe('same')
   })
 
-  it('does not match a different angle or board', () => {
-    expect(setupsMatch({ layoutId: 3, angle: 40 }, { layoutId: 3, angle: 25 })).toBe(false)
-    expect(setupsMatch({ layoutId: 3, angle: 40 }, { layoutId: 5, angle: 40 })).toBe(false)
+  it('says the listed entry differs when the type is listed at another angle', () => {
+    expect(setupsMatch(lists(m19(25)), draft)).toEqual({ listed: 'differs', entry: m19(25), differs: 'angle' })
+    // Whatever the hold sets say: the angle comes first.
+    expect(setupsMatch(lists(m19(25, [17])), { ...draft, holdSets: [17], holdSetsChanged: true })).toMatchObject({
+      listed: 'differs',
+      differs: 'angle',
+    })
   })
 
-  it('does not match different known hold sets', () => {
-    expect(setupsMatch({ ...a, holdSets: [17, 19] }, { ...a, holdSets: [17, 18] })).toBe(false)
-    expect(setupsMatch({ ...a, holdSets: [17] }, { ...a, holdSets: [17, 19] })).toBe(false)
+  it('says the listed entry differs when both sides know the hold sets and they contradict', () => {
+    const mine = (holdSets: number[]) => ({ ...draft, holdSets, holdSetsChanged: true })
+    expect(setupsMatch(lists(m19(40, [17, 19])), mine([17, 18]))).toEqual({
+      listed: 'differs',
+      entry: m19(40, [17, 19]),
+      differs: 'hold-sets',
+    })
+    expect(setupsMatch(lists(m19(40, [17])), mine([17, 19])).listed).toBe('differs')
   })
 
   it('treats a selection the climber did not change as not known', () => {
-    const untouched = { ...a, holdSets: [17, 18, 19, 21, 22, 23], holdSetsChanged: false }
-    expect(setupsMatch(untouched, { ...a, holdSets: [17, 19] })).toBe(true)
-    expect(setupsMatch({ ...untouched, holdSetsChanged: true }, { ...a, holdSets: [17, 19] })).toBe(false)
+    const untouched = { ...draft, holdSets: [17, 18, 19, 21, 22, 23], holdSetsChanged: false }
+    expect(setupsMatch(lists(m19(40, [17, 19])), untouched).listed).toBe('same')
+    expect(setupsMatch(lists(m19(40, [17, 19])), { ...untouched, holdSetsChanged: true }).listed).toBe('differs')
   })
 
-  it('takes a gym from the list as a side', () => {
-    const listed = gym(2, { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019', holdSets: [17, 19] })
-    expect(setupsMatch({ ...a, holdSets: [19, 17], holdSetsChanged: true }, listed)).toBe(true)
-    // A gym with no setup matches nothing.
-    expect(setupsMatch(a, gym(1))).toBe(false)
+  it('matches either angle of a gym that lists the type at both', () => {
+    const tilting = lists(m19(40, [17]), m19(25))
+    expect(setupsMatch(tilting, draft)).toEqual({ listed: 'same', entry: m19(40, [17]) })
+    expect(setupsMatch(tilting, { layoutId: 5, angle: 25 })).toEqual({ listed: 'same', entry: m19(25) })
+    // Each angle is compared with its own entry's hold sets.
+    const mine = { holdSets: [19], holdSetsChanged: true }
+    expect(setupsMatch(tilting, { ...draft, ...mine })).toMatchObject({ listed: 'differs', differs: 'hold-sets' })
+    expect(setupsMatch(tilting, { layoutId: 5, angle: 25, ...mine }).listed).toBe('same')
+  })
+
+  it('says the type is not listed when the gym has no entry of it', () => {
+    expect(setupsMatch(lists(board(3, 40), board(4, 25)), draft)).toEqual({ listed: 'no' })
+    // A gym with no board lists nothing.
+    expect(setupsMatch(gym(1), draft)).toEqual({ listed: 'no' })
+    expect(setupsMatch(lists(), draft)).toEqual({ listed: 'no' })
+  })
+
+  it('picks the entry of the climber’s type out of a gym with other boards', () => {
+    const listed = gym(2, { boards: [board(3, 25), board(4, 40), m19(40, [17, 19])] })
+    expect(setupsMatch(listed, { ...draft, holdSets: [19, 17], holdSetsChanged: true })).toEqual({
+      listed: 'same',
+      entry: m19(40, [17, 19]),
+    })
+    expect(setupsMatch(listed, { layoutId: 3, angle: 40 })).toMatchObject({ listed: 'differs', differs: 'angle' })
   })
 })
 
 describe('report messages', () => {
   const place = { id: GYM, name: 'Klatreverket' }
-  const draft = { layoutId: 3, angle: 25 }
-  const APPLIED = { result: 'applied', state: 'reported', layout_id: 3, angle: 25, hold_sets: null }
-  const KNOWN = { result: 'already_known', state: 'confirmed', layout_id: 5, angle: 40, hold_sets: null }
+  const draft = { layoutId: 5, angle: 25 }
+  const APPLIED = { result: 'applied', state: 'reported', boards: [entry(5, 25, null, 'reported')] }
+  const KNOWN = { result: 'already_known', state: 'confirmed', boards: [entry(3, 25), entry(5, 40)] }
   /** The "See it" button of the one message shown, or undefined when it has none. */
   const action = () => (toasts()[0][1] as { action?: { label: string; onClick: () => void } }).action
 
@@ -475,17 +549,17 @@ describe('report messages', () => {
     expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket is listed with a Masters 2019 at 40°.')
   })
 
-  it('already known with a board the app does not have still says it is listed', async () => {
-    answer('report_gym_setup', { ...KNOWN, layout_id: 99 })
+  it('already known without the gym’s list still says the board is listed', async () => {
+    answer('report_gym_setup', { result: 'already_known' })
     await sendReportWithMessages(place, draft)
     expect(toasts()).toHaveLength(1)
-    expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket already has a board listed.')
+    expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket already has this board listed.')
   })
 
   it.each([
     ['applied', APPLIED],
     ['already known', KNOWN],
-    ['already known with a board the app lacks', { ...KNOWN, layout_id: 99 }],
+    ['already known without the gym’s list', { result: 'already_known' }],
   ])('%s has a "See it" button that opens the gym on the map', async (_name, answered) => {
     const open = vi.fn()
     setOpenGymOnMap(open)
@@ -567,11 +641,8 @@ describe('a flag from the add flow', () => {
 
   it('that returns no setup is followed by a report of the same setup', async () => {
     answer('flag_gym_setup', { result: 'no_setup' })
-    answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: [17, 19] })
-    expect(await flagGymSetupOrReport(GYM, draft)).toEqual({
-      sent: 'report',
-      outcome: { result: 'applied', setup: { state: 'reported', layoutId: 5, angle: 40, holdSets: [17, 19] } },
-    })
+    answer('report_gym_setup', { result: 'applied', state: 'reported', boards: [entry(5, 40, [17, 19], 'reported')] })
+    expect(await flagGymSetupOrReport(GYM, draft)).toEqual({ sent: 'report', outcome: { result: 'applied' } })
     expect(h.rpc.map((call) => call.fn)).toEqual(['flag_gym_setup', 'report_gym_setup'])
     expect(h.rpc[1].args).toMatchObject({ p_gym_id: GYM, p_layout_id: 5, p_angle: 40, p_hold_sets: [17, 19] })
     expect(h.rpc[1].args.p_device_id).toBe(h.rpc[0].args.p_device_id)
@@ -615,7 +686,7 @@ describe('a flag from the add flow', () => {
 
   it('shows the report message when the flag fell back to a report', async () => {
     answer('flag_gym_setup', { result: 'no_setup' })
-    answer('report_gym_setup', { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null })
+    answer('report_gym_setup', { result: 'applied', state: 'reported', boards: [entry(5, 40, null, 'reported')] })
     const open = vi.fn()
     setOpenGymOnMap(open)
     try {

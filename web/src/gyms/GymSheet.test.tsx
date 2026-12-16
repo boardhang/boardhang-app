@@ -5,7 +5,7 @@ import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { addBoard, getAngle, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { markAngleEdited, resetAngleEdited } from '../boards/angleEdited'
-import type { Gym } from './gymsStore'
+import type { Gym, GymBoard } from './gymsStore'
 
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -27,6 +27,11 @@ import { toast } from 'sonner'
 import { resetFlaggedGyms } from './gymReports'
 import { GymSheet } from './GymSheet'
 
+/** A MoonBoard 2024 at an angle, as a gym lists it. */
+function b24(angle: number, over: Partial<GymBoard> = {}): GymBoard {
+  return { layoutId: 3, angle, boardName: 'MoonBoard 2024', ...over }
+}
+
 const UNCONFIRMED: Gym = { id: 'gym-0007', name: 'Rock & Klätter', city: 'Umeå', country: 'Sweden', lat: 63.8, lng: 20.3 }
 const AT_25: Gym = {
   id: 'gym-0002',
@@ -36,12 +41,35 @@ const AT_25: Gym = {
   lat: 59.34,
   lng: 18.05,
   website: 'https://www.example.com/karbin/',
-  layoutId: 3,
-  angle: 25,
-  boardName: 'MoonBoard 2024',
+  boards: [b24(25)],
 }
-const AT_40: Gym = { ...AT_25, id: 'gym-0005', name: 'The School Room', angle: 40, website: undefined }
-const REPORTED: Gym = { ...AT_25, id: 'gym-0006', name: 'Klatreverket', state: 'reported', website: undefined }
+const AT_40: Gym = { ...AT_25, id: 'gym-0005', name: 'The School Room', boards: [b24(40)], website: undefined }
+const REPORTED: Gym = {
+  ...AT_25,
+  id: 'gym-0006',
+  name: 'Klatreverket',
+  state: 'reported',
+  boards: [b24(25, { state: 'reported' })],
+  website: undefined,
+}
+/** A board from a later version of the app: this one does not have it. */
+const UNKNOWN_BOARD: Gym = { ...AT_25, boards: [{ layoutId: 99, angle: 25, boardName: 'MoonBoard 2031' }] }
+/** Two boards: the first a climber's report with known hold sets, the second confirmed. */
+const TWO: Gym = {
+  id: 'gym-0334',
+  name: 'Blocschokolade',
+  city: 'Trier',
+  country: 'Germany',
+  lat: 49.75,
+  lng: 6.64,
+  led: true,
+  boards: [
+    { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017', holdSets: [11, 12], state: 'reported' },
+    { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' },
+  ],
+}
+/** One wall that tilts: the same board at two angles. */
+const TILT: Gym = { ...AT_25, id: 'gym-0010', name: 'Kipphalle', website: undefined, boards: [b24(40), b24(25)] }
 
 beforeEach(() => {
   h.navigate.mockClear()
@@ -152,7 +180,7 @@ describe('GymSheet', () => {
     await screen.findByRole('dialog', { name: 'Karbin' })
     expect(drawnHoldSets().sort((a, b) => a - b)).toEqual(all)
     unknown.unmount()
-    const known = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7] }} onClose={() => {}} />)
+    const known = render(<GymSheet gym={{ ...AT_25, boards: [b24(25, { holdSets: [5, 7] })] }} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Karbin' })
     expect(drawnHoldSets().sort((a, b) => a - b)).toEqual([5, 7])
     expect(all.length).toBeGreaterThan(2)
@@ -162,7 +190,7 @@ describe('GymSheet', () => {
     await screen.findByRole('dialog', { name: 'Rock & Klätter' })
     expect(drawnHoldSets()).toEqual([])
     none.unmount()
-    render(<GymSheet gym={{ ...AT_25, layoutId: 99 }} onClose={() => {}} />)
+    render(<GymSheet gym={UNKNOWN_BOARD} onClose={() => {}} />)
     await screen.findByRole('dialog', { name: 'Karbin' })
     expect(drawnHoldSets()).toEqual([])
   })
@@ -216,11 +244,13 @@ describe('GymSheet', () => {
   })
 
   it('names the hold sets when they are known, reported or confirmed, and leaves out an id the board lacks', async () => {
-    const { unmount } = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7, 17] }} onClose={() => {}} />)
+    const { unmount } = render(
+      <GymSheet gym={{ ...AT_25, boards: [b24(25, { holdSets: [5, 7, 17] })] }} onClose={() => {}} />,
+    )
     expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Hold Set D, Hold Set F')
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Hold Set A')
     unmount()
-    render(<GymSheet gym={{ ...REPORTED, holdSets: [8] }} onClose={() => {}} />)
+    render(<GymSheet gym={{ ...REPORTED, boards: [b24(25, { holdSets: [8], state: 'reported' })] }} onClose={() => {}} />)
     expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Wooden Holds')
   })
 
@@ -257,9 +287,86 @@ describe('GymSheet', () => {
   })
 
   it('offers no board button for a board the app does not have', async () => {
-    render(<GymSheet gym={{ ...AT_25, layoutId: 99 }} onClose={() => {}} />)
+    render(<GymSheet gym={UNKNOWN_BOARD} onClose={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Open this board' }))
     expect(h.navigate).not.toHaveBeenCalled()
+  })
+
+  describe('with several boards', () => {
+    const openButtons = () => screen.getAllByRole('button', { name: /^Open this board/ })
+
+    it('shows every board in a box of its own, with "Reported by a climber" on the reported one', async () => {
+      render(<GymSheet gym={TWO} onClose={() => {}} />)
+      const sheet = await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      const boxes = [...sheet.querySelectorAll('.rounded-xl.border')].map((box) => box.textContent)
+      expect(boxes).toHaveLength(2)
+      expect(boxes[0]).toContain('MoonBoard Masters 2017')
+      expect(boxes[0]).toContain('Set at 25°')
+      expect(boxes[0]).toContain('Hold sets: Hold Set A, Hold Set B')
+      expect(boxes[0]).toContain('Reported by a climber')
+      expect(boxes[1]).toContain('MoonBoard Masters 2019')
+      expect(boxes[1]).toContain('Set at 40°')
+      expect(boxes[1]).not.toContain('Reported by a climber')
+      expect(boxes[1]).not.toContain('Hold sets')
+      expect(sheet).not.toHaveTextContent('Not confirmed')
+    })
+
+    it('pictures each board with its own hold sets', async () => {
+      render(<GymSheet gym={TWO} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      const all2019 = boardByLayoutId(5)!.holdSets.map((s) => s.id)
+      expect(drawnHoldSets().sort((a, b) => a - b)).toEqual([11, 12, ...all2019].sort((a, b) => a - b))
+    })
+
+    it('has "Open this board" on each, which opens that board at that angle', async () => {
+      render(<GymSheet gym={TWO} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      expect(openButtons().map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Open this board: MoonBoard Masters 2017 at 25°',
+        'Open this board: MoonBoard Masters 2019 at 40°',
+      ])
+      expect(openButtons().map((b) => b.textContent)).toEqual(['Open this board', 'Open this board'])
+      fireEvent.click(openButtons()[0])
+      expect(target()).toMatchObject({ to: '/board/$layoutId/catalog', params: { layoutId: '4' } })
+      expect(target().search.angle).toBe(25)
+      fireEvent.click(openButtons()[1])
+      expect(target()).toMatchObject({ to: '/board/$layoutId/catalog', params: { layoutId: '5' } })
+      // 40° is that board's default angle: no angle parameter.
+      expect(target().search.angle).toBe(0)
+      expect(h.navigate).toHaveBeenCalledTimes(2)
+    })
+
+    it('opens one board type at the angle of the box that was tapped', async () => {
+      addBoard(3)
+      render(<GymSheet gym={TILT} onClose={() => {}} />)
+      await screen.findByRole('dialog', { name: 'Kipphalle' })
+      fireEvent.click(screen.getByRole('button', { name: 'Open this board: MoonBoard 2024 at 25°' }))
+      expect(target().search.angle).toBe(25)
+      expect(getAngle(boardByLayoutId(3)!)).toBe(25)
+      fireEvent.click(screen.getByRole('button', { name: 'Open this board: MoonBoard 2024 at 40°' }))
+      expect(target().search.angle).toBe(0)
+      expect(getAngle(boardByLayoutId(3)!)).toBe(40)
+    })
+
+    it('shows the LED badge and "Something not right? Tell us" once', async () => {
+      const { unmount } = render(<GymSheet gym={TWO} onClose={() => {}} />)
+      const sheet = await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      expect(sheet.textContent?.match(/LED lights/g)).toHaveLength(1)
+      // The badge is the gym's, so it is outside the boxes.
+      expect([...sheet.querySelectorAll('.rounded-xl.border')].some((box) => box.textContent?.includes('LED'))).toBe(false)
+      expect(screen.getAllByRole('button', { name: FLAG_ACTION })).toHaveLength(1)
+      expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+      expect(sheet).not.toHaveTextContent('or write to')
+      unmount()
+      render(<GymSheet gym={{ ...TWO, led: false }} onClose={() => {}} />)
+      const unlit = await screen.findByRole('dialog', { name: 'Blocschokolade' })
+      expect(unlit.textContent?.match(/No LED lights listed/g)).toHaveLength(1)
+    })
+
+    it('says nothing about LED when the list does not', async () => {
+      render(<GymSheet gym={TILT} onClose={() => {}} />)
+      expect(await screen.findByRole('dialog', { name: 'Kipphalle' })).not.toHaveTextContent('LED')
+    })
   })
 
   it('"I climb here" on an unconfirmed gym starts the add-board flow with that gym chosen', async () => {

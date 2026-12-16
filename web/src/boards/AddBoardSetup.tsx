@@ -7,9 +7,10 @@
 //
 // Under the setup fields is the optional gym row: "Is this board at a gym?". It is part of
 // this step, not a third one. A chosen gym is held here too and changes nothing about the
-// local add; after the add, a gym with no listed setup gets a report of this setup, and a
-// gym whose listed setup differs gets a flag when the climber ticked the box. Neither is
-// waited for (docs/gym-directory.md). The row is hidden when the gym list cannot load.
+// local add; after the add, a gym that lists no board gets a report of this setup, and a
+// gym that lists boards without this one among them gets a flag when the climber ticked the
+// box. Neither is waited for (docs/gym-directory.md). The row is hidden when the gym list
+// cannot load.
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -26,10 +27,11 @@ import {
   type SetupDraft,
 } from '../gyms/gymReports'
 import {
+  boardHoldSetNames,
   ensureGymsLoaded,
-  gymHoldSetNames,
-  hasSetup,
-  isReported,
+  gymBoards,
+  hasBoards,
+  isReportedBoard,
   REPORTED_BY_CLIMBER,
   useGyms,
   type Gym,
@@ -78,9 +80,9 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
   // list failed (or still loading) there is no gym, and nothing is sent.
   const gym = gymId ? (gymsState.gyms.find((g: Gym) => g.id === gymId) ?? null) : null
   const draft: SetupDraft = { layoutId: board.layoutId, angle, holdSets: selected, holdSetsChanged }
-  const listed = gym !== null && hasSetup(gym)
-  const differs = gym !== null && listed && !setupsMatch(gym, draft)
-  const listedHoldSets = gym ? gymHoldSetNames(gym) : []
+  const listed = gym !== null && hasBoards(gym)
+  // The gym lists boards and this one is not among them as it is set up here.
+  const differs = gym !== null && listed && setupsMatch(gym, draft).listed !== 'same'
 
   const chooseGym = (id: string | null) => {
     setGymId(id)
@@ -165,13 +167,20 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
                   <X />
                 </Button>
               </div>
-              {hasSetup(gym) ? (
-                <div className="text-sm text-muted-foreground">
-                  <p>
-                    Listed with {gym.boardName} at {gym.angle}°
-                  </p>
-                  {listedHoldSets.length > 0 && <p>Hold sets: {listedHoldSets.join(', ')}</p>}
-                  {isReported(gym) && <p>{REPORTED_BY_CLIMBER}</p>}
+              {listed ? (
+                <div className="space-y-1.5 text-sm text-muted-foreground">
+                  {gymBoards(gym).map((entry) => {
+                    const holdSets = boardHoldSetNames(entry)
+                    return (
+                      <div key={`${entry.layoutId}-${entry.angle}`}>
+                        <p>
+                          Listed with {entry.boardName} at {entry.angle}°
+                        </p>
+                        {holdSets.length > 0 && <p>Hold sets: {holdSets.join(', ')}</p>}
+                        {isReportedBoard(entry) && <p>{REPORTED_BY_CLIMBER}</p>}
+                      </div>
+                    )
+                  })}
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground">

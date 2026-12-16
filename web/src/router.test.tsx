@@ -655,9 +655,7 @@ describe('adding a board at a gym', () => {
     country: 'Sweden',
     lat: 59.34,
     lng: 18.05,
-    layoutId: 3,
-    angle: 25,
-    boardName: 'MoonBoard 2024',
+    boards: [{ layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }],
   }
   const GYM_ROW = 'Is this board at a gym? (optional)'
   // `hidden`: while a sheet is open the page behind it is hidden from assistive tech.
@@ -667,7 +665,7 @@ describe('adding a board at a gym', () => {
 
   beforeEach(() => {
     // The gym list, as this device last read it.
-    localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 1, gyms: [IKSU, KARBIN] }))
+    localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 2, gyms: [IKSU, KARBIN] }))
     // jsdom's real history traversal is async and would fire stray popstates into later tests.
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
     return () => {
@@ -752,7 +750,14 @@ describe('adding a board at a gym', () => {
         abortSignal: async () => {
           calls.push({ fn, args })
           sb.client = null
-          return { data: { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }, error: null }
+          return {
+            data: {
+              result: 'applied',
+              state: 'reported',
+              boards: [{ layout_id: 5, angle: 40, hold_sets: null, state: 'reported' }],
+            },
+            error: null,
+          }
         },
       }),
     }

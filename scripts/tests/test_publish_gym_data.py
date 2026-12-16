@@ -75,8 +75,31 @@ class BuildTests(unittest.TestCase):
                                   "country": "Sweden", "lat": 59.3, "lng": 18.01, "led": False})
         self.assertEqual(web[1], {"id": "gym-0002", "name": "Gym 2", "city": "Stockholm",
                                   "country": "Sweden", "lat": 59.3, "lng": 18.02,
-                                  "website": "https://example.com/", "led": True, "layoutId": 3, "angle": 25,
-                                  "boardName": "MoonBoard 2024"})
+                                  "website": "https://example.com/", "led": True,
+                                  "boards": [{"layoutId": 3, "angle": 25, "boardName": "MoonBoard 2024"}]})
+        self.assertEqual([list(g) for g in web],
+                         [["id", "name", "city", "country", "lat", "lng", "led"],
+                          ["id", "name", "city", "country", "lat", "lng", "website", "led", "boards"]])
+
+    def test_app_copy_keeps_every_board_and_marks_only_the_reported_ones(self):
+        """A confirmed gym's reported board is in the app copy with its mark; its confirmed
+        board carries none, and neither does the gym."""
+        mixed = gym(4, lib.CONFIRMED, boards=[lib.board_entry(4, 25, [11, 12], lib.REPORTED),
+                                              lib.board_entry(5, 40, None, lib.CONFIRMED)])
+        both = gym(5, lib.REPORTED, boards=[lib.board_entry(2, 40, None, lib.REPORTED),
+                                            lib.board_entry(2, 25, [], lib.REPORTED)])
+        web = json.loads(pub.web_text([gym(1), mixed, both, gym(6, lib.CLOSED)]))
+        self.assertEqual([g["id"] for g in web], ["gym-0001", "gym-0004", "gym-0005"])
+        self.assertNotIn("boards", web[0])   # an empty list is dropped
+        self.assertNotIn("state", web[1])
+        self.assertEqual(web[1]["boards"], [
+            {"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017", "holdSets": [11, 12],
+             "state": "reported"},
+            {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019"}])  # hold sets not known: dropped
+        self.assertEqual(web[2]["state"], "reported")
+        self.assertEqual(web[2]["boards"], [
+            {"layoutId": 2, "angle": 40, "boardName": "MoonBoard 2016", "state": "reported"},
+            {"layoutId": 2, "angle": 25, "boardName": "MoonBoard 2016", "holdSets": [], "state": "reported"}])
 
     def test_site_copy_is_the_gym_with_its_one_board_plus_hold_set_names(self):
         site = json.loads(self.outputs[pub.SITE_COPY])
@@ -89,19 +112,20 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([g["holdSetNames"] for g in site], [None, None, None])
         self.assertTrue(all("boards" not in g for g in site))
 
-    def test_a_gym_with_two_boards_builds_nothing(self):
+    def test_a_gym_with_two_boards_builds_no_site_copy_yet(self):
         two = gym(4, lib.CONFIRMED, boards=[lib.board_entry(4, 25, None, lib.CONFIRMED),
                                             lib.board_entry(5, 40, None, lib.CONFIRMED)])
         with self.assertRaises(lib.InvalidGyms) as ctx:
             pub.build_outputs(self.gyms + [two])
-        self.assertIn("gym-0004 (Gym 4): has 2 boards", str(ctx.exception))
+        self.assertIn("gym-0004 (Gym 4): has 2 boards, and the site copy holds one per gym", str(ctx.exception))
 
     def test_reported_gym_carries_its_state_in_the_app_copy_and_a_confirmed_one_does_not(self):
         web = json.loads(pub.web_text([gym(1), gym(2, lib.CONFIRMED), gym(3, lib.REPORTED)]))
         self.assertEqual(["state" in g for g in web], [False, False, True])
         self.assertEqual(web[2], {"id": "gym-0003", "name": "Gym 3", "city": "Stockholm", "country": "Sweden",
-                                  "lat": 59.3, "lng": 18.03, "state": "reported", "layoutId": 3, "angle": 25,
-                                  "boardName": "MoonBoard 2024"})
+                                  "lat": 59.3, "lng": 18.03, "state": "reported",
+                                  "boards": [{"layoutId": 3, "angle": 25, "boardName": "MoonBoard 2024",
+                                              "state": "reported"}]})
         site = json.loads(pub.site_text([gym(3, lib.REPORTED)]))
         self.assertEqual(site[0]["state"], "reported")
 
@@ -109,8 +133,9 @@ class BuildTests(unittest.TestCase):
         gyms = [gym(1, lib.REPORTED, hold_sets=[6, 9]), gym(2, lib.CONFIRMED, hold_sets=[]), gym(3, lib.CONFIRMED)]
         web = json.loads(pub.web_text(gyms))
         site = json.loads(pub.site_text(gyms))
-        self.assertEqual([g.get("holdSets", "absent") for g in web], [[6, 9], [], "absent"])
-        self.assertTrue(all("holdSetNames" not in g for g in web))
+        self.assertEqual([g["boards"][0].get("holdSets", "absent") for g in web], [[6, 9], [], "absent"])
+        self.assertTrue(all("holdSetNames" not in g and "holdSetNames" not in g["boards"][0] for g in web))
+        self.assertTrue(all("holdSets" not in g and "layoutId" not in g for g in web))  # on the board, not the gym
         self.assertEqual([g["holdSets"] for g in site], [[6, 9], [], None])
         self.assertEqual([g["holdSetNames"] for g in site], [["Hold Set E", "Wooden Holds B"], [], None])
 
@@ -127,6 +152,9 @@ class BuildTests(unittest.TestCase):
     def test_invalid_list_builds_nothing(self):
         with self.assertRaises(lib.InvalidGyms):
             pub.build_outputs([gym(1), gym(1)])
+        for text in (pub.web_text, pub.site_text):
+            with self.assertRaises(lib.InvalidGyms):
+                text([gym(1), gym(1)])
 
     def test_a_copy_that_differs_is_named_as_stale(self):
         with tempfile.TemporaryDirectory() as root:

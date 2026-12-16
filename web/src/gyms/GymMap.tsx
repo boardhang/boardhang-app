@@ -10,7 +10,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { FilterSpecification, GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
 import { areaHolds, boundsOf, type LatLng, type MapArea } from './gymSearch'
-import { hasSetup, type Gym } from './gymsStore'
+import { hasBoards, type Gym } from './gymsStore'
 import { loadMapLibre, MAP_STYLE_DARK, MAP_STYLE_LIGHT, type MapLibreModule } from './mapLibre'
 
 export interface MapView {
@@ -78,7 +78,7 @@ function toFeatures(gyms: Gym[]): GeoData {
     features: gyms.map((gym) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [gym.lng, gym.lat] },
-      properties: { id: gym.id, setup: hasSetup(gym) },
+      properties: { id: gym.id, setup: hasBoards(gym) },
     })),
   }
 }

@@ -4,15 +4,15 @@ import { boardByLayoutId, defaultAngle } from '../board/boards'
 import { getAddedBoardIds, setAngle } from '../board/boardStore'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from '../catalog/catalogSearch'
 import { loadSeed } from '../catalog/filterSeed'
-import { hasSetup, type Gym } from './gymsStore'
+import { hasBoards, type Gym, type GymBoard } from './gymsStore'
 
 /** The public contact address, the same one the content site shows (site/lib/urls.ts). */
 export const CONTACT_EMAIL = 'hello@boardhang.app'
 
-/** The link text: a lead on a gym with no known board, a correction on one with a setup,
- *  reported or confirmed. */
+/** The link text: a lead on a gym with no known board, a correction on one that lists a
+ *  board, reported or confirmed. */
 export function tellUsLabel(gym: Gym): string {
-  return hasSetup(gym) ? 'Something wrong? Tell us' : 'Been here? Tell us which board it has'
+  return hasBoards(gym) ? 'Something wrong? Tell us' : 'Been here? Tell us which board it has'
 }
 
 /** A mail draft to the contact address. The subject is the gym's id followed by its name,
@@ -29,27 +29,26 @@ export function tellUsHref(gym: Gym): string {
 }
 
 /**
- * The navigation target for "Open this board": the gym's board at the gym's angle, exactly
- * as a board link does it. `angle` is 0 (stripped from the URL) at the board's default.
- * Null when the gym has no setup or its board is not in the registry.
+ * The navigation target for "Open this board": one of a gym's boards at the angle the gym
+ * has it, exactly as a board link does it. `angle` is 0 (stripped from the URL) at the
+ * board's default. Null when the board is not in the registry or has no such angle.
  *
  * For a board the user has added, the gym's angle is written to the board store first.
  * The catalog would do that anyway (it mirrors `?angle` into the store), except after an
  * angle edit in the same page load, when it restores the stored angle instead
  * (boards/angleEdited.ts). Writing first makes the two agree, so the link wins.
  */
-export function openBoardTarget(gym: Gym) {
-  if (!hasSetup(gym)) return null
-  const board = boardByLayoutId(gym.layoutId)
-  if (!board || !board.angles.includes(gym.angle)) return null
-  if (getAddedBoardIds().includes(board.layoutId)) setAngle(board.layoutId, gym.angle)
+export function openBoardTarget(listed: GymBoard) {
+  const board = boardByLayoutId(listed.layoutId)
+  if (!board || !board.angles.includes(listed.angle)) return null
+  if (getAddedBoardIds().includes(board.layoutId)) setAngle(board.layoutId, listed.angle)
   return {
     to: '/board/$layoutId/catalog' as const,
     params: { layoutId: String(board.layoutId) },
     search: {
       ...CATALOG_SEARCH_DEFAULTS,
-      ...filtersToSearch(loadSeed(board.layoutId, gym.angle)),
-      angle: gym.angle === defaultAngle(board) ? 0 : gym.angle,
+      ...filtersToSearch(loadSeed(board.layoutId, listed.angle)),
+      angle: listed.angle === defaultAngle(board) ? 0 : listed.angle,
     },
   }
 }

@@ -1,6 +1,6 @@
 // The gym list the "Find a gym" page shows. It is read in three steps (docs/gym-directory.md):
 //
-//   1. live, from the `gyms` table (the master copy of each gym's state and setup), so a
+//   1. live, from the `gyms` table (the master copy of each gym's state and boards), so a
 //      climber's report shows on the next load with no app update;
 //   2. else the last good live list, kept on this device;
 //   3. else the static file `/gyms.json`, written by scripts/publish_gym_data.py. The
@@ -12,14 +12,26 @@
 // table, a missing table, no Supabase configuration and no connection all end at a
 // working map. Each read has a time limit, so the page never waits for ever.
 //
-// A setup the server answered a report with (`setGymSetup`) is kept apart from the lists
-// and laid over every list shown or saved, until a live read that started after it
+// The boards the server answered a report with (`setGymBoards`) are kept apart from the
+// lists and laid over every list shown or saved, until a live read that started after them
 // answers: a read already under way when the report went out still has the old row.
 
 import { useSyncExternalStore } from 'react'
 import { boardByLayoutId } from '../board/boards'
 import { supabase } from '../supabase/client'
 import { withTimeLimit } from './timeLimit'
+
+/** One board a gym lists: a board type at an angle. The same type at two angles is two
+ *  boards, which is how a wall that tilts is listed. */
+export interface GymBoard {
+  layoutId: number
+  angle: number
+  boardName: string
+  /** The board's hold sets, sorted ids, when known. */
+  holdSets?: number[]
+  /** Only ever "reported": the board is a climber's word. A confirmed board has no state. */
+  state?: 'reported'
+}
 
 /** A gym as the published file carries it. Live rows are mapped into the same shape. */
 export interface Gym {
@@ -30,37 +42,53 @@ export interface Gym {
   lat: number
   lng: number
   website?: string
-  /** Whether the board has LED lights, as the public list had it. Not checked by us. */
+  /** Whether the gym's boards have LED lights, as the public list had it. Not checked by us. */
   led?: boolean
-  /** Only ever "reported": the setup is a climber's word. A confirmed gym has a board and
-   *  no state; a gym with no board is not confirmed. */
+  /** Only ever "reported": every board the gym lists is a climber's word. A gym with a
+   *  confirmed board has no state; a gym with no board is not confirmed. */
   state?: 'reported'
-  layoutId?: number
-  angle?: number
-  boardName?: string
-  /** The board's hold sets, sorted ids, when known. */
-  holdSets?: number[]
+  /** Every board the gym lists, in the list's order: layout id rising, then the steeper
+   *  angle first. Absent for a gym with no board. */
+  boards?: GymBoard[]
 }
 
-type GymWithSetup = Gym & { layoutId: number; angle: number; boardName: string }
+/** A gym's state and boards, as a `Gym` holds them. */
+export type GymListing = Pick<Gym, 'state' | 'boards'>
 
-/** Whether the gym's board and angle are known, reported or confirmed. This decides the
- *  filled pin, the board filters and "Open this board". */
-export function hasSetup(gym: Gym): gym is GymWithSetup {
-  return gym.layoutId !== undefined && gym.angle !== undefined && gym.boardName !== undefined
+const NO_BOARDS: GymBoard[] = []
+
+/** The boards a gym lists. Empty for a gym with none. */
+export function gymBoards(gym: Pick<Gym, 'boards'>): GymBoard[] {
+  return gym.boards ?? NO_BOARDS
 }
 
-/** Whether the setup is a climber's report that the app admin has not checked. */
-export function isReported(gym: Gym): gym is GymWithSetup & { state: 'reported' } {
-  return hasSetup(gym) && gym.state === 'reported'
+/** Whether the gym lists any board, reported or confirmed. This decides the filled pin,
+ *  whether the gym is on the map page, and which sheet it gets. */
+export function hasBoards(gym: Pick<Gym, 'boards'>): boolean {
+  return gymBoards(gym).length > 0
 }
 
-/** The words shown with a setup that is a climber's report. */
+/** Whether the board is a climber's report that the app admin has not checked. */
+export function isReportedBoard(board: GymBoard): boolean {
+  return board.state === 'reported'
+}
+
+/** The board types a gym lists, each once: a type at two angles is one type. */
+export function gymLayoutIds(gym: Gym): number[] {
+  return [...new Set(gymBoards(gym).map((board) => board.layoutId))]
+}
+
+/** The words shown with a board that is a climber's report. */
 export const REPORTED_BY_CLIMBER = 'Reported by a climber'
 
-/** A gym's setup as one line, "MoonBoard 2024 · 25°", or null when it has none. */
-export function setupLine(gym: Gym): string | null {
-  return hasSetup(gym) ? `${gym.boardName} · ${gym.angle}°` : null
+/** A board as one line: "MoonBoard 2024 · 25°". */
+export function boardLine(board: GymBoard): string {
+  return `${board.boardName} · ${board.angle}°`
+}
+
+/** A board as one line for a screen reader, with whose word it is. */
+export function boardLabel(board: GymBoard): string {
+  return isReportedBoard(board) ? `${boardLine(board)}. ${REPORTED_BY_CLIMBER}` : boardLine(board)
 }
 
 /** Hold-set ids as the app keeps and sends them: whole numbers, sorted, no repeats. */
@@ -68,12 +96,12 @@ export function normaliseHoldSetIds(ids: Iterable<unknown>): number[] {
   return [...new Set([...ids].filter((id): id is number => Number.isInteger(id)))].sort((a, b) => a - b)
 }
 
-/** The names of the gym's known hold sets, from the board registry. An id the board does
+/** The names of a board's known hold sets, from the board registry. An id the board does
  *  not have is left out. Empty when the hold sets are not known. */
-export function gymHoldSetNames(gym: Gym): string[] {
-  if (gym.layoutId === undefined || !gym.holdSets) return []
-  const sets = boardByLayoutId(gym.layoutId)?.holdSets ?? []
-  return gym.holdSets.flatMap((id) => sets.find((s) => s.id === id)?.name ?? [])
+export function boardHoldSetNames(board: GymBoard): string[] {
+  if (!board.holdSets) return []
+  const sets = boardByLayoutId(board.layoutId)?.holdSets ?? []
+  return board.holdSets.flatMap((id) => sets.find((s) => s.id === id)?.name ?? [])
 }
 
 export type GymsState =
@@ -82,12 +110,14 @@ export type GymsState =
   | { status: 'failed'; gyms: [] }
 
 const GYMS_URL = '/gyms.json'
-/** The localStorage key of the last good live list: `{ v: 1, gyms: Gym[] }`. */
+/** The localStorage key of the last good live list: `{ v: 2, gyms: Gym[] }`. */
 export const GYMS_SAVED_KEY = 'gymsLastGood'
-const SAVED_VERSION = 1
+// Version 1 held one board per gym, in fields on the gym. Such a copy has the shape of a
+// list of gyms with no board, so it is told apart by its version and dropped.
+const SAVED_VERSION = 2
 
 const TABLE = 'gyms'
-const COLUMNS = 'id,name,city,country,lat,lng,website,led,state,layout_id,angle,hold_sets'
+const COLUMNS = 'id,name,city,country,lat,lng,website,led,state,boards'
 // PostgREST caps a response at 1,000 rows whatever the range asks for, so the table is read
 // page by page in id order until a page comes back empty.
 const PAGE_SIZE = 1000
@@ -101,14 +131,26 @@ let started = false
 // Bumped by every new load and by a reset, so a load that was overtaken changes nothing.
 let run = 0
 const listeners = new Set<() => void>()
-// The setups `setGymSetup` was given, by gym id. `at` is the value of `patchClock` when
-// the setup came in: a live read drops the ones that were there when it started.
-const patches = new Map<string, { setup: GymSetup; at: number }>()
+// The boards `setGymBoards` was given, by gym id. `at` is the value of `patchClock` when
+// they came in: a live read drops the ones that were there when it started.
+const patches = new Map<string, { listing: GymListing; at: number }>()
 let patchClock = 0
 
 function set(next: GymsState): void {
   state = next
   for (const listener of listeners) listener()
+}
+
+function isBoard(value: unknown): value is GymBoard {
+  if (typeof value !== 'object' || value === null) return false
+  const b = value as Record<string, unknown>
+  return (
+    Number.isInteger(b.layoutId) &&
+    Number.isInteger(b.angle) &&
+    typeof b.boardName === 'string' &&
+    (b.holdSets === undefined || (Array.isArray(b.holdSets) && b.holdSets.every(Number.isInteger))) &&
+    (b.state === undefined || b.state === 'reported')
+  )
 }
 
 function isGym(value: unknown): value is Gym {
@@ -120,7 +162,12 @@ function isGym(value: unknown): value is Gym {
     typeof g.city === 'string' &&
     typeof g.country === 'string' &&
     typeof g.lat === 'number' &&
-    typeof g.lng === 'number'
+    typeof g.lng === 'number' &&
+    (g.boards === undefined || (Array.isArray(g.boards) && g.boards.every(isBoard))) &&
+    // The shape of before boards were a list: the board sat in fields on the gym. The
+    // service worker can still hand out such a copy of the static file once. Read as it
+    // is, the gym would look like one with no board, so it is not a gym of this shape.
+    !('layoutId' in g)
   )
 }
 
@@ -166,23 +213,40 @@ async function readStatic(): Promise<Gym[] | null> {
 
 // ─── The live read ───────────────────────────────────────────────────────────────────────
 
-/** The setup fields of a gym, in the file's key order. Null for a board the app lacks. */
-function setupFields(
-  reported: boolean,
-  layoutId: number,
-  angle: number,
-  holdSets: unknown,
-): Pick<Gym, 'state' | 'layoutId' | 'angle' | 'boardName' | 'holdSets'> | null {
+/** One entry of a `boards` list as the table holds it, in the file's key order. Null for
+ *  an entry that is not a board, and for a board this version of the app does not have. */
+function toBoard(entry: unknown): GymBoard | null {
+  if (typeof entry !== 'object' || entry === null) return null
+  const { layout_id: layoutId, angle, hold_sets: holdSets, state } = entry as Record<string, unknown>
+  if (typeof layoutId !== 'number' || !Number.isInteger(layoutId)) return null
+  if (typeof angle !== 'number' || !Number.isInteger(angle)) return null
+  if (state !== 'reported' && state !== 'confirmed') return null
   const board = boardByLayoutId(layoutId)
   if (!board) return null
   const sets = Array.isArray(holdSets) ? normaliseHoldSetIds(holdSets) : []
   return {
-    ...(reported ? { state: 'reported' as const } : {}),
     layoutId,
     angle,
     boardName: board.name,
     ...(sets.length > 0 ? { holdSets: sets } : {}),
+    ...(state === 'reported' ? { state } : {}),
   }
+}
+
+/**
+ * A gym's `state` and `boards` as the table holds them, in a row of `gyms` or in an answer
+ * to a report, as a gym holds them. Null when `boards` is not a list or the state is not
+ * one a listed gym has: there is nothing to go by. An entry the app does not have is
+ * dropped and the gym keeps the rest; with none left, or for an unconfirmed gym, it is a
+ * gym with no board.
+ */
+export function listingFromTable(state: unknown, boards: unknown): GymListing | null {
+  if (!Array.isArray(boards)) return null
+  if (state === 'unconfirmed') return {}
+  if (state !== 'reported' && state !== 'confirmed') return null
+  const kept = boards.flatMap((entry) => toBoard(entry) ?? [])
+  if (kept.length === 0) return {}
+  return { ...(state === 'reported' ? { state } : {}), boards: kept }
 }
 
 /** One table row as a gym, or null for a closed gym or a row that is not a gym. */
@@ -193,15 +257,8 @@ function toGym(row: Record<string, unknown>): Gym | null {
   const gym: Gym = base
   if (typeof row.website === 'string' && row.website !== '') gym.website = row.website
   if (typeof row.led === 'boolean') gym.led = row.led
-  if (
-    (row.state === 'reported' || row.state === 'confirmed') &&
-    typeof row.layout_id === 'number' &&
-    typeof row.angle === 'number'
-  ) {
-    // A board this version of the app does not have: shown as a gym with no known setup.
-    Object.assign(gym, setupFields(row.state === 'reported', row.layout_id, row.angle, row.hold_sets))
-  }
-  return gym
+  // A row whose boards cannot be read is shown as a gym with no known board.
+  return { ...gym, ...listingFromTable(row.state, row.boards) }
 }
 
 /** One `range()` window. It is asked for once here: supabase-js tries a read that got no
@@ -246,12 +303,22 @@ async function readLive(): Promise<Gym[] | null> {
   }
 }
 
-/** The list with the setups from `setGymSetup` laid over it. */
+/** The gym with its state and boards replaced, in the file's key order. */
+function withListing(gym: Gym, listing: GymListing): Gym {
+  const { state: _state, boards: _boards, ...rest } = gym
+  return {
+    ...rest,
+    ...(listing.state ? { state: listing.state } : {}),
+    ...(listing.boards && listing.boards.length > 0 ? { boards: listing.boards } : {}),
+  }
+}
+
+/** The list with the boards from `setGymBoards` laid over it. */
 function patched(gyms: Gym[]): Gym[] {
   if (patches.size === 0) return gyms
   return gyms.map((gym) => {
     const patch = patches.get(gym.id)
-    return (patch && withSetup(gym, patch.setup)) ?? gym
+    return patch ? withListing(gym, patch.listing) : gym
   })
 }
 
@@ -278,7 +345,7 @@ async function load(): Promise<void> {
     if (!base) set({ status: 'failed', gyms: [] })
     return
   }
-  // This read started after these setups came in, so it is the server's word on them.
+  // This read started after these boards came in, so it is the server's word on them.
   for (const [gymId, patch] of patches) if (patch.at <= readFrom) patches.delete(gymId)
   const next = patched(fresh)
   writeSaved(next)
@@ -301,35 +368,19 @@ export function retryGyms(): void {
   void load()
 }
 
-/** A gym's setup as the server last answered it: after a report is accepted, or when the
- *  server says the gym already has one. */
-export interface GymSetup {
-  state: 'reported' | 'confirmed'
-  layoutId: number
-  angle: number
-  holdSets?: number[] | null
-}
-
-function withSetup(gym: Gym, setup: GymSetup): Gym | null {
-  const fields = setupFields(setup.state === 'reported', setup.layoutId, setup.angle, setup.holdSets)
-  if (!fields) return null
-  const { state: _state, layoutId: _layoutId, angle: _angle, boardName: _boardName, holdSets: _holdSets, ...rest } = gym
-  return { ...rest, ...fields }
-}
-
-/** Set one gym's setup in the loaded list and in the saved copy, so the map shows it
- *  without waiting for the next live read. The setup is also kept for the lists a load
- *  shows or saves from now on, until a live read that starts after this call answers.
- *  Does nothing for a board the app does not have, and changes no list for a gym that is
- *  not in it. */
-export function setGymSetup(gymId: string, setup: GymSetup): void {
-  if (!boardByLayoutId(setup.layoutId)) return
-  patches.set(gymId, { setup, at: ++patchClock })
+/** Set one gym's state and boards, as the server last answered them, in the loaded list
+ *  and in the saved copy, so the map shows them without waiting for the next live read.
+ *  They replace what the gym listed: the server's list is the whole list. They are also
+ *  kept for the lists a load shows or saves from now on, until a live read that starts
+ *  after this call answers. Changes no list for a gym that is not in it. */
+export function setGymBoards(gymId: string, listing: GymListing): void {
+  patches.set(gymId, { listing, at: ++patchClock })
   if (state.status !== 'loaded') return
   const patch = (gyms: Gym[]): Gym[] | null => {
     const index = gyms.findIndex((gym) => gym.id === gymId)
-    const next = index === -1 ? null : withSetup(gyms[index], setup)
-    return next ? gyms.map((gym, i) => (i === index ? next : gym)) : null
+    if (index === -1) return null
+    const next = withListing(gyms[index], listing)
+    return gyms.map((gym, i) => (i === index ? next : gym))
   }
   const next = patch(state.gyms)
   if (!next) return
@@ -351,7 +402,7 @@ export function useGyms(): GymsState {
   )
 }
 
-/** Test-only: forget the loaded list and the setups from `setGymSetup`. The saved copy on the device is left alone. */
+/** Test-only: forget the loaded list and the boards from `setGymBoards`. The saved copy on the device is left alone. */
 export function resetGymsStore(): void {
   state = { status: 'loading', gyms: [] }
   started = false

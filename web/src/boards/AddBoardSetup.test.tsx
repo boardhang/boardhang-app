@@ -83,9 +83,7 @@ const SAME: Gym = {
   country: 'Norway',
   lat: 59.93,
   lng: 10.76,
-  layoutId: 5,
-  angle: 40,
-  boardName: 'MoonBoard Masters 2019',
+  boards: [{ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' }],
 }
 /** Reported with the draft's board and angle, and every hold set. */
 const SAME_WITH_SETS: Gym = {
@@ -93,7 +91,15 @@ const SAME_WITH_SETS: Gym = {
   id: 'gym-0006',
   name: 'Klatreverket',
   state: 'reported',
-  holdSets: [17, 18, 19, 21, 22, 23],
+  boards: [
+    {
+      layoutId: 5,
+      angle: 40,
+      boardName: 'MoonBoard Masters 2019',
+      holdSets: [17, 18, 19, 21, 22, 23],
+      state: 'reported',
+    },
+  ],
 }
 /** Confirmed with another board. */
 const OTHER: Gym = {
@@ -103,9 +109,7 @@ const OTHER: Gym = {
   country: 'Sweden',
   lat: 59.34,
   lng: 18.05,
-  layoutId: 3,
-  angle: 25,
-  boardName: 'MoonBoard 2024',
+  boards: [{ layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' }],
 }
 const GYMS = [UNCONFIRMED, SAME, SAME_WITH_SETS, OTHER]
 
@@ -274,7 +278,7 @@ const WRONG = 'Tell Boardhang this gym’s listed setup is wrong'
 
 /** Put the gym list on the device as its last good copy, and switch sending on. */
 function withGyms(list: Gym[] = GYMS) {
-  localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 1, gyms: list }))
+  localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 2, gyms: list }))
   localStorage.setItem(GYM_REPORTS_DEV_KEY, '1')
 }
 
@@ -346,7 +350,11 @@ describe('AddBoardSetup: the gym step', () => {
 
   it('reports the board and angle for a gym with no setup, after the board is added', async () => {
     withGyms()
-    h.answers.report_gym_setup = { result: 'applied', state: 'reported', layout_id: 5, angle: 25, hold_sets: null }
+    h.answers.report_gym_setup = {
+      result: 'applied',
+      state: 'reported',
+      boards: [{ layout_id: 5, angle: 25, hold_sets: null, state: 'reported' }],
+    }
     renderSetup()
     fireEvent.click(screen.getByRole('button', { name: '25°' }))
     await chooseGym(UNCONFIRMED)
@@ -385,12 +393,19 @@ describe('AddBoardSetup: the gym step', () => {
     )
     // This device's copy of the gym list has the report at once.
     const saved = JSON.parse(localStorage.getItem(GYMS_SAVED_KEY)!) as { gyms: Gym[] }
-    expect(saved.gyms.find((g) => g.id === 'gym-0295')).toMatchObject({ state: 'reported', layoutId: 5, angle: 25 })
+    expect(saved.gyms.find((g) => g.id === 'gym-0295')).toMatchObject({
+      state: 'reported',
+      boards: [{ layoutId: 5, angle: 25, boardName: 'MoonBoard Masters 2019', state: 'reported' }],
+    })
   })
 
   it('"Add board" pressed twice adds the board once and sends one report', async () => {
     withGyms()
-    h.answers.report_gym_setup = { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }
+    h.answers.report_gym_setup = {
+      result: 'applied',
+      state: 'reported',
+      boards: [{ layout_id: 5, angle: 40, hold_sets: null, state: 'reported' }],
+    }
     renderSetup()
     await chooseGym(UNCONFIRMED)
     // Two presses before the page is gone: the list still has no setup for the gym.
@@ -578,7 +593,11 @@ describe('AddBoardSetup: the gym step', () => {
   it('follows a flag that comes back "no setup" with a report of the draft', async () => {
     withGyms()
     h.answers.flag_gym_setup = { result: 'no_setup' }
-    h.answers.report_gym_setup = { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }
+    h.answers.report_gym_setup = {
+      result: 'applied',
+      state: 'reported',
+      boards: [{ layout_id: 5, angle: 40, hold_sets: null, state: 'reported' }],
+    }
     renderSetup()
     await chooseGym(OTHER)
     fireEvent.click(wrongBox()!)

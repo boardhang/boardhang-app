@@ -65,7 +65,10 @@ describe('searchGyms', () => {
 })
 
 describe('filters', () => {
-  const board = (g: Gym, layoutId: number, boardName: string): Gym => ({ ...g, layoutId, angle: 40, boardName })
+  const board = (g: Gym, layoutId: number, boardName: string): Gym => ({
+    ...g,
+    boards: [...(g.boards ?? []), { layoutId, angle: 40, boardName }],
+  })
   const LIST: Gym[] = [
     GYMS[0],
     board(GYMS[1], 3, 'MoonBoard 2024'),
@@ -84,12 +87,43 @@ describe('filters', () => {
   it('keeps only gyms known to have one of the chosen boards', () => {
     expect(ids([3])).toEqual(['gym-0002', 'gym-0003'])
     expect(ids([3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
-    // A gym with no setup has no known board, so a board filter never shows it.
+    // A gym with no board has none to match, so a board filter never shows it.
     expect(ids([2])).toEqual([])
   })
 
+  it('shows a gym for a board it has as its second one', () => {
+    const two = board(board(GYMS[0], 3, 'MoonBoard 2024'), 4, 'MoonBoard Masters 2017')
+    const list = [two, ...LIST.slice(1)]
+    expect(filterGyms(list, { layoutIds: [4] }).map((g) => g.id)).toEqual(['gym-0001'])
+    expect(filterGyms(list, { layoutIds: [3] }).map((g) => g.id)).toEqual(['gym-0001', 'gym-0002', 'gym-0003'])
+    // Once, though both filters match it.
+    expect(filterGyms(list, { layoutIds: [3, 4] }).map((g) => g.id)).toEqual(['gym-0001', 'gym-0002', 'gym-0003'])
+    expect(boardsPresent(list)).toEqual([
+      { layoutId: 3, name: 'MoonBoard 2024', count: 3 },
+      { layoutId: 4, name: 'MoonBoard Masters 2017', count: 1 },
+      { layoutId: 5, name: 'MoonBoard Masters 2019', count: 1 },
+    ])
+  })
+
+  it('counts a gym once under a board type it has at two angles', () => {
+    const tilting: Gym = {
+      ...GYMS[0],
+      boards: [
+        { layoutId: 3, angle: 40, boardName: 'MoonBoard 2024' },
+        { layoutId: 3, angle: 25, boardName: 'MoonBoard 2024' },
+      ],
+    }
+    const list = [tilting, ...LIST.slice(1)]
+    expect(boardsPresent(list)[0]).toEqual({ layoutId: 3, name: 'MoonBoard 2024', count: 3 })
+    expect(filterGyms(list, { layoutIds: [3] }).map((g) => g.id)).toEqual(['gym-0001', 'gym-0002', 'gym-0003'])
+  })
+
   it('counts a gym a climber reported like a confirmed one', () => {
-    const reported: Gym = { ...board(GYMS[4], 5, 'MoonBoard Masters 2019'), state: 'reported' }
+    const reported: Gym = {
+      ...GYMS[4],
+      state: 'reported',
+      boards: [{ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019', state: 'reported' }],
+    }
     const list = [...LIST.slice(0, 4), reported]
     expect(filterGyms(list, { layoutIds: [5] }).map((g) => g.id)).toEqual(['gym-0004', 'gym-0005'])
     expect(boardsPresent(list)).toEqual([
