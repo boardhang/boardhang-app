@@ -1,8 +1,9 @@
 'use client'
 
-// "Get directions" on a gym page: one button. It is a plain link to Google Maps, so it
-// works with scripting off and on any device. On an Apple device, which also has Apple
-// Maps, a tap opens a small chooser between the two instead.
+// Directions to a gym: one button on its page ("Get directions"), one text link in its row
+// in a list of gyms ("Directions"). Either is a plain link to Google Maps, so it works with
+// scripting off and on any device. On an Apple device, which also has Apple Maps, a tap
+// opens a small chooser between the two instead.
 
 import { useRef, type MouseEvent } from 'react'
 
@@ -22,15 +23,21 @@ function Arrow() {
   )
 }
 
+const button =
+  'inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-medium !text-[var(--foreground)] no-underline hover:no-underline hover:bg-[var(--border)]/30'
+
 export function GymDirections({
   gymName,
   google,
   apple,
+  variant = 'button',
   className = '',
 }: {
   gymName: string
   google: string
   apple: string
+  /** `button` on the gym's page; `link`, plain text, in a row of a list. */
+  variant?: 'button' | 'link'
   className?: string
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -46,21 +53,23 @@ export function GymDirections({
 
   return (
     <div className={className}>
-      <a
-        href={google}
-        rel="noopener"
-        onClick={open}
-        className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-medium !text-[var(--foreground)] no-underline hover:no-underline hover:bg-[var(--border)]/30"
-      >
-        <Arrow />
-        Get directions
-      </a>
+      {variant === 'button' ? (
+        <a href={google} rel="noopener" onClick={open} className={button}>
+          <Arrow />
+          Get directions
+        </a>
+      ) : (
+        <a href={google} rel="noopener" onClick={open}>
+          Directions
+        </a>
+      )}
       <dialog
         ref={dialog}
         aria-label={`Directions to ${gymName}`}
         // A tap outside the box lands on the dialog itself, which is the backdrop.
         onClick={(event) => event.target === event.currentTarget && close()}
-        className="m-auto mb-0 w-full max-w-none rounded-t-2xl border border-[var(--border)] bg-[var(--background)] p-0 text-[var(--foreground)] backdrop:bg-black/60 sm:mb-auto sm:max-w-sm sm:rounded-2xl"
+        // Its own text size and weight: in a list row it sits inside smaller, heavier text.
+        className="m-auto mb-0 w-full max-w-none rounded-t-2xl border border-[var(--border)] bg-[var(--background)] p-0 text-base font-normal text-[var(--foreground)] backdrop:bg-black/60 sm:mb-auto sm:max-w-sm sm:rounded-2xl"
       >
         <div className="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <p className="text-lg font-semibold">Get directions</p>

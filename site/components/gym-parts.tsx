@@ -1,14 +1,14 @@
 // Shared pieces of the gym directory pages (app/gyms/**). Server components: every fact
-// is in the HTML, and the map beside them (gym-map.tsx) is an enhancement.
+// and every link is in the HTML. The map beside them (gym-map.tsx) and the chooser of map
+// apps behind a "Directions" link (gym-directions.tsx) are enhancements.
 
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { robotsFor, type DirectoryPage } from '@/lib/gym-indexing'
-import { photosFor } from '@/lib/gym-photos'
-import { boardKnown, directory, type Gym } from '@/lib/gyms'
+import { appAddBoardUrl, boardKnown, boardUrl, directionsUrls, directory, type Gym } from '@/lib/gyms'
 import { og } from '@/lib/og'
-import { GymThumb } from './gym-gallery'
+import { GymDirections } from './gym-directions'
 import type { MapPin } from './gym-map'
 
 /** Metadata every directory page shares: canonical, Open Graph and the robots value. */
@@ -39,35 +39,6 @@ export function Crumbs({ items }: { items: { label: string; path?: string }[] })
   )
 }
 
-export function Dot({ filled }: { filled: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={
-        filled
-          ? 'inline-block size-2.5 shrink-0 rounded-full bg-[var(--color-brand)]'
-          : 'box-border inline-block size-2.5 shrink-0 rounded-full border-2 border-[var(--color-brand)]'
-      }
-    />
-  )
-}
-
-/** The gym's state in words, with the pin it has on the map. */
-export function Status({ gym }: { gym: Gym }) {
-  return boardKnown(gym) ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5">
-      <Dot filled />
-      {gym.boardName} · {gym.angle}°
-      {gym.state === 'reported' && <span className="text-[var(--muted)]">· Reported by a climber</span>}
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
-      <Dot filled={false} />
-      Not confirmed
-    </span>
-  )
-}
-
 /** The gyms whose board is known come first; the rest follow under their own label, so a
  *  page leads with what a climber can rely on. */
 export function GymList({ gyms }: { gyms: Gym[] }) {
@@ -90,25 +61,62 @@ export function GymList({ gyms }: { gyms: Gym[] }) {
 
 function GymRows({ gyms, className = 'mt-6' }: { gyms: Gym[]; className?: string }) {
   return (
-    <ul className={`${className} divide-y divide-[var(--border)] border-y border-[var(--border)]`}>
+    <ul className={`${className} grid gap-3`}>
       {gyms.map((gym) => (
-        <li key={gym.id} className="flex items-center justify-between gap-4 py-4">
-          <div className="min-w-0">
-            <Link
-              href={directory.gymPath(gym)}
-              className="text-lg font-semibold !text-[var(--foreground)] hover:underline"
-            >
-              {gym.name}
-            </Link>
-            {gym.address && <p className="mt-0.5 text-sm text-[var(--muted)]">{gym.address}</p>}
-            <p className="mt-1.5 text-sm">
-              <Status gym={gym} />
-            </p>
-          </div>
-          <GymThumb photo={photosFor(gym.id)[0]} />
-        </li>
+        <GymRow key={gym.id} gym={gym} />
       ))}
     </ul>
+  )
+}
+
+/** A gym in a list: a card that is one link to the gym's page, with what a climber does
+ *  next as links inside it. The name's link is stretched over the whole card
+ *  (`after:inset-0`); the links under it sit above that (`relative z-10`). A gym whose
+ *  board is not known has a dashed border and asks for the board. */
+function GymRow({ gym }: { gym: Gym }) {
+  const known = boardKnown(gym)
+  const board = boardUrl(gym)
+  const addBoard = appAddBoardUrl(gym)
+  return (
+    <li
+      className={`relative flex gap-4 rounded-xl border border-[var(--border)] p-4 hover:bg-[var(--border)]/20 ${known ? '' : 'border-dashed'}`}
+    >
+      <div className="min-w-0 flex-1">
+        <Link
+          href={directory.gymPath(gym)}
+          className="text-lg leading-snug font-semibold !text-[var(--foreground)] no-underline after:absolute after:inset-0 hover:no-underline"
+        >
+          {gym.name}
+        </Link>
+        {gym.address && <p className="mt-0.5 text-sm text-[var(--muted)]">{gym.address}</p>}
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--muted)]">
+          {known
+            ? `${gym.boardName} · ${gym.angle}°${gym.state === 'reported' ? ' · Reported by a climber' : ''}`
+            : 'Board not known yet'}
+          <LedBadge gym={gym} />
+        </p>
+        <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-medium">
+          {board && <a href={board}>Open board</a>}
+          {addBoard && <a href={addBoard}>Add its board</a>}
+          <GymDirections variant="link" gymName={gym.name} {...directionsUrls(gym)} />
+        </div>
+      </div>
+      <span aria-hidden className="shrink-0 self-center text-xl text-[var(--muted)]">
+        ›
+      </span>
+    </li>
+  )
+}
+
+/** "LED" on a gym the public list says has LED lights. It is the list's word, not ours,
+ *  and shown only when it says yes: the gym's page says where it comes from. */
+function LedBadge({ gym }: { gym: Gym }) {
+  if (gym.led !== true) return null
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">
+      <span aria-hidden className="size-1.5 rounded-full bg-[var(--color-led)]" />
+      LED
+    </span>
   )
 }
 

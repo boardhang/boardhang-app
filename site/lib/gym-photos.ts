@@ -19,8 +19,7 @@ export interface GymPhoto {
 /** The file types a photo may have. */
 export const PHOTO_TYPES = ['.jpg', '.jpeg', '.png', '.webp', '.avif']
 
-/** Gym id to its photos, in the order they are shown. The first is the gym's picture in a
- *  list of gyms. */
+/** Gym id to its photos, in the order they are shown. */
 export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
   // Palpa Roca, Castelló de la Plana
   'gym-0758': [
@@ -39,6 +38,8 @@ export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
   'gym-0759': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Gaia Boulderhalle, seen from the front' }],
   // Västerviks Klättercenter
   'gym-0760': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Västerviks Klättercenter' }],
+  // Blocschokolade bouldern & backen, Trier
+  'gym-0334': [{ file: 'boards.jpg', alt: 'The two MoonBoards at Blocschokolade bouldern & backen, side by side' }],
 }
 
 export interface ShownPhoto {

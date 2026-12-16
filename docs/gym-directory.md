@@ -249,7 +249,7 @@ is involved.
    `.avif` also work), about 2000 pixels on its long side at most.
 3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
    photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
-   `credit`. The first photo leads the strip and is the gym's picture in lists.
+   `credit`. The first photo leads the strip.
 4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
    file or an empty `alt`), commit and deploy the site.
 
@@ -464,25 +464,32 @@ of the last pull, publish and deploy.
 
 - A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
   under its board box, as a strip to swipe through, each photo a link to the full file,
-  with the credits underneath; a lone photo is as wide as the page. A list of gyms shows the first photo small beside its
-  gym. A gym without photos, and a closed gym, shows none.
+  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
+  and a closed gym, shows none. A list of gyms shows no photos.
 - Under its map, a gym that is not closed has one "Get directions" button
   (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
   the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with
   scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
-  Google Maps instead; other devices go straight to Google Maps.
+  Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
+  the same thing as a text link, "Directions".
 - A gym page has four renderings, one per state. A confirmed gym shows its board, angle
   and, when known, its hold sets. A reported gym shows the same with "Reported by a
   climber. We have not checked it ourselves yet." An unconfirmed gym says nothing about
   which board it has. The one board fact shown without our checking or a climber's word is
-  "LED lights: yes, according to the public list", on gyms whose `led` is `true`. No page
-  suggests that a gym or Moon Climbing endorses Boardhang.
+  "LED lights: yes, according to the public list", on gyms whose `led` is `true`; a list
+  row shows it as an "LED" badge, without the source. No page suggests that a gym or Moon
+  Climbing endorses Boardhang.
 - Lists and counts treat reported and confirmed alike as "board known": a
   filled pin, the board and angle in the list row (with "Reported by a climber" on a
   reported one) and "board known for N" counts. A list puts the gyms with a known board
   first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
   app's map: a city or country page is indexable only when it lists a gym, and most have
   none with a known board yet.
+- A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
+  whole card is the link to the gym's page. Under the name it says the board and angle, or
+  "Board not known yet" inside a dashed border, and has two links of its own: "Open board"
+  (the gym page's "Open this board") or, for an unconfirmed gym, "Add its board" (the
+  add-board flow with the gym chosen), and "Directions".
 - The front page lists every country as a plain link with its number of gyms, grouped by
   continent and largest first, so the page stays short and every country page is one link
   from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
@@ -490,8 +497,8 @@ of the last pull, publish and deploy.
 - Links into the app follow what the app shows. A gym with a known board links to itself
   on the app's map, and a city or country to the region of its gyms with a known board
   (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
-  gym chosen (`/boards/add?gym={id}`), under "Do you climb here?". All of them wait for
-  `APP_MAP_LIVE`.
+  gym chosen (`/boards/add?gym={id}`), under "Do you climb here?" on its page and as "Add
+  its board" in its list row. All of them wait for `APP_MAP_LIVE`.
 - "Open this board" on a reported or confirmed gym is the app's canonical board link,
   `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
   [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the
@@ -505,8 +512,9 @@ of the last pull, publish and deploy.
 ### The map
 
 Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for a
-gym whose board is known, hollow for not confirmed. The map has no legend: each list row
-shows the same dot beside its words. It is an enhancement: the list beside
+gym whose board is known, hollow for not confirmed. The map has no legend, and a list row
+has no dot: the row says the board in words, and has a dashed border when it is not known.
+The map is an enhancement: the list beside
 it carries the same facts, and with scripting off or the tile host unreachable the page
 reads the same.
 

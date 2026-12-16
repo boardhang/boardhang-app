@@ -44,14 +44,3 @@ export function GymGallery({ photos, className = '' }: { photos: ShownPhoto[]; c
     </figure>
   )
 }
-
-/** The gym's first photo, small, for a row in a list of gyms. Decorative there: the row
- *  already names the gym. */
-export function GymThumb({ photo }: { photo: ShownPhoto | undefined }) {
-  if (!photo) return null
-  return (
-    <span className={`${box} size-16 shrink-0 rounded-lg`}>
-      <Image src={photo.src} alt="" fill sizes="4rem" className="object-cover" />
-    </span>
-  )
-}

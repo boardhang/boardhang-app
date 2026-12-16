@@ -32,7 +32,16 @@ vi.mock('./gyms', async (importOriginal) => {
     { ...base, ...board, ...sets, id: 'gym-0002', slug: 'reported-gym', name: 'Reported Gym', state: 'reported' },
     { ...base, ...board, ...sets, id: 'gym-0003', slug: 'confirmed-gym', name: 'Confirmed Gym', state: 'confirmed' },
     { ...base, id: 'gym-0004', slug: 'closed-gym', name: 'Closed Gym', state: 'closed' },
-    { ...base, ...board, id: 'gym-0005', slug: 'bare-confirmed-gym', name: 'Bare Confirmed Gym', state: 'confirmed' },
+    // The one gym the public list says has LED lights.
+    {
+      ...base,
+      ...board,
+      id: 'gym-0005',
+      slug: 'bare-confirmed-gym',
+      name: 'Bare Confirmed Gym',
+      state: 'confirmed',
+      led: true,
+    },
     { ...base, ...board, id: 'gym-0006', slug: 'bare-reported-gym', name: 'Bare Reported Gym', state: 'reported' },
     // A city whose only gym is reported.
     {
@@ -88,6 +97,23 @@ function text(html: string): string {
     .replace(/\s+/g, ' ')
 }
 
+/** A gym page's own board block. The list of other gyms under it has links of its own. */
+function ownBlock(html: string): string {
+  return html.slice(html.indexOf('<section'), html.indexOf('</section>'))
+}
+
+/** A gym page down to its list of other gyms, which is the page's first list. */
+function aboveTheList(html: string): string {
+  return html.slice(0, html.indexOf('<ul'))
+}
+
+/** The row of the gym with this name in Stockholm's list. */
+async function row(name: string): Promise<string> {
+  const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
+  const html = renderToStaticMarkup(await cityPage.default({ params }))
+  return html.split('<li').find((part) => part.includes(`>${name}</a>`)) ?? ''
+}
+
 async function gym(slug: string, city = 'stockholm'): Promise<{ html: string; text: string; meta: Metadata }> {
   const params = Promise.resolve({ country: 'sweden', city, gym: slug })
   const html = renderToStaticMarkup(await gymPage.default({ params }))
@@ -107,7 +133,7 @@ describe('a reported gym page', () => {
     expect(page.text).toContain('Reported by a climber.')
     expect(page.text).toContain('We have not checked it ourselves yet.')
     // The list of other gyms below may say it; the gym's own block must not.
-    const block = page.html.slice(page.html.indexOf('<section'), page.html.indexOf('</section>'))
+    const block = ownBlock(page.html)
     expect(block).toContain('Reported by a climber.')
     expect(block).not.toContain('Not confirmed')
   })
@@ -151,7 +177,7 @@ describe('a confirmed gym page', () => {
 
   it('does not carry the reported label in its own board block', async () => {
     const page = await gym('bare-confirmed-gym')
-    const block = page.html.slice(page.html.indexOf('<section'), page.html.indexOf('</section>'))
+    const block = ownBlock(page.html)
     expect(block).toContain('MoonBoard 2024')
     expect(block).not.toContain('Reported by a climber')
     expect(block).not.toContain('We have not checked')
@@ -163,14 +189,14 @@ describe('the other two states', () => {
     const page = await gym('unconfirmed-gym')
     expect(page.text).toContain('Not confirmed')
     expect(page.text).toContain('Been here? Tell us which board it has')
-    expect(page.html).not.toContain('/catalog')
+    expect(ownBlock(page.html)).not.toContain('/catalog')
     expect(page.meta.robots).toEqual(NOINDEX)
   })
 
   it('a closed gym page has the note, no board link, and is noindex', async () => {
     const page = await gym('closed-gym')
     expect(page.text).toContain('Closed')
-    expect(page.html).not.toContain('https://www.boardhang.app/board/')
+    expect(ownBlock(page.html)).not.toContain('https://www.boardhang.app/board/')
     expect(page.meta.robots).toEqual(NOINDEX)
   })
 })
@@ -181,7 +207,7 @@ describe('the list pages', () => {
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
     expect(out).toContain('5 gyms in Stockholm, Sweden have a MoonBoard. Board known for 4 so far.')
     expect(out).toContain('MoonBoard 2024 · 25° · Reported by a climber')
-    // No legend above the map: the list rows carry the same dots, each with its words.
+    // No legend above the map.
     expect(out).not.toContain('Board known: confirmed by us')
     expect(out).not.toContain('Closed Gym')
   })
@@ -223,17 +249,21 @@ describe('links into the app, by what the app shows', () => {
   })
 
   it('a gym with a board links to itself on the map, and not to the add-board flow', async () => {
-    for (const slug of ['reported-gym', 'confirmed-gym']) {
+    // Its own id: the rows of the other gyms under it link to the add-board flow for theirs.
+    for (const [slug, id] of [
+      ['reported-gym', 'gym-0002'],
+      ['confirmed-gym', 'gym-0003'],
+    ]) {
       const page = await gym(slug)
       expect(page.text).toContain('See it on the map in Boardhang')
-      expect(page.html).toMatch(/href="https:\/\/www\.boardhang\.app\/boards\/find\?gym=gym-000[23]"/)
-      expect(page.html).not.toContain('/boards/add?gym=')
+      expect(page.html).toContain(`href="https://www.boardhang.app/boards/find?gym=${id}"`)
+      expect(page.html).not.toContain(`/boards/add?gym=${id}`)
     }
   })
 
   it('a closed gym links to neither', async () => {
     const page = await gym('closed-gym')
-    expect(page.html).not.toContain('/boards/add?gym=')
+    expect(page.html).not.toContain('/boards/add?gym=gym-0004')
     expect(page.html).not.toContain('/boards/find?gym=')
   })
 })
@@ -254,6 +284,46 @@ describe('a list of gyms', () => {
     const params = Promise.resolve({ country: 'sweden', city: 'umea' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
     expect(out).not.toContain('Board not known yet')
+  })
+})
+
+describe('a gym in a list', () => {
+  it('is one link to its page', async () => {
+    expect(await row('Confirmed Gym')).toContain('href="/gyms/sweden/stockholm/confirmed-gym"')
+    expect(await row('Unconfirmed Gym')).toContain('href="/gyms/sweden/stockholm/unconfirmed-gym"')
+  })
+
+  it('with a known board says which, and opens it in the app', async () => {
+    for (const name of ['Confirmed Gym', 'Reported Gym']) {
+      const html = await row(name)
+      expect(text(html)).toContain('MoonBoard 2024 · 25°')
+      expect(text(html)).toContain('Open board')
+      expect(html).toContain('href="https://www.boardhang.app/board/3/catalog?angle=25"')
+      expect(html).not.toContain('/boards/add?gym=')
+    }
+  })
+
+  it('with no known board says so, and links to the add-board flow with it chosen', async () => {
+    const html = await row('Unconfirmed Gym')
+    expect(text(html)).toContain('Board not known yet')
+    expect(text(html)).toContain('Add its board')
+    expect(html).toContain('href="https://www.boardhang.app/boards/add?gym=gym-0001"')
+    expect(html).not.toContain('/catalog')
+  })
+
+  it('has directions to its pin, with the chooser of the gym page', async () => {
+    for (const name of ['Confirmed Gym', 'Unconfirmed Gym']) {
+      const html = await row(name)
+      expect(text(html)).toContain('Directions')
+      expect(html).toContain('href="https://www.google.com/maps/dir/?api=1&amp;destination=59.3,18"')
+      expect(html).toContain('href="https://maps.apple.com/?daddr=59.3,18&amp;dirflg=d"')
+      expect(html).toMatch(new RegExp(`<dialog(?![^>]*\\sopen)[^>]*aria-label="Directions to ${name}"`))
+    }
+  })
+
+  it('says LED only where the public list says yes', async () => {
+    expect(text(await row('Bare Confirmed Gym'))).toContain('LED')
+    expect(text(await row('Confirmed Gym'))).not.toContain('LED')
   })
 })
 
@@ -283,11 +353,10 @@ describe('photos of a gym', () => {
     expect(page.html).not.toContain('/gym-photos/gym-0004/')
   })
 
-  it('a list of gyms shows the first photo beside its gym, and no other', async () => {
+  it('a list of gyms shows no photo', async () => {
     const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
     const html = renderToStaticMarkup(await cityPage.default({ params }))
-    expect(html).toContain('gym-0003%2Fboard.jpg')
-    expect(html).not.toContain('gym-0003%2Froom.jpg')
+    expect(html).not.toContain('gym-photos')
   })
 })
 
@@ -304,9 +373,10 @@ describe('directions to a gym', () => {
   })
 
   it('a closed gym has none', async () => {
-    const page = await gym('closed-gym')
-    expect(page.text).not.toContain('Get directions')
-    expect(page.html).not.toContain('maps.apple.com')
+    const own = aboveTheList((await gym('closed-gym')).html)
+    expect(text(own)).not.toContain('irections')
+    expect(own).not.toContain('google.com/maps')
+    expect(own).not.toContain('maps.apple.com')
   })
 })
 
