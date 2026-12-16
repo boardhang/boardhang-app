@@ -158,6 +158,26 @@ export function boardLine(board: GymBoard): string {
   return `${board.boardName} · ${board.angle}°`
 }
 
+/** How many board types the boards are. A wall that tilts is one type at two angles, so it
+ *  is one MoonBoard to a visitor, listed as two entries. */
+export function boardTypeCount(boards: GymBoard[]): number {
+  return new Set(boards.map((board) => board.layoutId)).size
+}
+
+/** "a, b and c". */
+export function inWords(items: string[]): string {
+  if (items.length < 2) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/** The boards as part of a sentence, each board type once with its angles:
+ *  "a MoonBoard Masters 2017 set at 25° and a MoonBoard 2016 set at 40° and 25°". */
+export function boardsInWords(boards: GymBoard[]): string {
+  const angles = new Map<string, number[]>()
+  for (const board of boards) angles.set(board.boardName, [...(angles.get(board.boardName) ?? []), board.angle])
+  return inWords([...angles].map(([name, at]) => `a ${name} set at ${inWords(at.map((angle) => `${angle}°`))}`))
+}
+
 /** A board's hold sets as one line of text, or null when none is known. */
 export function holdSetLine(board: GymBoard): string | null {
   if (!board.holdSetNames || board.holdSetNames.length === 0) return null

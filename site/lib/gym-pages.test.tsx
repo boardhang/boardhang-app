@@ -329,9 +329,15 @@ describe('a gym page with several boards', () => {
     expect(count(own, 'Reported by a climber.')).toBe(2)
     expect(own).toContain('href="https://www.boardhang.app/board/2/catalog"')
     expect(own).toContain('href="https://www.boardhang.app/board/2/catalog?angle=25"')
-    expect(page.meta.description).toContain(
-      'A climber reported that Tilting Gym in Göteborg, Sweden has a MoonBoard 2016 set at 40° and a MoonBoard 2016 set at 25°.',
+    // A wall that tilts is one MoonBoard: the line under the name does not count its angles,
+    // and the description names the board once.
+    expect(text(own)).toContain('MoonBoard in Göteborg, Sweden')
+    expect(text(own)).not.toContain('2 MoonBoards in Göteborg')
+    expect(page.meta.description).toBe(
+      'A climber reported that Tilting Gym in Göteborg, Sweden has a MoonBoard 2016 set at 40° and 25°. Open the board in Boardhang to browse its problems and light them.',
     )
+    // The public list says nothing about LED lights here, so the page does not either.
+    expect(text(own)).not.toContain('LED lights')
     expect(page.meta.robots).toEqual(NOINDEX)
     expect(gymSitemapPaths(directory, true)).not.toContain('/gyms/sweden/goteborg/tilting-gym')
   })

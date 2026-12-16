@@ -7,10 +7,13 @@ import {
   boardKnown,
   boardKnownCount,
   boardLine,
+  boardsInWords,
+  boardTypeCount,
   boardUrl,
   createDirectory,
   directory,
   holdSetLine,
+  inWords,
   regionView,
   shownBoards,
   tellUsHref,
@@ -152,6 +155,37 @@ describe('shownBoards', () => {
 
   it('names a board as one line', () => {
     expect(boardLine(m2017)).toBe('MoonBoard Masters 2017 · 25°')
+  })
+})
+
+describe('boards in words', () => {
+  const m2017 = board({ layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017' })
+  const m2019 = board({ layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' })
+  const tilting = [
+    board({ layoutId: 2, angle: 40, boardName: 'MoonBoard 2016' }),
+    board({ layoutId: 2, angle: 25, boardName: 'MoonBoard 2016' }),
+  ]
+
+  it('joins one, two and three things', () => {
+    expect(inWords([])).toBe('')
+    expect(inWords(['a'])).toBe('a')
+    expect(inWords(['a', 'b'])).toBe('a and b')
+    expect(inWords(['a', 'b', 'c'])).toBe('a, b and c')
+  })
+
+  it('names each board with its angle', () => {
+    expect(boardsInWords([m2019])).toBe('a MoonBoard Masters 2019 set at 40°')
+    expect(boardsInWords([m2017, m2019])).toBe('a MoonBoard Masters 2017 set at 25° and a MoonBoard Masters 2019 set at 40°')
+    expect(boardsInWords([...tilting, board(), m2017, m2019])).toBe(
+      'a MoonBoard 2016 set at 40° and 25°, a MoonBoard 2024 set at 40°, a MoonBoard Masters 2017 set at 25° and a MoonBoard Masters 2019 set at 40°',
+    )
+  })
+
+  it('counts a wall that tilts as one board type, named once with both angles', () => {
+    expect(boardTypeCount(tilting)).toBe(1)
+    expect(boardsInWords(tilting)).toBe('a MoonBoard 2016 set at 40° and 25°')
+    expect(boardTypeCount([m2017, m2019])).toBe(2)
+    expect(boardTypeCount([])).toBe(0)
   })
 })
 

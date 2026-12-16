@@ -8,6 +8,8 @@ import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/c
 import {
   appAddBoardUrl,
   appMapGymUrl,
+  boardsInWords,
+  boardTypeCount,
   boardUrl,
   directionsUrls,
   directory,
@@ -30,18 +32,12 @@ export function generateStaticParams(): Params[] {
   return directory.gyms.map((gym) => ({ country: gym.countrySlug, city: gym.citySlug, gym: gym.slug }))
 }
 
-/** "a, b and c". */
-function inWords(items: string[]): string {
-  if (items.length < 2) return items.join('')
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
-}
-
 function describe(gym: Gym): string {
   const place = `${gym.city}, ${gym.country}`
   const boards = shownBoards(gym)
   if (boards.length > 0) {
-    const has = `${gym.name} in ${place} has ${inWords(boards.map((board) => `a ${board.boardName} set at ${board.angle}°`))}`
-    const open = `Open ${boards.length === 1 ? 'the' : 'a'} board in Boardhang to browse its problems and light them.`
+    const has = `${gym.name} in ${place} has ${boardsInWords(boards)}`
+    const open = `Open ${boardTypeCount(boards) === 1 ? 'the' : 'a'} board in Boardhang to browse its problems and light them.`
     return gym.state === 'reported' ? `A climber reported that ${has}. ${open}` : `${has}. ${open}`
   }
   if (gym.state === 'closed') return `${gym.name} in ${place} is closed, or its MoonBoard is gone.`
@@ -203,7 +199,8 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
   const city = directory.city(gym.countrySlug, gym.citySlug)
   const others = (city?.listed ?? []).filter((other) => other.id !== gym.id)
   const closed = gym.state === 'closed'
-  const boardCount = shownBoards(gym).length
+  // A wall that tilts is one MoonBoard, whatever the number of angles it is listed at.
+  const boardCount = boardTypeCount(shownBoards(gym))
   return (
     <>
       <Crumbs

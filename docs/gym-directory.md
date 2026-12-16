@@ -495,9 +495,11 @@ python3 scripts/gym_admin.py resume --apply
 
   Setting both to `true` resumes.
 
-Reported gym pages are not indexed, so a burst does not reach search engines. A board
-reported for a confirmed gym is left out of the site, whose page for that gym is indexed:
-it shows in the app only, until the owner promotes it.
+Reported gym pages are not indexed, and a board reported for a confirmed gym is left out
+of the site, whose page for that gym is indexed: it shows in the app only, until the owner
+promotes it. What a burst can reach is the lists: a reported gym's boards are named in its
+row on the indexed city and country pages once the list is pulled, published and deployed.
+The pull is by hand, so undo the burst before pulling.
 
 ### The signed-out smoke test
 
@@ -756,9 +758,11 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
   be indexed. A gym's own page may be indexed only once it is confirmed, that is, once at
   least one of its boards is: a reported gym's page stays out until the owner promotes a
   board. Everything else is `noindex, follow` and absent from the sitemap. An indexed gym
-  page never shows a climber's word: the site copy leaves a reported board out of a
-  confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a gym's
-  boards through, leaves it out again.
+  page never shows a climber's word about that gym: the site copy leaves a reported board
+  out of a confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a
+  gym's boards through, leaves it out again. A list of gyms is another matter: a city or
+  country page, and the list of other gyms on a gym page, name a reported gym's boards with
+  "Reported by a climber", and those pages are indexed.
 - **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
   directory page, the front page included, becomes noindex and leaves the sitemap in that
   one deploy. Set it back to `true` and deploy to undo it.
@@ -793,10 +797,11 @@ of the last pull, publish and deploy.
   gym's one board, and under the boxes of a gym with several. That is the "Tell us" link
   and the one board fact shown without our checking or a climber's word, "LED lights: yes,
   according to the public list", on gyms whose `led` is `true`; a list row shows it as an
-  "LED" badge, without the source. With several boards the line under the gym's name says
-  how many ("2 MoonBoards in Trier, Germany"), the page's description names each, and each
-  button says which board it opens to a screen reader. No page suggests that a gym or Moon
-  Climbing endorses Boardhang.
+  "LED" badge, without the source. With several board types the line under the gym's name
+  says how many ("2 MoonBoards in Trier, Germany"); a wall that tilts, one type at two
+  angles, is one MoonBoard there. The page's description names each board type with its
+  angles, and with several boxes each button says which board it opens to a screen reader.
+  No page suggests that a gym or Moon Climbing endorses Boardhang.
 - Lists and counts treat reported and confirmed alike as "board known": a
   filled pin, each board and its angle in the list row (with "Reported by a climber" on a
   reported one) and "board known for N" counts. A gym with several boards has one pin and
