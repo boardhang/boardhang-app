@@ -650,10 +650,10 @@ class FakeTableTests(unittest.TestCase):
     def test_a_filter_on_a_column_the_table_lacks_is_an_error(self):
         server = self.like_the_table()
         with self.assertRaises(SystemExit) as ctx:
-            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001"), ("reported_at", "is", None)],
+            self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0001"), ("opened_at", "is", None)],
                       {"name": "X"}, returning=True)
         self.assertIn("400", str(ctx.exception))
-        self.assertIn("gyms.reported_at does not exist", str(ctx.exception))
+        self.assertIn("gyms.opened_at does not exist", str(ctx.exception))
         self.assertEqual(server.row("gym-0001", "gyms")["name"], "A")
         with self.assertRaises(SystemExit):
             self.call(server, rest.table_rows, "gyms", filters=[("layout_id", "eq", 3)])
@@ -669,7 +669,7 @@ class FakeTableTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0009", "layout_id": 3}])
         with self.assertRaises(HTTPError):  # a test's own stand-in for another writer is held to the columns too
-            server.change_row("gym-0001", "gyms", reported_at=None)
+            server.change_row("gym-0001", "gyms", opened_at=None)
         self.assertEqual([r["id"] for r in server.tables["gyms"]], ["gym-0001", "gym-0002"])
         self.assertEqual(set(server.row("gym-0001", "gyms")), set(self.ROWS[0]))
         # a table the suite declared nothing for takes anything, as before
@@ -683,8 +683,8 @@ class FakeTableTests(unittest.TestCase):
             got = self.call(server, rest.sb_patch, "gyms", as_read, {"name": name}, returning=True)
             self.assertEqual([(r["name"], r["updated_at"]) for r in got], [(name, token)])
         # a column no row has is not an error: it reads as null
-        self.assertEqual(self.call(server, rest.table_rows, "gyms", filters=[("reported_at", "eq", "x")]), [])
-        self.assertEqual(len(self.call(server, rest.table_rows, "gyms", filters=[("reported_at", "is", None)])), 2)
+        self.assertEqual(self.call(server, rest.table_rows, "gyms", filters=[("opened_at", "eq", "x")]), [])
+        self.assertEqual(len(self.call(server, rest.table_rows, "gyms", filters=[("opened_at", "is", None)])), 2)
         self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0002")], {"layout_id": 3})
         self.assertEqual(server.row("gym-0002", "gyms")["layout_id"], 3)
         self.assertEqual(server.row("gym-0002", "gyms")["updated_at"], token)

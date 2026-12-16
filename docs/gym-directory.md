@@ -149,12 +149,16 @@ and stays on the old city's page; the page is named after what most of its gyms 
 ```
 not confirmed ── first climber report ──► reported ── promote ──► confirmed
 not confirmed ◄── undo ────────────────── reported
-not confirmed ── set ───────────────────────────────────────────► confirmed
+not confirmed ── add-board ─────────────────────────────────────► confirmed
 any state ── close ──► closed ── reopen ──► not confirmed
 ```
 
-`set` also corrects the setup of a reported or confirmed gym; the gym is confirmed
-afterwards. A flag never moves a gym between states.
+The state follows from the gym's boards, so the arrows are what the owner's commands do
+to a gym with one board. With several, a command changes one board and the state follows:
+`add-board` and `promote` leave the gym confirmed; `undo` and `remove-board` leave it
+confirmed while a confirmed board is left, reported while only reported boards are left,
+and not confirmed when the last board is gone. A climber's report of a further board never
+changes the state. A flag never moves a gym between states.
 
 A closed gym is invisible to every key but the service role's, so it is absent from the
 app. A city or country whose gyms are all closed keeps its page on the site, with a sentence
@@ -324,14 +328,14 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, 
   `led`. Leave `id` and the three slugs alone.
 - **Add a gym.** Append a line with the next unused id (one past the highest in the file,
   closed gyms included), slugs made from its names (lower case, ASCII, hyphens) and
-  `"state": "unconfirmed"` with no setup. The address path must be unique. Validation
-  rejects a duplicate id or path. The push inserts it; give it a setup afterwards with
-  `gym_admin.py set`.
+  `"state": "unconfirmed"` with `"boards": []`. The address path must be unique. Validation
+  rejects a duplicate id or path. The push inserts it; give it a board afterwards with
+  `gym_admin.py add-board`.
 - **Never delete a line.** The push lists a gym that is in the table and not in the file
   and leaves it alone.
 
-A push inserts a missing gym with the file's state and setup, and for a gym the table has
-updates only the file-owned fields that differ. A gym whose state or setup differs between
+A push inserts a missing gym with the file's state and boards, and for a gym the table has
+updates only the file-owned fields that differ. A gym whose state or boards differ between
 the file and the table is listed as "not pushed, use gym_admin.py".
 
 ### Add photos of a gym
@@ -353,40 +357,62 @@ is involved.
 
 To take a photo down, remove its entry and its file, and deploy.
 
-### Change a gym's state or setup
+### Change a gym's state or boards
 
 ```bash
 python3 scripts/gym_admin.py flags                    # open flags by gym, and the 24-hour use of the limits
 python3 scripts/gym_admin.py reports [--limit N]      # recent reports with their device ids, and the same use
-python3 scripts/gym_admin.py promote GYM              # reported -> confirmed, with the reported setup
-python3 scripts/gym_admin.py set GYM --board 2024 --angle 40 [--hold-sets 5,6,7]
-python3 scripts/gym_admin.py undo GYM                 # reported -> not confirmed
+python3 scripts/gym_admin.py add-board GYM --board 2024 --angle 40 [--hold-sets 5,6,7]
+python3 scripts/gym_admin.py remove-board GYM --board 2024 --angle 40
+python3 scripts/gym_admin.py promote GYM [--board 2024 --angle 40]   # a reported board -> confirmed
+python3 scripts/gym_admin.py undo GYM [--board 2024 --angle 40]      # a reported board comes off
 python3 scripts/gym_admin.py close GYM
 python3 scripts/gym_admin.py reopen GYM               # closed -> not confirmed
 python3 scripts/gym_admin.py resolve GYM              # mark the gym's open flags as dealt with
 ```
 
 `GYM` is an id such as `gym-0042`. `--board` is one of `2016`, `Masters 2017`,
-`Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`.
+`Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`. A board is a board type at an angle, so a
+command that names one takes both.
 
-- **`promote`** is refused for a gym with no report; use `set`.
-- **`set`** confirms the gym with the given board and angle, whatever it was before, except
-  closed. `--hold-sets` takes the board's hold-set ids or `unknown`; left out, the hold sets
-  are kept when the board stays the same and become not known when it changes.
-- **`undo`** clears the setup and the report time and marks the gym's report log rows
-  voided, so any device can report it again. After the gym is cleared it reads the log once
-  more and voids a report that lost to the undone one in the meantime; a new report of the
-  cleared gym, and the reports that lose to that one, stay. It is refused for a confirmed
-  gym: correct that with `set`, or `close` it.
-- **`close`** clears the setup. **`reopen`** also voids the gym's report log rows.
-- **`resolve`** changes no gym: act on a flag with `promote`, `set`, `undo` or `close`
-  first.
+- **`add-board`** adds a confirmed board. When the gym lists that board at that angle
+  already, it confirms that entry instead. `--hold-sets` takes the board's hold-set ids or
+  `unknown`; left out, a listed board keeps its hold sets and a new one has them not known.
+  So the same command adds a board, confirms a reported one and corrects hold sets. It is
+  refused for a closed gym.
+- **`remove-board`** takes one board off, reported or confirmed, and leaves the report log
+  as it is.
+- **To change a board's type or angle**, `add-board` the right one, then `remove-board`
+  the wrong one. In that order the gym is never without a board in between.
+- **`promote`** confirms a reported board as the climber sent it. **`undo`** takes a
+  reported board off. Both may leave out `--board` and `--angle` when the gym has exactly
+  one reported board; with several they are refused and name them.
+- **`undo`** also marks voided the gym's live report log rows of that board type, at any
+  angle and applied or not, so any device can report it again. A report of a listed type
+  at another angle is answered "already listed" and logged, which is why the angle does not
+  narrow it. Rows of the gym's other board types stay. After the board is off it reads the
+  log once more and voids a report that lost to the undone one in the meantime; a new
+  report of that type, and the reports that lose to that one, stay. It is refused for a
+  confirmed board: take that off with `remove-board`, or `close` the gym.
+- **`close`** empties the list. **`reopen`** also voids the gym's report log rows.
+- **`resolve`** changes no gym: act on a flag with `add-board`, `remove-board`, `promote`,
+  `undo` or `close` first.
+- **`flags`** lists the flags that say something listed is wrong apart from those that say
+  the gym has a board it does not list. Each flag shows what the gym listed when it was
+  sent (when that differs from now), the board it is about, the board it suggests or asks
+  to add, and the note. **`reports`** shows each report's board, whether its sender was
+  signed in, and whether it added a board to a gym that already listed one.
 - **Confirm many at once.** `python3 scripts/confirm_gyms.py SHEET.csv` reads a CSV with
-  the columns `id`, `CONFIRM?`, `board` and `angle`, and does what `set` does for every row
-  marked `yes`. One bad row stops the whole load; a closed gym marked `yes` is a bad row.
+  the columns `id`, `CONFIRM?`, `board` and `angle`, and does what `add-board` does for
+  every row marked `yes`. A gym with several boards has one row for each, and is written
+  once. A board the sheet does not name stays as it is, and the output names it. One bad
+  row stops the whole load: a closed gym marked `yes`, an id the table lacks, or two rows
+  for one gym with the same board and angle.
 
-A change to a gym is written only if the gym is still as the script read it. A report that
-lands in between is not overwritten: the script names the gym, and the command is run again.
+A change to a gym writes its whole list of boards, and only if the gym is still as the
+script read it: the update is sent with the `updated_at` that was read, which every write
+to the row changes. A report that lands in between is not overwritten: the script names the
+gym, and the command is run again.
 
 ### Refresh the file and the site
 
@@ -414,23 +440,32 @@ table lacks is listed and left as it is: push first.
 
 ```bash
 python3 scripts/gym_admin.py pause --apply                    # refuse reports and flags; --reports or --flags for one
-python3 scripts/gym_admin.py reports --limit 200              # what came in, with device ids
+python3 scripts/gym_admin.py reports --limit 200              # what came in, with device and account ids
 python3 scripts/gym_admin.py undo --since 3h --apply          # every report since then
+python3 scripts/gym_admin.py undo --since 3h --further --apply   # only boards added to gyms that listed one
 python3 scripts/gym_admin.py undo --device DEVICE-ID --apply  # every report from one device
+python3 scripts/gym_admin.py undo --user ACCOUNT-ID --apply   # every report from one account
 python3 scripts/gym_admin.py resume --apply
 ```
 
 - While paused, the functions answer `limit`. A pause holds for calls that start after it.
 - `--since` takes a date or a date and time, read as UTC unless it carries an offset
-  (`2026-12-14`, `2026-12-14T09:30`), or a span back from now (`90m`, `3h`, `2d`). `--since`
-  and `--device` combine.
-- Bulk undo takes every gym that is still reported and whose applied report matches, and
-  undoes it as `undo GYM` does. A gym promoted or set since is left alone. Run it without
+  (`2026-12-14`, `2026-12-14T09:30`), or a span back from now (`90m`, `3h`, `2d`).
+  `--since`, `--device`, `--user` and `--further` combine; `--further` needs one of the
+  other three.
+- Bulk undo works board by board, whatever the gym's state. It takes every board that is
+  still reported and whose applied report matches, and undoes it as `undo GYM` does: a
+  further board comes off a confirmed gym and the gym stays confirmed. A board promoted
+  since is left alone. Several boards of one gym come off in one write. Run it without
   `--apply` first to see the list.
-- A gym is undone only when the matching report is its newest applied one that is not
-  voided. An older matching row is a leftover of an undo that stopped halfway, and the gym
-  has been reported again since: that row alone is voided, the gym keeps its setup, and the
-  output lists it under "Reported again since".
+- A board is undone only when the matching report is the newest applied one of that gym
+  and board type that is not voided. An older matching row is a leftover of an undo that
+  stopped halfway, and the board type has been reported again since: that row alone is
+  voided, the gym keeps the board, and the output lists it under "Reported again since".
+- A matching report whose board is already off the gym has its board type's rows voided
+  and changes no gym: that finishes an undo that stopped halfway.
+- `--user` finds nothing for an account that has been deleted, because deleting an account
+  takes its id off its reports. `--since` with `--further` does not need the account.
 - Undone reports still count toward the 24-hour limits.
 - Without the script, the pause is one statement, run as the service role or in the
   Supabase SQL Editor:
