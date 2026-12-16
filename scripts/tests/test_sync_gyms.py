@@ -123,7 +123,7 @@ class PushTests(SyncCase):
         # a gym with two boards: both, in the file's order, each with its own status
         self.assertEqual(owned(rows["gym-0005"]),
                          {"state": "confirmed", "boards": [row_board(4, 25, [11, 12], "reported"), row_board(5, 40)]})
-        self.assertEqual([list(b) for b in rows["gym-0005"]["boards"]], [list(mod.ROW_BOARD_KEYS)] * 2)
+        self.assertEqual([list(b) for b in rows["gym-0005"]["boards"]], [list(lib.ROW_BOARD_KEYS)] * 2)
         self.assertEqual({k: rows["gym-0001"][k] for k in ("slug", "country_slug", "city_slug", "name", "country",
                                                            "city", "lat", "lng", "address", "website", "led")},
                          {"slug": "gym-1", "country_slug": "sweden", "city_slug": "stockholm", "name": "Gym 1",
@@ -348,6 +348,13 @@ class PushTests(SyncCase):
 
 
 class PullTests(SyncCase):
+    def test_hold_set_ids_a_board_lacks_are_left_out_and_none_left_is_not_known(self):
+        """A report can carry ids its board does not have. The file never holds them, and it
+        does not say "no hold sets" for a list that was only such ids."""
+        for sent, kept in (([1], None), ([1, 5], [5]), ([5, 6], [5, 6]), (None, None), ([], [])):
+            row = {"state": "reported", "boards": [row_board(hold_sets=sent, state="reported")]}
+            self.assertEqual(mod.setup_from_row(row), ("reported", [board(hold_sets=kept, state="reported")]), sent)
+
     def test_pull_writes_a_reported_board_and_leaves_the_file_owned_fields_alone(self):
         mine = gym(1, name="File name", address="1 Road", website="https://gym.example", led=True)
         self.write([mine, gym(2)])

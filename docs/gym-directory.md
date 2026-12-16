@@ -292,7 +292,7 @@ gym, and for a report only then who the caller is and the limits on further boar
 - **Signed in** is looked up in `auth.users` at the moment of the call, not read from the
   token: the account exists and is not anonymous, not banned, not deleted and has a
   confirmed email. A further board is never stored without the account that added it. A
-  first board is kept without one, as before.
+  first board is kept without one.
 - **Limits.** One device reports a given board of a given gym once and flags a given gym
   once. One device sends at most 5 reports and 5 flags in 24 hours. All devices together
   send at most 200 reports and 200 flags in 24 hours. Reports and flags are counted apart.
@@ -391,6 +391,11 @@ command that names one takes both.
 - **`promote`** confirms a reported board as the climber sent it. **`undo`** takes a
   reported board off. Both may leave out `--board` and `--angle` when the gym has exactly
   one reported board; with several they are refused and name them.
+- **Hold-set ids a board does not have.** A report's hold-set ids are checked by their
+  range only, so a reported board can carry an id of another board. Every command works on
+  such a board. `promote`, and `add-board` without `--hold-sets`, leave those ids out when
+  they confirm it, and say so; with none left the hold sets are not known. A pull leaves
+  them out of the file in the same way.
 - **`undo`** also marks voided the gym's live report log rows of that board type, at any
   angle and applied or not, so any device can report it again. A report of a listed type
   at another angle is answered "already listed" and logged, which is why the angle does not
@@ -398,7 +403,9 @@ command that names one takes both.
   log once more and voids a report that lost to the undone one in the meantime; a new
   report of that type, and the reports that lose to that one, stay. It is refused for a
   confirmed board: take that off with `remove-board`, or `close` the gym.
-- **`close`** empties the list. **`reopen`** also voids the gym's report log rows.
+- **`close`** empties the list. **`reopen`** also voids the gym's report log rows, and
+  does that first: a run that stops before the gym is written leaves it closed, and
+  `reopen` is run again.
 - **`resolve`** changes no gym: act on a flag with `add-board`, `remove-board`, `promote`,
   `undo` or `close` first.
 - **`flags`** lists the flags that say something listed is wrong apart from those that say
@@ -411,12 +418,15 @@ command that names one takes both.
   every row marked `yes`. A gym with several boards has one row for each, and is written
   once. A board the sheet does not name stays as it is, and the output names it. One bad
   row stops the whole load: a closed gym marked `yes`, an id the table lacks, or two rows
-  for one gym with the same board and angle.
+  for one gym with the same board and angle. A write that fails stops the run and names
+  the gym it stopped at; the same command, run again, skips the boards that are confirmed.
 
 A change to a gym writes its whole list of boards, and only if the gym is still as the
 script read it: the update is sent with the `updated_at` that was read, which every write
 to the row changes. A report that lands in between is not overwritten: the script names the
-gym, and the command is run again.
+gym, and the command is run again. When no row comes back the script reads the gym once
+more, and a gym that holds what was sent counts as written: that is a request whose answer
+was lost and which was sent a second time.
 
 ### Refresh the file and the site
 
@@ -467,10 +477,14 @@ python3 scripts/gym_admin.py resume --apply
   stopped halfway, and the board type has been reported again since: that row alone is
   voided, the gym keeps the board, and the output lists it under "Reported again since".
 - A matching report whose board is already off the gym has its board type's rows voided
-  and changes no gym: that finishes an undo that stopped halfway.
+  and changes no gym: that finishes an undo that stopped halfway. The applied report is
+  the last row an undo voids, so a run that stopped is finished by running the same
+  command again.
 - `--user` finds nothing for an account that has been deleted, because deleting an account
   takes its id off its reports. `--since` with `--further` does not need the account.
-- Undone reports still count toward the 24-hour limits.
+- Undone reports still count toward the 24-hour limits, so undoing does not open intake
+  that a reached limit has closed. `reports` and `flags` say when one is reached; it opens
+  again as the rows pass 24 hours.
 - Without the script, the pause is one statement, run as the service role or in the
   Supabase SQL Editor:
 
@@ -507,6 +521,14 @@ for t in gym_reports gym_flags gym_report_settings; do
   curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/$t?select=*&limit=1"; echo
 done
 
+# 2b. Writing a gym is refused, and so is calling a helper that only the two functions and
+#     the service role may run: each answers an error object with "code":"42501", and the
+#     second never answers true.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms" \
+  -d '{"id":"gym-none","slug":"x","country_slug":"x","city_slug":"x","name":"x","country":"x","city":"x","lat":0,"lng":0}'; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/gym_setup_is_valid" \
+  -d '{"p_layout_id":7,"p_angle":40,"p_hold_sets":null}'; echo
+
 # 3. A board that does not exist (layout 1): both answer {"result":"invalid"}.
 curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
   -d "{\"p_gym_id\":\"gym-0001\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":1,\"p_angle\":40}"; echo
@@ -529,8 +551,9 @@ python3 scripts/gym_admin.py flags       # "No open flags."
 ```
 
 Never send a valid board with a real gym id as a test: after the seed that is a real report.
-If a function call answers "not found" right after the migration, the API has not picked up
-the new functions yet; run `notify pgrst, 'reload schema';` in the SQL Editor and try again.
+If a call answers "not found", or that a table is not in the schema cache, right after the
+migration, the API has not picked up the new tables and functions yet; run
+`notify pgrst, 'reload schema';` in the SQL Editor and try again.
 
 There is one exception to that rule, run once after the seed. It checks that a signed-out
 caller cannot add a board to a gym that lists one. It must be sent for a gym that lists a
@@ -539,12 +562,14 @@ real first report.
 
 ```bash
 # 5. A board type the gym does not list, signed out. GYM must list a board and no Mini 2025
-#    (layout 7): read it first and look. An empty "boards" means pick another gym.
-GYM=gym-0334
-curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state,boards&id=eq.$GYM"; echo
-#    Then the report: {"result":"sign_in_needed", ...} with the gym's state and boards.
-curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
-  -d "{\"p_gym_id\":\"$GYM\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+#    (layout 7). The gym is read first, and the report is sent only when that holds: for a
+#    gym with no board it would be a real first report.
+GYM=gym-0347
+LISTED=$(curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=boards&id=eq.$GYM"); echo "$LISTED"
+python3 -c "import json, sys; b = json.loads(sys.argv[1])[0]['boards']; sys.exit(0 if b and all(x['layout_id'] != 7 for x in b) else 'STOP: pick a gym that lists a board and no Mini 2025')" "$LISTED" \
+  && curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+    -d "{\"p_gym_id\":\"$GYM\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+#    The answer: {"result":"sign_in_needed", ...} with the gym's state and boards.
 python3 scripts/gym_admin.py reports     # still "No reports yet."
 ```
 
@@ -583,6 +608,9 @@ Merging ships the app at once, and the database and the site are changed by hand
     where table_schema = 'auth' and table_name = 'users'
       and column_name in ('is_anonymous', 'banned_until', 'deleted_at', 'email_confirmed_at');
 
+   -- Must not be null: the trigger on gyms calls this function of migration 0002.
+   select to_regprocedure('public.set_updated_at()');
+
    select version();   -- note the major version; the migration test runs on Postgres 16
    ```
 
@@ -595,12 +623,13 @@ Merging ships the app at once, and the database and the site are changed by hand
    reason, removes that bar. Anonymous sign-ins are expected to be off; the function
    refuses such accounts either way.
 2. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`), from
-   the PR branch or a later one. The file of that name on `feat/gym-setup-reports` is an
-   earlier shape of the table and is never applied. This version is safe to run twice on
-   top of itself. Then check what it made:
+   the PR branch or a later one. The file of that name on `feat/gym-setup-reports` holds
+   one board for a gym and is never applied. This version is safe to run twice on top of
+   itself. Then check what it made:
 
    ```sql
-   -- boards is there; layout_id, angle, hold_sets and reported_at are not.
+   -- Fifteen columns, id first and state, boards, updated_at last. A gym's boards are in
+   -- boards and in no other column.
    select column_name from information_schema.columns
     where table_schema = 'public' and table_name = 'gyms' order by ordinal_position;
 
@@ -611,10 +640,43 @@ Merging ships the app at once, and the database and the site are changed by hand
       and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
                         'gym_boards_are_valid', 'gym_state_fits_boards')
     order by 1;
+
+   -- Four rows, each true: row level security is on for every table.
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'public'::regnamespace
+      and relname in ('gyms', 'gym_reports', 'gym_flags', 'gym_report_settings') order by 1;
+
+   -- One row: the public read of gyms that are not closed. The other three have no policy.
+   select tablename, policyname, cmd, roles from pg_policies
+    where schemaname = 'public' and tablename like 'gym%' order by 1;
+
+   -- Two rows, SELECT on gyms for anon and for authenticated, and nothing else.
+   select grantee, table_name, privilege_type from information_schema.role_table_grants
+    where table_schema = 'public' and table_name like 'gym%'
+      and grantee in ('anon', 'authenticated', 'PUBLIC') order by 1, 2, 3;
+
+   -- Five rows. anon and authenticated may run the two functions and none of the helpers.
+   select p.proname, has_function_privilege('anon', p.oid, 'execute') as anon,
+          has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+     from pg_proc p
+    where p.pronamespace = 'public'::regnamespace
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards')
+    order by 1;
+
+   -- One row: the trigger that changes updated_at on every write to a gym.
+   select tgname from pg_trigger
+    where tgrelid = 'public.gyms'::regclass and tgname = 'gyms_set_updated_at';
+
+   -- Six rows: the row checks of gyms, and the checks and the unique key of the two logs.
+   select conrelid::regclass, conname from pg_constraint
+    where conname in ('gyms_boards_valid', 'gyms_state_fits_boards',
+                      'gym_reports_further_is_applied', 'gym_flags_gym_device_key',
+                      'gym_flags_listed_is_a_list', 'gym_flags_about_is_a_pair')
+    order by 1, 2;
    ```
 
-   The checks, the trigger, the indexes and the grants are as the file says. Then run
-   the smoke test above, steps 1 to 4, which proves the grants from outside.
+   Then run the smoke test above, steps 1 to 4, which proves the grants from outside.
 3. Seed the table: `python3 scripts/sync_gyms.py push --apply`. A row that fails one of
    the table's checks stops the push, so a finished push means every row passed them.
    Check the result twice:
@@ -647,12 +709,30 @@ Merging ships the app at once, and the database and the site are changed by hand
 4. Deploy the site from the PR branch, so the privacy page that describes reports and
    flags is live before the app can send one.
 5. On a preview build of the PR branch, run the signed-in half of the smoke test.
-6. Merge the PR. The production app starts reading the table and sending reports.
+6. Merge the PR, after the PRs it is stacked on, in their order. The production app starts
+   reading the table and sending reports.
 7. From then on, the refresh above (pull, publish, commit, deploy the site).
 
 Merging before steps 1 to 4 breaks nothing in the app: with no table or an empty one the
 map shows the static file, and a report ends as "not sent". It would put the app ahead of
 the privacy page, which is why the order is fixed.
+
+**To undo the migration**, pause intake first (`gym_admin.py pause --apply`), so no call
+is running. Once a report or a flag has come in, save the two logs before anything else:
+dropping them loses who reported what. Then, in the SQL Editor, in this order, because the
+tables' checks use the helpers:
+
+```sql
+drop function if exists public.report_gym_setup(text, uuid, int, int, int[]);
+drop function if exists public.flag_gym_setup(text, uuid, int, int, int[], text, int, int);
+drop table if exists public.gym_flags, public.gym_reports, public.gym_report_settings, public.gyms;
+drop function if exists public.gym_state_fits_boards(text, jsonb);
+drop function if exists public.gym_boards_are_valid(jsonb);
+drop function if exists public.gym_setup_is_valid(int, int, int[]);
+```
+
+`public.set_updated_at()` stays: other tables use it. With the tables gone the app shows
+the static file and a report ends as "not sent", as it does before step 2.
 
 Before the PR leaves draft, check `main` for another migration numbered `0019`. If one has
 landed, rename this migration, its test file (`tests/0019_gyms_rls.sql`) and its
@@ -845,9 +925,12 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   The answers: added closes the sheet with a thank-you, and the gym's sheet shows the new
   board, as reported by a climber, without a reload; anything else shows a line and keeps
   the sheet open ("This gym already lists a …", "Not added today. Try again tomorrow.",
-  "This account cannot add boards to gyms.", "Not sent. Check your connection and try
-  again."). A board type the gym lists at another angle, or with other hold sets, is not
-  on offer here: that is what "Tell us" is for.
+  "This account cannot add boards to gyms.", "You have already sent this board for this
+  gym.", "Not sent. Check your connection and try again."). A sheet closed while the call
+  runs opens again ready to send; the answer of the earlier visit still shows its
+  thank-you and updates the gym, and changes nothing else in the sheet. A board type the
+  gym lists at another angle, or with other hold sets, is not on offer here: that is what
+  "Tell us" is for.
 - **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
   success it centres the map, shows a dot and puts distances on the cards; when the nearest
   gym is more than about 200 km away it shows the user and that gym together. Denied,
@@ -937,7 +1020,8 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   A note is at most 280 characters and optional beside a board. A flag with neither a board
   nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
   "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
-  keeps it open.
+  keeps it open. A sheet closed while the call runs opens again on the question, ready to
+  send; the answer of the earlier visit is still thanked for and remembered.
 - **The server's answer is the truth.** Every answer the database gives after it has read
   the gym (`applied`, `already_known`, `sign_in_needed` and the limit on further boards)
   carries the gym's state and its whole list of boards, and the gym's boards in the loaded

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from catalog_fakes import GYMS_COLUMNS, ClampingServer
+from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -143,6 +143,18 @@ class PlanTests(unittest.TestCase):
                                                self.table)
         self.assertEqual(problems, ["gym-0001 (Gym 1): marked yes twice with MoonBoard 2024 at 40°; "
                                     "keep one row for a board"])
+
+    def test_a_reported_board_with_hold_set_ids_its_board_lacks_is_confirmed_without_them(self):
+        plans, log, problems = confirm.plan_rows([row(1)], [gym(1, R, hold_sets=[1, 5])])
+        self.assertEqual(problems, [])
+        self.assertEqual(pairs(plans[0][1]), [(3, 40, [5], "confirmed")])
+
+    def test_another_gym_s_board_with_such_ids_does_not_stop_the_load(self):
+        """A board the sheet does not name stays exactly as it is."""
+        table = [gym(1, R, boards=[board(3, 40, [1], state=R)])]
+        plans, log, problems = confirm.plan_rows([row(1, board="2016")], table)
+        self.assertEqual(problems, [])
+        self.assertEqual(pairs(plans[0][1]), [(2, 40, None, "confirmed"), (3, 40, [1], "reported")])
 
     def test_a_gym_whose_boards_cannot_be_read_is_a_problem(self):
         _, _, problems = confirm.plan_rows([row(1)], [gym(1, C, boards=[board(99, 40)])])
@@ -315,6 +327,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.listed(server, 1), ("reported", [(2, 40, None, "reported")]))
         self.assertEqual(self.listed(server, 2), ("confirmed", [(3, 40, None, "confirmed")]))
         self.assertIn("1 gym written", out)
+
+    def test_a_write_that_fails_names_the_gym_it_stopped_at(self):
+        self.write_sheet("gym-0001;Gym 1;;yes;2024;40", "gym-0002;Gym 2;;yes;2024;40", "gym-0003;Gym 3;;yes;2024;40")
+        server = self.server([gym(1), gym(2), gym(3)])
+        real = server.__call__
+
+        def failing(req, timeout=None):
+            if req.get_method() == "PATCH" and "gym-0002" in req.full_url:
+                raise http_error(400, b"boom")
+            return real(req, timeout)
+
+        out, code = self.run_cli(["--apply"], failing)
+        self.assertEqual(code, 1)
+        self.assertIn("PATCH failed (400)", out)
+        self.assertIn("Stopped at gym-0002 after 1 gym written", out)
+        self.assertIn("Run the same command again", out)
+        self.assertEqual(self.listed(server, 1), ("confirmed", [(3, 40, None, "confirmed")]))
+        self.assertEqual(self.listed(server, 3), ("unconfirmed", []))
 
 
 if __name__ == "__main__":

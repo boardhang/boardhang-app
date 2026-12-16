@@ -303,7 +303,26 @@ class BoardTableTests(unittest.TestCase):
     def test_known_hold_sets_drops_ids_the_board_lacks(self):
         self.assertEqual(lib.known_hold_sets(7, [31, 5, 28, 28]), [28, 31])
         self.assertIsNone(lib.known_hold_sets(7, None))
-        self.assertEqual(lib.known_hold_sets(99, [28]), [])
+        self.assertEqual(lib.known_hold_sets(7, []), [])
+        # none of the ids is the board's: nothing is known, which is not "no hold sets"
+        self.assertIsNone(lib.known_hold_sets(7, [5]))
+        self.assertIsNone(lib.known_hold_sets(99, [28]))
+
+    def test_a_row_board_is_what_the_table_can_hold(self):
+        """`is_row_board` follows the table's row check, not the registry's hold sets: a
+        climber's report is checked by range only."""
+        def entry(**over):
+            return {"layout_id": 7, "angle": 40, "hold_sets": None, "state": "reported", **over}
+
+        for good in (entry(), entry(hold_sets=[28, 31]), entry(hold_sets=[]), entry(hold_sets=[5]),
+                     entry(hold_sets=[1, 99]), entry(hold_sets=list(range(1, 13))), entry(state="confirmed")):
+            self.assertTrue(lib.is_row_board(good), good)
+        for bad in (entry(hold_sets=[31, 28]), entry(hold_sets=[28, 28]), entry(hold_sets=[100]),
+                    entry(hold_sets=[0]), entry(hold_sets=list(range(1, 14))),
+                    entry(hold_sets=[-1]), entry(hold_sets="28"), entry(hold_sets=[True]), entry(layout_id=99),
+                    entry(angle=25), entry(state="unconfirmed"), {"layout_id": 7, "angle": 40}, "oops", None,
+                    {**entry(), "extra": 1}):
+            self.assertFalse(lib.is_row_board(bad), bad)
 
 
 _SQL_FUNCTION_RE = re.compile(

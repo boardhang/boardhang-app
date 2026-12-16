@@ -151,8 +151,19 @@ def main():
         print(f"\nDry run: {cli.count(len(log), 'board')} on {cli.count(len(plans), 'gym')} would be confirmed.")
         return
 
-    lost = [gym for gym, boards in plans if admin.update_gym(base_url, key, gym, boards) is None]
-    print(f"\nDone: {cli.count(len(plans) - len(lost), 'gym')} written.")
+    lost, written = [], 0
+    for gym, boards in plans:
+        try:
+            landed = admin.update_gym(base_url, key, gym, boards)
+        except SystemExit as stop:
+            # A failed request ends the run. Say where, so the owner knows what is in.
+            raise SystemExit(f"{stop.code}\nStopped at {gym['id']} after {cli.count(written, 'gym')} written. "
+                             f"Run the same command again: boards already confirmed are skipped.") from None
+        if landed is None:
+            lost.append(gym)
+        else:
+            written += 1
+    print(f"\nDone: {cli.count(written, 'gym')} written.")
     print(admin.NEXT)
     if lost:
         raise SystemExit("\n" + "\n".join(admin.changed_underneath(gym) for gym in lost)

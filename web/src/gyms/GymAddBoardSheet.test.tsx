@@ -358,14 +358,16 @@ describe('the answer', () => {
   })
 
   it.each([
-    ['already_sent', 'Not added. You have already sent this board for this gym.'],
+    // Sent before, so "not added" would be wrong: it may be on the gym, or with the owner.
+    ['already_sent', 'You have already sent this board for this gym.'],
     ['invalid', 'Not added. That board and angle do not go together.'],
   ])('%s shows its line', async (result, line) => {
     h.answer = { result }
     const dialog = await openSheet()
     pickMasters2017()
     fireEvent.click(send())
-    expect(await dialog.findByRole('alert')).toHaveTextContent(line)
+    // The whole line: "Not added." in front of the first would be wrong.
+    expect((await dialog.findByRole('alert')).textContent).toBe(line)
     expect(sheet()).not.toBeNull()
   })
 
@@ -432,6 +434,57 @@ describe('the next visit', () => {
     expect(shownBoards()).toHaveLength(2)
     expect(sheet()).not.toBeNull()
     expect(second.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('a sheet closed while the call runs', () => {
+  it('opens again ready to send, not left on "Adding"', async () => {
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.answer = { result: 'limit' }
+    await openSheet()
+    pickMasters2017()
+    fireEvent.click(send())
+    await waitFor(() => expect(send()).toHaveTextContent('Adding'))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: TITLE }), { key: 'Escape' })
+    await waitFor(() => expect(sheet()).toBeNull())
+    fireEvent.click(action())
+    await screen.findByRole('dialog', { name: TITLE })
+    // The earlier call is still out, and this visit does not wait for it.
+    expect(send()).toHaveTextContent('Add to this gym')
+    pickMasters2017()
+    expect(send()).toBeEnabled()
+    await act(async () => release())
+  })
+
+  it('the earlier answer does not end the wait of a send made on the next visit', async () => {
+    let releaseFirst = () => {}
+    let releaseSecond = () => {}
+    h.hold = new Promise<void>((resolve) => (releaseFirst = resolve))
+    h.answer = { result: 'limit' }
+    await openSheet()
+    pickMasters2017()
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: TITLE }), { key: 'Escape' })
+    await waitFor(() => expect(sheet()).toBeNull())
+    fireEvent.click(action())
+    const second = within(await screen.findByRole('dialog', { name: TITLE }))
+
+    h.hold = new Promise<void>((resolve) => (releaseSecond = resolve))
+    pickMasters2017()
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(2))
+    await act(async () => releaseFirst())
+    await act(async () => {})
+    // The first answer is for a visit that is over: this one is still waiting for its own.
+    expect(send()).toHaveTextContent('Adding')
+    expect(send()).toBeDisabled()
+    expect(second.queryByRole('alert')).toBeNull()
+
+    await act(async () => releaseSecond())
+    expect(await second.findByRole('alert')).toHaveTextContent('Not added today. Try again tomorrow.')
+    expect(send()).toHaveTextContent('Add to this gym')
   })
 })
 

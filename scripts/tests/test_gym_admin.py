@@ -12,9 +12,10 @@ import pathlib
 import re
 import sys
 import unittest
+import urllib.parse
 from unittest import mock
 
-from catalog_fakes import GYMS_COLUMNS, ClampingServer
+from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -304,6 +305,8 @@ class ReportsTests(AdminCase):
         self.assertIn("200 of 200 reports", out)
         self.assertIn("LIMIT REACHED: further reports are refused", out)
         self.assertNotIn("boards for a gym that lists one are refused", out)
+        # an undone report still counts, so the advice must not promise that undoing frees the limit
+        self.assertIn("Undoing reports does not free the limit", out)
 
     def test_the_reached_limit_for_further_boards_is_called_out(self):
         reports = [report(i, i, hours_ago=1, layout_id=5, user=USER_A, further=True) for i in range(1, 21)]
@@ -435,7 +438,7 @@ class AddBoardTests(AdminCase):
 
     def test_a_gym_whose_boards_this_script_cannot_read_is_never_rewritten(self):
         for junk in ("oops", [board(99, 40)], [board(3, 40, state="maybe")], [{"layout_id": 3, "angle": 40}],
-                     [board(3, 40, [1])]):
+                     [board(3, 40, [5, 5])], [board(3, 40, [100])], [board(3, 40, "5")]):
             server = self.server(gyms=[gym(1, C, boards=junk)])
             for argv in (["add-board", "gym-0001", "--board", "2016", "--angle", "40"],
                          ["remove-board", "gym-0001", "--board", "2024", "--angle", "40"],
@@ -444,6 +447,75 @@ class AddBoardTests(AdminCase):
                 self.assertEqual(code, 1, (junk, argv))
                 self.assertIn("cannot read", out)
             self.assertEqual(server.writes, [], junk)
+
+    def test_a_board_with_a_hold_set_id_its_board_lacks_is_one_every_command_works_on(self):
+        """The database checks a report's hold-set ids by their range only, so a reported
+        board can carry one its board does not have (MoonBoard 2024 has 5 to 10). The owner
+        must still be able to take that board off, confirm it, and change the gym's others."""
+        foreign = board(3, 40, [1, 5], state=R)
+        cases = (
+            (["undo", "gym-0001"], ("unconfirmed", [])),
+            (["remove-board", "gym-0001", "--board", "2024", "--angle", "40"], ("unconfirmed", [])),
+            (["promote", "gym-0001"], ("confirmed", [(3, 40, [5], "confirmed")])),
+            (["add-board", "gym-0001", "--board", "2024", "--angle", "40"], ("confirmed", [(3, 40, [5], "confirmed")])),
+            (["add-board", "gym-0001", "--board", "2016", "--angle", "40"],
+             ("confirmed", [(2, 40, None, "confirmed"), (3, 40, [1, 5], "reported")])),
+            (["close", "gym-0001"], ("closed", [])),
+        )
+        for argv, after in cases:
+            server = self.server(gyms=[gym(1, R, boards=[foreign])], reports=[report(1, 1)])
+            out, code = self.run_cli([*argv, "--apply"], server)
+            self.assertEqual(code, 0, (argv, out))
+            self.assertEqual(self.listed(server, 1), after, argv)
+
+    def test_confirming_a_board_leaves_out_the_hold_set_ids_its_board_lacks(self):
+        """What the owner confirms is shown as checked, so an id the board does not have goes;
+        when none of the ids is the board's, its hold sets are not known."""
+        for sent, kept in (([1], None), ([1, 5, 99], [5]), ([5, 6], [5, 6]), (None, None), ([], [])):
+            for argv in (["promote", "gym-0001"], ["add-board", "gym-0001", "--board", "2024", "--angle", "40"]):
+                server = self.server(gyms=[gym(1, R, boards=[board(3, 40, sent, state=R)])])
+                out, code = self.run_cli([*argv, "--apply"], server)
+                self.assertEqual(code, 0, (sent, argv, out))
+                self.assertEqual(self.listed(server, 1), ("confirmed", [(3, 40, kept, "confirmed")]), (sent, argv))
+
+    def test_promote_says_when_it_leaves_hold_set_ids_out(self):
+        server = self.server(gyms=[gym(1, R, boards=[board(3, 40, [1, 5], state=R)])])
+        out, _ = self.run_cli(["promote", "gym-0001"], server)
+        self.assertIn("without the hold-set ids that board does not have", out)
+        out, _ = self.run_cli(["promote", "gym-0001"], self.server(gyms=[gym(1, R, hold_sets=[5])]))
+        self.assertNotIn("without the hold-set ids", out)
+
+    def test_a_gym_write_that_landed_but_whose_answer_was_lost_counts_as_written(self):
+        """A request whose answer is lost is sent again. The first attempt changed
+        `updated_at`, so the second matches no row: the gym is read once more, and a gym that
+        holds what was sent is written. The undo then goes on to void its log rows."""
+        server = self.server(gyms=[gym(1, R)], reports=[report(1, 1)])
+        lost = []
+
+        def flaky(req, timeout=None):
+            answer = server(req, timeout)
+            if req.get_method() == "PATCH" and "/rest/v1/gyms?" in req.full_url and not lost:
+                lost.append(req)
+                raise http_error(502)
+            return answer
+
+        with mock.patch.object(rest.time, "sleep"):
+            out, code = self.run_cli(["undo", "gym-0001", "--apply"], server, urlopen=flaky)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(lost), 1)
+        self.assertNotIn("changed while this ran", out)
+        self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
+        self.assertEqual(self.voided(server), {1: True})
+
+    def test_a_gym_write_that_matched_no_row_and_left_something_else_is_not_written(self):
+        """The other half: no row came back and the gym does not hold what was sent."""
+        server = self.server(gyms=[gym(1, R)], reports=[report(1, 1)])
+        theirs = [board(3, 40, state=R), board(5, 40, state=R)]
+        out, code = self.run_racing(["undo", "gym-0001", "--apply"], server,
+                                    before=lambda: server.change_row("gym-0001", "gyms", boards=theirs))
+        self.assertEqual(code, 1)
+        self.assertIn("gym-0001 changed while this ran", out)
+        self.assertEqual(self.voided(server), {1: False})
 
 
 class RemoveBoardTests(AdminCase):
@@ -1038,6 +1110,47 @@ class BulkUndoTests(AdminCase):
         self.assertEqual(self.gym_writes(server), [])
         self.assertIn("MoonBoard 2024 at 40° (the gym lists MoonBoard 2024 at 25°, hold sets not known now", out)
 
+    def test_a_reported_board_with_a_hold_set_id_its_board_lacks_is_undone_in_bulk(self):
+        """The emergency path must reach every board a report can put on a gym."""
+        server = self.server(gyms=[gym(1, R, boards=[board(3, 40, [1, 99], state=R)])],
+                             reports=[report(1, 1, DEV_A, 2, hold_sets=[1, 99])])
+        for argv in (["undo", "--device", DEV_A], ["undo", "--since", "3h"]):
+            out, code = self.run_cli(argv, server)
+            self.assertIn("1 board would be taken off", out, argv)
+        out, code = self.run_cli(["undo", "--since", "3h", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
+        self.assertEqual(self.voided(server), {1: True})
+
+    def test_a_bulk_undo_that_stops_while_voiding_is_finished_by_running_it_again(self):
+        """The applied report is voided last. Until then it is live, and a live applied report
+        whose board is off its gym is what the same command, run again, picks up. A report
+        that lost to it after the log was read (row 9) is voided with it."""
+        server = self.server(gyms=[gym(1, R)], reports=[report(1, 1, DEV_A, 2)])
+        late = report(9, 1, DEV_B, 0, applied=False, angle=25)
+        seen = {"gym": False, "stopped": False}
+
+        def stopping(req, timeout=None):
+            is_patch = req.get_method() == "PATCH"
+            if is_patch and "/rest/v1/gym_reports?" in req.full_url and "(9)" in urllib.parse.unquote(req.full_url) \
+                    and not seen["stopped"]:
+                seen["stopped"] = True
+                raise http_error(400, b"boom")
+            answer = server(req, timeout)
+            if is_patch and "/rest/v1/gyms?" in req.full_url and not seen["gym"]:
+                seen["gym"] = True
+                server.tables["gym_reports"].append(late)
+            return answer
+
+        out, code = self.run_cli(["undo", "--device", DEV_A, "--apply"], server, urlopen=stopping)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
+        self.assertEqual(self.voided(server)[1], False)   # the applied row is still live
+
+        out, code = self.run_cli(["undo", "--device", DEV_A, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.voided(server), {1: True, 9: True})
+
     def test_a_closed_gym_and_a_gym_with_unreadable_boards_are_left_alone(self):
         server = self.server(gyms=[gym(1, lib.CLOSED), gym(2, R, boards=[board(99, 40, state=R)])],
                              reports=[report(1, 1, DEV_A, 2), report(2, 2, DEV_A, 2)])
@@ -1106,6 +1219,26 @@ class CloseReopenResolveTests(AdminCase):
         self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
         # so the devices that reported it before it closed can report it again, whatever the board
         self.assertEqual(self.voided(server), {1: True, 2: True, 3: True})
+
+    def test_reopen_that_stops_between_its_writes_is_finished_by_running_it_again(self):
+        """reopen voids the log first and writes the gym last, so a run that stops in between
+        leaves a closed gym, which reopen takes again."""
+        server = self.server(gyms=[gym(1, lib.CLOSED)],
+                             reports=[report(1, 1), report(3, 1, DEV_C, layout_id=5, applied=False)])
+
+        def stopping(req, timeout=None):
+            if req.get_method() == "PATCH" and len(server.writes) == 1:
+                raise http_error(400, b"boom")
+            return server(req, timeout)
+
+        out, code = self.run_cli(["reopen", "gym-0001", "--apply"], server, urlopen=stopping)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.state(server, 1), "closed")
+
+        out, code = self.run_cli(["reopen", "gym-0001", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
+        self.assertEqual(self.voided(server), {1: True, 3: True})
 
     def test_reopen_refuses_a_gym_that_is_not_closed(self):
         server = self.server(gyms=[gym(1, C)])
@@ -1279,6 +1412,26 @@ class CommandListTests(unittest.TestCase):
     def test_the_file_header_names_every_command(self):
         for name in self.commands():
             self.assertIn(f"gym_admin.py {name}" if name != "set" else "`set` is retired", mod.__doc__, name)
+
+
+class SharedConstantTests(unittest.TestCase):
+    """Values this script holds a copy of: a slip in either copy must fail here."""
+    REPO = _SCRIPTS.parent
+
+    def test_the_addition_prefix_is_the_note_the_app_sends(self):
+        app = (self.REPO / "web" / "src" / "gyms" / "gymReports.ts").read_text(encoding="utf-8")
+        sent = re.search(r"export const ADDITION_NOTE = '([^']*)'", app)
+        self.assertIsNotNone(sent, "ADDITION_NOTE not found in gymReports.ts")
+        self.assertEqual(sent.group(1), mod.ADDITION_PREFIX)
+
+    def test_the_limits_are_the_ones_the_functions_enforce(self):
+        sql = (self.REPO / "supabase" / "migrations" / "0019_gyms.sql").read_text(encoding="utf-8")
+        report_fn, flag_fn = sql.split("create or replace function public.flag_gym_setup(")
+        report_fn = report_fn.split("create or replace function public.report_gym_setup(")[1]
+        limits = lambda body: [int(n) for n in re.findall(r"if v_recent >= (\d+) then", body)]  # noqa: E731
+        # a device, all devices, an account's further boards, all accounts' further boards
+        self.assertEqual(limits(report_fn), [5, mod.REPORT_LIMIT, 1, mod.FURTHER_LIMIT])
+        self.assertEqual(limits(flag_fn), [5, mod.FLAG_LIMIT])
 
 
 class HelperTests(unittest.TestCase):

@@ -604,7 +604,10 @@ grant all on table public.gyms, public.gym_reports, public.gym_flags, public.gym
 --     commit, one report or flag runs at a time, which also settles "first report wins"
 --     between devices, and is what the two further-board counts rely on: they are taken under
 --     it, so two calls cannot both see room. Only a call that passed the device's own checks
---     takes it, so a device that repeats itself or is over its limit never queues the others.
+--     takes it, so a device that repeats a report it has sent, or is over its limit, never
+--     queues the others. A call that is then refused without a row (no such gym, sign in
+--     needed, a further-board limit, a flag for a gym with no board) does hold it for the
+--     moment it runs, and uses up no limit.
 -- ALWAYS in that order, and flag_gym_setup() takes the same two keys the same way. A call
 -- waiting for the second lock holds only its own device's lock, which no other device's call
 -- asks for, so they cannot deadlock. All of this relies on READ COMMITTED, the default, where
@@ -919,8 +922,8 @@ begin
     -- The note, as one plain line (see above). Controls first, so that white space on either
     -- side of a removed character collapses to one space.
     v_note := regexp_replace(
-        p_note, '[\u0001-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f‪-‮⁦-⁩]', '', 'g');
-    v_note := regexp_replace(v_note, '[ \u0009-\u000d\u0085  ]+', ' ', 'g');
+        p_note, '[\u0001-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u202a-\u202e\u2066-\u2069]', '', 'g');
+    v_note := regexp_replace(v_note, '[ \u0009-\u000d\u0085\u2028\u2029]+', ' ', 'g');
     v_note := nullif(btrim(left(btrim(v_note), 280)), '');
 
     -- 2. Paused? A missing settings row reads as paused.

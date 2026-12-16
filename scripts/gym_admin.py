@@ -108,8 +108,6 @@ from gym_lib import safe  # noqa: E402
 
 GYMS, REPORTS, FLAGS, SETTINGS = "gyms", "gym_reports", "gym_flags", "gym_report_settings"
 GYM_COLUMNS = ("id", "name", "city", "country", "state", "boards", "updated_at")
-# The keys of one entry of a row's `boards`, in the order this script writes them.
-BOARD_KEYS = ("layout_id", "angle", "hold_sets", "state")
 # The daily ceilings the report and flag functions enforce across all devices, and the one for
 # boards added to a gym that already lists one, across all accounts.
 REPORT_LIMIT = FLAG_LIMIT = 200
@@ -206,17 +204,12 @@ def board_at(layout_id, angle):
 # ── a gym's boards ────────────────────────────────────────────────────────────────────
 
 def readable_boards(row):
-    """The row's `boards` when every entry is one this script can work with: the four keys, a
-    board and angle the app has, hold sets that are that board's own or not known, and one of
-    the two statuses. None otherwise."""
+    """The row's `boards` when every entry is one the table can hold and this script can work
+    with (`lib.is_row_board`). None otherwise. A board whose hold sets include an id its board
+    does not have is readable: a climber's report can put one on a gym."""
     boards = row.get("boards")
-    if not isinstance(boards, list):
+    if not isinstance(boards, list) or not all(lib.is_row_board(b) for b in boards):
         return None
-    for b in boards:
-        if not (isinstance(b, dict) and set(b) == set(BOARD_KEYS)
-                and lib.is_valid_setup(b["layout_id"], b["angle"], b["hold_sets"])
-                and b["state"] in lib.BOARD_STATES):
-            return None
     return boards
 
 
@@ -247,14 +240,23 @@ def state_of(boards):
     return lib.CONFIRMED if any(b["state"] == lib.CONFIRMED for b in boards) else lib.REPORTED
 
 
+def as_confirmed(entry):
+    """A listed entry as the owner confirms it: its hold sets without any id its board does
+    not have (not known when none is left), and the status confirmed."""
+    return dict(entry, hold_sets=lib.known_hold_sets(entry["layout_id"], entry["hold_sets"]), state=lib.CONFIRMED)
+
+
 def with_board(boards, layout_id, angle, hold_sets=KEEP):
     """`boards` after `add-board`: the listed entry with this board and angle confirmed, or a
     new confirmed entry in its place in the order. `hold_sets` KEEP keeps a listed entry's hold
-    sets and leaves a new entry's not known. The list given is not changed."""
+    sets, those that are the board's own, and leaves a new entry's not known. The list given is
+    not changed."""
     listed = find_board(boards, layout_id, angle)
-    if hold_sets is KEEP:
-        hold_sets = listed["hold_sets"] if listed else None
-    entry = {"layout_id": layout_id, "angle": angle, "hold_sets": hold_sets, "state": lib.CONFIRMED}
+    entry = {"layout_id": layout_id, "angle": angle, "hold_sets": None, "state": lib.CONFIRMED}
+    if hold_sets is not KEEP:
+        entry["hold_sets"] = hold_sets
+    elif listed:
+        entry = as_confirmed(listed)
     return in_order([b for b in boards if b is not listed] + [entry])
 
 
@@ -360,8 +362,12 @@ def usage_lines(base_url, key, at):
     for n, limit, what in ((reports, REPORT_LIMIT, "reports"), (flags, FLAG_LIMIT, "flags"),
                            (further, FURTHER_LIMIT, "boards for a gym that lists one")):
         if n >= limit:
-            lines.append(f"LIMIT REACHED: further {what} are refused until older ones pass 24 hours. "
-                         f"If this is junk: pause, then undo --since.")
+            # Every row of the last 24 hours counts, voided or resolved, so no command frees it.
+            advice = ("Resolving flags does not free the limit. If this is junk: pause --flags."
+                      if what == "flags" else
+                      "Undoing reports does not free the limit. If this is junk: pause, then undo --since "
+                      "to take the boards off.")
+            lines.append(f"LIMIT REACHED: further {what} are refused until older ones pass 24 hours. {advice}")
     settings = read_settings(base_url, key)
     lines.append(switch_line(settings))
     return lines
@@ -390,7 +396,15 @@ def update_gym(base_url, key, row, boards, closed=False):
     underneath. Only `state` and `boards` are ever sent."""
     changes = {"state": lib.CLOSED if closed else state_of(boards), "boards": in_order(boards)}
     written = rest.sb_patch(base_url, key, GYMS, as_read(row), changes, returning=True)
-    return written[0] if written else None
+    if written:
+        return written[0]
+    # No row matched. The gym changed since it was read, or this very request landed and was
+    # sent again because its answer was lost: the first attempt changed `updated_at`, so the
+    # second finds nothing. Read the gym once more: one that holds what was sent is written.
+    now = rest.table_rows(base_url, key, GYMS, columns=GYM_COLUMNS, filters=[("id", "eq", row["id"])])
+    if now and all(now[0].get(column) == value for column, value in changes.items()):
+        return now[0]
+    return None
 
 
 def changed_underneath(row):
@@ -635,9 +649,12 @@ def cmd_promote(args):
                  + "; ".join(describe_row(b) for b in reported))
     else:
         entry = reported[0]
-    after = [dict(b, state=lib.CONFIRMED) if b is entry else b for b in boards]
+    confirmed = as_confirmed(entry)
+    after = [confirmed if b is entry else b for b in boards]
+    left_out = "" if confirmed["hold_sets"] == entry["hold_sets"] else (
+        ", without the hold-set ids that board does not have")
     banner(args.apply, "writing to the gyms table")
-    print_change("promote", row, f"confirms {describe_row(entry)}, as a climber reported it", after)
+    print_change("promote", row, f"confirms {describe_row(entry)}, as a climber reported it{left_out}", after)
     write_one(args, base_url, key, row, after, "1 board would be confirmed.", "1 board confirmed.")
 
 
@@ -687,9 +704,12 @@ def undo_boards(args, base_url, key, takes, leftovers, live, stale=()):
             continue
         undone += len(entries)
         for layout_id in sorted({e["layout_id"] for e in entries}):
-            seen = [r["id"] for r in live.get((row["id"], layout_id), [])]
-            voided += void_log_rows(base_url, key, seen)
-            voided += void_stragglers(base_url, key, row["id"], layout_id, set(seen))
+            seen = live.get((row["id"], layout_id), [])
+            # The applied report last: while it is live and its board is off the gym, the same
+            # command run again finds it and voids what this run did not get to.
+            voided += void_log_rows(base_url, key, [r["id"] for r in seen if not r.get("applied")])
+            voided += void_stragglers(base_url, key, row["id"], layout_id, {r["id"] for r in seen})
+            voided += void_log_rows(base_url, key, [r["id"] for r in seen if r.get("applied")])
     for k in sorted(leftovers):
         voided += void_log_rows(base_url, key, [r["id"] for r in live.get(k, [])])
     voided += void_log_rows(base_url, key, [r["id"] for r in stale])
@@ -928,9 +948,11 @@ def cmd_reopen(args):
     if not args.apply:
         print("\nDry run: 1 gym would be reopened.")
         return
+    # The log first and the gym last: a closed gym takes no report, so no row can be logged in
+    # between, and a run that stops here leaves a closed gym, which `reopen` takes again.
+    voided = void_log_rows(base_url, key, [r["id"] for r in log_rows])
     if update_gym(base_url, key, row, []) is None:
         sys.exit("\n" + changed_underneath(row))
-    voided = void_log_rows(base_url, key, [r["id"] for r in log_rows])
     print(f"\nDone: 1 gym reopened as unconfirmed, {count(voided, 'log row')} voided. "
           f"Give it a board with `add-board`, or leave it for a climber to report.")
     print(NEXT)

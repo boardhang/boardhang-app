@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Toggle } from '@/components/ui/toggle'
 import { cn } from '@/lib/utils'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
+import { boardNameWithoutBrand } from '../boards/boardDisplay'
 import { BoardPicture } from '../boards/BoardPicture'
 
 /** A board and an angle, either of which may not be chosen yet. */
@@ -24,11 +25,6 @@ interface BoardAnglePickerProps extends BoardAngle {
   /** The accessible names of the two groups. */
   boardsLabel: string
   anglesLabel: string
-}
-
-/** The name under a board's picture: "Mini 2025", "Masters 2019", "2024". */
-function tileName(board: CatalogBoardDef): string {
-  return board.name.replace('MoonBoard ', '')
 }
 
 export function BoardAnglePicker({
@@ -124,7 +120,7 @@ function PictureTile({ board, chosen, listed, onChoose }: PictureTileProps) {
       <div className="h-20" style={{ aspectRatio: `${width} / ${height}` }}>
         <BoardPicture board={board} className="w-full" />
       </div>
-      <span className="mt-1.5 w-full truncate text-center text-xs font-medium">{tileName(board)}</span>
+      <span className="mt-1.5 w-full truncate text-center text-xs font-medium">{boardNameWithoutBrand(board.name)}</span>
       {listed && (
         <Badge variant="secondary" className="absolute -top-2 left-1/2 h-4 -translate-x-1/2 px-1.5 text-[10px]">
           Listed now

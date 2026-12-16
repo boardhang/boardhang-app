@@ -28,6 +28,9 @@ run_case() {
   # one (about 50 MB). Without -v it outlives the container, and the runs add up on the disk.
   cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
+  # RETURN does not run when the script ends inside this function (an `exit`, or a command
+  # that fails under `set -e`); EXIT does. The name is put into the trap now, while it is set.
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
 
   echo "── case: $(basename "$assertions")"
   echo "→ starting throwaway postgres ($IMAGE)…"
@@ -108,7 +111,7 @@ SQL
   echo "✅ $(basename "$assertions") passed"
   echo
   cleanup
-  trap - RETURN
+  trap - RETURN EXIT
 }
 
 # 0008: logbook-imports bucket (applied alone — its delete_user() sweeps only logbook).
@@ -219,6 +222,9 @@ run_0019_guard_case() {
 
   cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
+  # RETURN does not run when the script ends inside this function (an `exit`, or a command
+  # that fails under `set -e`); EXIT does. The name is put into the trap now, while it is set.
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
 
   echo "── case: 0019 guard (a gyms table in the one-board shape is already there)"
   echo "→ starting throwaway postgres ($IMAGE)…"
@@ -304,7 +310,7 @@ SQL
   echo "✅ 0019 guard passed"
   echo
   cleanup
-  trap - RETURN
+  trap - RETURN EXIT
 }
 run_0019_guard_case
 

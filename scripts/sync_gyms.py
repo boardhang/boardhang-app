@@ -66,9 +66,6 @@ FILE_OWNED = (("slug", "slug"), ("country_slug", "countrySlug"), ("city_slug", "
 # The two columns the table owns. The file holds them under the same names.
 TABLE_OWNED = ("state", "boards")
 COLUMNS = ("id",) + tuple(c for c, _ in FILE_OWNED) + TABLE_OWNED
-# The keys of one board in the table's `boards`. The file's entry has the same four in camel
-# case plus `boardName`, which the table does not store.
-ROW_BOARD_KEYS = ("layout_id", "angle", "hold_sets", "state")
 
 
 def row_boards(boards):
@@ -96,9 +93,10 @@ def file_owned_changes(gym, row):
 def _board_from_row(entry):
     """One entry of a row's `boards` as the file holds it. Raises ValueError for one the app
     could not show."""
-    if not isinstance(entry, dict) or set(entry) != set(ROW_BOARD_KEYS):
-        raise ValueError(f"board {lib.safe(repr(entry))} does not have exactly the keys {', '.join(ROW_BOARD_KEYS)}")
-    layout_id, angle, hold_sets, state = (entry[k] for k in ROW_BOARD_KEYS)
+    if not isinstance(entry, dict) or set(entry) != set(lib.ROW_BOARD_KEYS):
+        raise ValueError(f"board {lib.safe(repr(entry))} does not have exactly the keys "
+                         f"{', '.join(lib.ROW_BOARD_KEYS)}")
+    layout_id, angle, hold_sets, state = (entry[k] for k in lib.ROW_BOARD_KEYS)
     board = lib.board_by_layout_id(layout_id)
     if board is None:
         raise ValueError(f"layout_id {layout_id!r} is not a board the app has "

@@ -14,6 +14,7 @@
 import { toast } from 'sonner'
 import { boardByLayoutId } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
+import { boardNameWithoutBrand } from '../boards/boardDisplay'
 import { supabase } from '../supabase/client'
 import {
   gymBoards,
@@ -396,11 +397,6 @@ interface Message {
   seeGymId?: string
 }
 
-/** A board's name in a message: "MoonBoard Masters 2019" is "Masters 2019" there. */
-function shortName(name: string): string {
-  return name.replace('MoonBoard ', '')
-}
-
 // "See it" opens the gym on the map. This module has no router (the router imports it), so
 // the app shell hands the way in.
 let openGymOnMap: ((gymId: string) => void) | null = null
@@ -410,6 +406,11 @@ export function setOpenGymOnMap(open: ((gymId: string) => void) | null): void {
   openGymOnMap = open
 }
 
+/** The thank-you for a board that was added to a gym, wherever it was added from. */
+export function addedThanks(gym: { name: string }): string {
+  return `Thanks. Other climbers can now find this board at ${gym.name}.`
+}
+
 /** What to tell the climber after a report sent while adding a board, or null for nothing.
  *  `signedIn` is whether the climber has a session; it matters for one answer only. */
 export function reportMessage(gym: GymRef, outcome: ReportOutcome, signedIn = false): Message | null {
@@ -417,14 +418,14 @@ export function reportMessage(gym: GymRef, outcome: ReportOutcome, signedIn = fa
     case 'applied':
       return {
         kind: 'success',
-        text: `Thanks. Other climbers can now find this board at ${gym.name}.`,
+        text: addedThanks(gym),
         seeGymId: gym.id,
       }
     case 'already-known':
       return {
         kind: 'info',
         text: outcome.board
-          ? `${gym.name} is listed with a ${shortName(outcome.board.boardName)} at ${outcome.board.angle}°.`
+          ? `${gym.name} is listed with a ${boardNameWithoutBrand(outcome.board.boardName)} at ${outcome.board.angle}°.`
           : `${gym.name} already has this board listed.`,
         seeGymId: gym.id,
       }
@@ -456,17 +457,28 @@ export function addFlowFlagMessage(gym: GymRef, outcome: FlagOutcome): Message |
   }
 }
 
+/** Show a line to the climber. Never throws: a line that cannot be shown must not undo or
+ *  fail what it is about. */
+export function showLine(
+  kind: Message['kind'],
+  text: string,
+  options?: { action?: { label: string; onClick: () => void } },
+): void {
+  try {
+    if (options) toast[kind](text, options)
+    else toast[kind](text)
+  } catch {
+    // Nothing to do: the send or the add flow goes on.
+  }
+}
+
 function show(message: Message | null): void {
   if (!message) return
-  try {
-    const open = openGymOnMap
-    const gymId = message.seeGymId
-    toast[message.kind](message.text, {
-      action: open && gymId ? { label: 'See it', onClick: () => open(gymId) } : undefined,
-    })
-  } catch {
-    // A message that cannot be shown must not fail the add flow.
-  }
+  const open = openGymOnMap
+  const gymId = message.seeGymId
+  showLine(message.kind, message.text, {
+    action: open && gymId ? { label: 'See it', onClick: () => open(gymId) } : undefined,
+  })
 }
 
 /** Show the message for a report's outcome, if it has one. Never throws. */

@@ -12,12 +12,12 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { useHistoryBackClose } from '../beta/useHistoryBackClose'
+import { boardNameWithoutBrand } from '../boards/boardDisplay'
 import { BoardAnglePicker } from './BoardAnglePicker'
-import { hasSession, reportGymSetup, type ReportOutcome } from './gymReports'
+import { addedThanks, hasSession, reportGymSetup, showLine, type ReportOutcome } from './gymReports'
 import { gymBoards, unlistedBoards, type Gym } from './gymsStore'
 
 /** The key of the sheet's history entry. */
@@ -29,7 +29,7 @@ function notAddedLine(outcome: Exclude<ReportOutcome, { result: 'applied' }>, si
   switch (outcome.result) {
     case 'already-known':
       return outcome.board
-        ? `Not added. This gym already lists a ${outcome.board.boardName.replace('MoonBoard ', '')} at ${outcome.board.angle}°.`
+        ? `Not added. This gym already lists a ${boardNameWithoutBrand(outcome.board.boardName)} at ${outcome.board.angle}°.`
         : 'Not added. This gym already lists this board.'
     // The database does not accept the account (its email is not confirmed, or it is
     // closed). With no session left, the climber was signed out since the sheet opened.
@@ -40,8 +40,10 @@ function notAddedLine(outcome: Exclude<ReportOutcome, { result: 'applied' }>, si
     case 'further-limit':
     case 'limit':
       return 'Not added today. Try again tomorrow.'
+    // Sent from this device before. Not "not added": the gym may list it by now, or the
+    // owner may have taken it off again.
     case 'already-sent':
-      return 'Not added. You have already sent this board for this gym.'
+      return 'You have already sent this board for this gym.'
     case 'invalid':
       return 'Not added. That board and angle do not go together.'
     case 'unavailable':
@@ -74,6 +76,9 @@ export function GymAddBoardSheet({ gym, open, onOpenChange, returnFocusTo }: Gym
       setPicked(null)
       setAngle(null)
       setProblem(null)
+      // A call that is still out belongs to the visit that made it: the next one does not
+      // wait for it.
+      setSending(false)
     }
     onOpenChange(next)
   }
@@ -100,20 +105,16 @@ export function GymAddBoardSheet({ gym, open, onOpenChange, returnFocusTo }: Gym
     // Hold sets are not asked for here, so they go as not known.
     const outcome = await reportGymSetup(gym.id, { layoutId, angle })
     const signedIn = outcome.result === 'sign-in-needed' && (await hasSession())
-    setSending(false)
+    // The sheet may have been closed meanwhile, and be open again. That visit is not this
+    // answer's to close, to give a problem it did not have, or to take off its own wait.
+    const sameVisit = visit.current === sentIn
+    if (sameVisit) setSending(false)
     if (outcome.result === 'applied') {
-      try {
-        toast.success(`Thanks. Other climbers can now find this board at ${gym.name}.`)
-      } catch {
-        // A message that cannot be shown must not undo the send.
-      }
-      // The sheet was closed meanwhile, and may be open again: that visit is not this one's
-      // to close.
-      if (visit.current === sentIn) close(false)
+      showLine('success', addedThanks(gym))
+      if (sameVisit) close(false)
       return
     }
-    // Not for a later visit: it would open on a problem it did not have.
-    if (visit.current === sentIn) setProblem(notAddedLine(outcome, signedIn))
+    if (sameVisit) setProblem(notAddedLine(outcome, signedIn))
   }
 
   return (

@@ -2330,11 +2330,15 @@ begin
         'FAIL: control characters were not stripped as expected: ' || quote_literal(v_note);
     assert v_note !~ '[\u0001-\u001f\u007f-\u009f]', 'FAIL: a control character is left in the note';
 
-    -- characters that turn the text around when it is shown are dropped too; letters with
-    -- accents, emoji and a zero-width joiner inside one are not
+    -- characters that turn the text around when it is shown are dropped too, every one of
+    -- them (U+202A to U+202E, U+2066 to U+2069), and the two line and paragraph separators
+    -- (U+2028, U+2029) count as white space; letters with accents, emoji and a zero-width
+    -- joiner inside one are kept
     set local role anon;
     v := public.flag_gym_setup('gym-0903', d5, null, null, null,
-        'Umeå' || chr(8238) || ' klätterhall ' || chr(8294) || chr(8297) || chr(128104) || chr(8205) || chr(128105) || chr(8232) || 'ok');
+        'Umeå' || chr(8234) || chr(8235) || chr(8236) || chr(8237) || chr(8238) || ' klätterhall '
+        || chr(8294) || chr(8295) || chr(8296) || chr(8297) || chr(128104) || chr(8205) || chr(128105)
+        || chr(8232) || chr(8233) || 'ok');
     reset role;
     select note into v_note from public.gym_flags where gym_id = 'gym-0903' and device_id = d5;
     assert v_note = 'Umeå klätterhall ' || chr(128104) || chr(8205) || chr(128105) || ' ok',

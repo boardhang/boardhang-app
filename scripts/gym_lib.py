@@ -150,10 +150,34 @@ def is_valid_setup(layout_id, angle, hold_sets=None):
 
 def known_hold_sets(layout_id, ids):
     """`ids` as a `holdSets` value for this board: sorted, without duplicates, and without
-    any id the board does not have. None (not known) stays None."""
+    any id the board does not have. None (not known) stays None, and so does a list in which
+    no id is the board's: that says nothing about the board, which is not "no hold sets"."""
     if ids is None:
         return None
-    return sorted(set(ids) & set(hold_set_ids(layout_id)))
+    own = sorted(set(ids) & set(hold_set_ids(layout_id)))
+    return own if own or not ids else None
+
+
+# The keys of one board in a `gyms` row's `boards`. The file's entry has the same four in camel
+# case plus `boardName`, which the table does not store.
+ROW_BOARD_KEYS = ("layout_id", "angle", "hold_sets", "state")
+
+
+def is_row_board(entry):
+    """Whether `entry` is a board a `gyms` row can hold and the scripts can work with: exactly
+    the four keys, a board and angle the app has, one of the two statuses, and hold sets that
+    are not known or a list of at most 12 whole numbers from 1 to 99 in rising order.
+
+    That is the table's row check, not the registry's hold sets: the report function checks a
+    climber's ids by range only, so a listed board can carry an id its board does not have.
+    The scripts must still read such a board, or the owner could not take it off."""
+    if not isinstance(entry, dict) or set(entry) != set(ROW_BOARD_KEYS):
+        return False
+    hold_sets = entry["hold_sets"]
+    return (is_valid_setup(entry["layout_id"], entry["angle"]) and entry["state"] in BOARD_STATES
+            and (hold_sets is None or (is_int_list(hold_sets) and len(hold_sets) <= 12
+                                       and all(1 <= i <= 99 for i in hold_sets)
+                                       and all(a < b for a, b in zip(hold_sets, hold_sets[1:])))))
 
 
 def hold_set_names(layout_id, ids):
@@ -187,7 +211,7 @@ def board_key(text):
 
 
 # What the owner may call a board -> its layout id.
-BOARD_KEYS = {board_key(b.name): b.layout_id for b in BOARDS.values()}
+LAYOUT_BY_BOARD_KEY = {board_key(b.name): b.layout_id for b in BOARDS.values()}
 
 
 def parse_setup(board, angle):
@@ -195,9 +219,9 @@ def parse_setup(board, angle):
     A ValueError says what is wrong: nothing given, a board or an angle the app lacks."""
     if not board or not angle:
         raise ValueError("needs both a board and an angle")
-    layout_id = BOARD_KEYS.get(board_key(board))
+    layout_id = LAYOUT_BY_BOARD_KEY.get(board_key(board))
     if layout_id is None:
-        raise ValueError(f"unknown board {board!r} (use one of: {', '.join(k.title() for k in BOARD_KEYS)})")
+        raise ValueError(f"unknown board {board!r} (use one of: {', '.join(k.title() for k in LAYOUT_BY_BOARD_KEY)})")
     digits = str(angle).replace("°", "").strip()
     if not (digits.isascii() and digits.isdigit()):
         raise ValueError(f"angle {angle!r} is not a number")

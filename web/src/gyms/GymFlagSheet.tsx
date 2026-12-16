@@ -9,7 +9,6 @@
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Ban, Building2, ChevronLeft, ChevronRight, LayoutGrid, Loader2, MessageSquare } from 'lucide-react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
@@ -17,7 +16,7 @@ import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { BOARDS, boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
 import { BoardAnglePicker } from './BoardAnglePicker'
-import { flagGymSetup, markGymFlagged, type FlagOutcome } from './gymReports'
+import { flagGymSetup, markGymFlagged, showLine, type FlagOutcome } from './gymReports'
 import { gymBoards, type Gym, type GymBoard } from './gymsStore'
 
 /** The key of the sheet's history entry. */
@@ -69,14 +68,6 @@ function notSentLine(result: Exclude<FlagOutcome['result'], 'sent' | 'already-se
   }
 }
 
-function show(kind: 'success' | 'info', text: string): void {
-  try {
-    toast[kind](text)
-  } catch {
-    // A message that cannot be shown must not undo the send.
-  }
-}
-
 interface GymFlagSheetProps {
   gym: Gym
   open: boolean
@@ -116,6 +107,9 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
     if (!next) {
       visit.current += 1
       clearForm()
+      // A call that is still out belongs to the visit that made it: the next one does not
+      // wait for it.
+      setSending(false)
     }
     onOpenChange(next)
   }
@@ -192,23 +186,23 @@ export function GymFlagSheet({ gym, open, onOpenChange, onSent, returnFocusTo }:
       note,
       about: aboutBoard && { layoutId: aboutBoard.layoutId, angle: aboutBoard.angle },
     })
-    setSending(false)
+    // The sheet may have been closed meanwhile, and be open again. That visit is not this
+    // answer's to close, to give a problem it did not have, or to take off its own wait.
+    const sameVisit = visit.current === sentIn
+    if (sameVisit) setSending(false)
     if (result === 'sent' || result === 'already-sent') {
       markGymFlagged(gym.id)
-      show(
+      showLine(
         result === 'sent' ? 'success' : 'info',
         result === 'sent'
           ? `Thanks. We'll check ${gym.name}.`
           : `You have already told us about ${gym.name}.`,
       )
       onSent()
-      // The sheet was closed meanwhile, and may be open again: that visit is not this one's
-      // to close.
-      if (visit.current === sentIn) close(false)
+      if (sameVisit) close(false)
       return
     }
-    // Not for a later visit either: it would open on a problem it did not have.
-    if (visit.current === sentIn) setProblem(notSentLine(result))
+    if (sameVisit) setProblem(notSentLine(result))
   }
 
   const step = ANSWERS.find((a) => a.answer === answer)

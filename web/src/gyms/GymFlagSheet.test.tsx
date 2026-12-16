@@ -970,6 +970,62 @@ describe('the next visit', () => {
     expect(back()).toBeEnabled()
   })
 
+  it('a sheet closed while the call runs opens again ready to send, not left on "Sending"', async () => {
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.answer = { result: 'limit' }
+    await openReady()
+    fireEvent.click(send())
+    await screen.findByRole('button', { name: 'Sending' })
+    await reopen()
+    await answer('other')
+    // The earlier call is still out, and this visit does not wait for it.
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    expect(back()).toBeEnabled()
+    fireEvent.change(note(), { target: { value: 'Wrong board' } })
+    expect(send()).toBeEnabled()
+    await act(async () => {
+      release()
+      await h.hold
+    })
+  })
+
+  it('the earlier answer does not end the wait of a send made on the next visit', async () => {
+    let releaseFirst = () => {}
+    let releaseSecond = () => {}
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve))
+    h.hold = first
+    h.answer = { result: 'limit' }
+    await openReady()
+    fireEvent.click(send())
+    await screen.findByRole('button', { name: 'Sending' })
+    const sheet = await reopen()
+    await answer('other')
+    fireEvent.change(note(), { target: { value: 'Wrong board' } })
+
+    const second = new Promise<void>((resolve) => (releaseSecond = resolve))
+    h.hold = second
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(2))
+    await act(async () => {
+      releaseFirst()
+      await first
+    })
+    await act(async () => {})
+    // The first answer is for a visit that is over: this one is still waiting for its own.
+    expect(screen.getByRole('button', { name: 'Sending' })).toBeDisabled()
+    expect(back()).toBeDisabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await act(async () => {
+      releaseSecond()
+      await second
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not sent. Too many have been sent today.')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(sheet).toBeDefined()
+  })
+
   it('an answer for an earlier visit does not close a sheet that was opened again, or move it off its step', async () => {
     let release = () => {}
     h.hold = new Promise<void>((resolve) => (release = resolve))
