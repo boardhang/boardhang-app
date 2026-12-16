@@ -36,12 +36,18 @@ import { useSessionRealtime } from '../sessions/sessionRealtime'
 import { PENDING_JOIN_KEY } from '../sessions/JoinSession'
 import { useAuth } from '../auth/AuthProvider'
 import { CATALOG_SEARCH_DEFAULTS, type CatalogSearch } from '../catalog/catalogSearch'
+import { setOpenGymOnMap } from '../gyms/gymReports'
 import { cn } from '@/lib/utils'
 
 const Q_DEBOUNCE_MS = 250
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
+  // "See it" on a gym report's message opens that gym on the map.
+  useEffect(() => {
+    setOpenGymOnMap((gymId) => void navigate({ to: '/boards/find', search: { gym: gymId } }))
+    return () => setOpenGymOnMap(null)
+  }, [navigate])
   const matchRoute = useMatchRoute()
   const { addedBoards, activeBoard } = useBoardStore()
   const { status: authStatus } = useAuth()

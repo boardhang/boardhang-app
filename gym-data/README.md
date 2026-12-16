@@ -1,17 +1,28 @@
 # gym-data
 
-`gyms.json` is the canonical list behind the gym directory: gyms with a MoonBoard, one per
-line, sorted by id. How it is used, and the runbook for confirming, correcting and closing
-a gym, are in [`docs/gym-directory.md`](../docs/gym-directory.md).
+`gyms.json` is the list behind the gym directory: gyms with a MoonBoard, one per line,
+sorted by id. How it is used, and the runbook for correcting, confirming and closing a gym,
+are in [`docs/gym-directory.md`](../docs/gym-directory.md).
 
-- **Edited by hand.** The list was imported once (`scripts/import_gyms.py`, which refuses to
-  run again). From then on this file is the source, and git is the record of every change.
-- **Nothing is ever deleted.** A gym that has closed, or whose board is gone, gets
-  `"state": "closed"`. Its id is never reused.
+- **Identity, place and pin are edited here by hand.** `id`, the slugs, `name`, `country`,
+  `city`, `lat`, `lng`, `address`, `website` and `led` have this file as their master, and
+  git is the record of every change. `python3 scripts/sync_gyms.py push` carries them to the
+  database. The list was imported once (`scripts/import_gyms.py`, which refuses to run
+  again).
+- **State and setup are mastered in the database.** `state`, `layoutId`, `angle`,
+  `holdSets` and `boardName` in this file are a copy, refreshed by
+  `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push does not send them for
+  a gym the database already has, and the next pull overwrites them. Change them with
+  `scripts/gym_admin.py`.
+- **Nothing is ever deleted.** A gym that has closed, or whose board is gone, is closed
+  with `gym_admin.py close`. Its line stays and its id is never reused.
 - **`id`, `slug`, `countrySlug` and `citySlug` are frozen.** They are the gym's address on
   the content site. Change `name`, `city` or `country` freely; never change these four.
-- **After every edit**, run `python3 scripts/publish_gym_data.py` and commit the two copies
-  it writes (`site/lib/gyms.generated.json`, `web/public/gyms.json`).
+- **After every edit or pull**, run `python3 scripts/publish_gym_data.py` and commit the
+  two copies it writes (`site/lib/gyms.generated.json`, `web/public/gyms.json`).
+- **`boards.generated.json`** is the scripts' board table (`BOARDS` in
+  `scripts/gym_lib.py`) as JSON, written by the publish script. Nothing ships it: a web test
+  reads it to check that table against the app's board registry.
 
 ## Where the data comes from
 
@@ -19,7 +30,10 @@ Gym names, positions and the `led` flag were copied once from a public list of M
 locations as it stood in May 2026. Home boards on that list were left out. Nothing refreshes it.
 
 A few ids are missing from the sequence: twelve entries that were the same gym as another
-entry were taken out before the list was first published. Those ids are not reused either.
+entry were taken out before the list was first published, and 70 entries were taken out
+in December 2026 after the owner went through the list: home boards, entries named after a
+person or with no gym name, entries whose pin sat on a city centre or on another entry, and
+double entries. Those ids are not reused either.
 
 The `city` and `country` fields were looked up from each gym's position with
 [Photon](https://photon.komoot.io), which serves OpenStreetMap data. They are

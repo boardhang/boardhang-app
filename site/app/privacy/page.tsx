@@ -39,10 +39,11 @@ export default function Privacy() {
 
       <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
       <p className="mt-3 text-[var(--muted)]">
-        The <Link href="/gyms">gym pages</Link> on this site show a small map, and the app has
-        a “Find a gym” map. On both, the map tiles are loaded from{' '}
+        The <Link href="/gyms">gym pages</Link> on this site show a small map. The app has a
+        “Find a gym” map, and a map you can use to choose your gym when you add a board. On all
+        of them, the map tiles are loaded from{' '}
         <a href="https://openfreemap.org">OpenFreeMap</a>, a third party: on this site when the
-        map scrolls into view, in the app when you open the map. Like any server your browser
+        map scrolls into view, in the app when you open a map. Like any server your browser
         fetches from, it sees your IP address and which area of the map you are looking at. We
         send it nothing else, and it sets no cookies.
       </p>
@@ -51,6 +52,31 @@ export default function Privacy() {
         position is used on your own device to centre the map and sort the gyms by distance.
         It is not stored and it is not sent to us. Moving the map there does show that area to
         the tile server, as any map move does.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        You can tell us which board a gym has. When you add a board in the app, you can say
+        which gym it is at. That step is optional. If you choose a gym that has no board
+        listed, adding the board sends us a report: the gym, the board and its angle, and the
+        hold sets if you changed them on that page. If the gym already has a board listed,
+        nothing is sent unless you tick the box that says the listed setup is wrong. Ticking it
+        sends us a flag with the same things a report has. “Something not right? Tell us” on a gym in
+        the map sends us a flag too: the gym, the board and angle you think is right if you
+        give them, and a note if you write one.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A report or a flag also carries a random id that the app makes and keeps in your
+        browser. We use it to limit how many reports and flags one device can send. If you are
+        signed in, your account id is stored with the report or flag too. Your name, your email
+        address and your location are not sent, and choosing a gym never asks for your
+        location.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The first report for a gym is shown to everyone, on the map and on the gym’s page, as
+        “Reported by a climber”. It does not say who sent it. Flags are read only by us. We
+        keep every report and flag as a record, including a report we later undo and a flag we
+        have dealt with. Clearing your browser data removes the random id from your browser,
+        not from records already sent. If you delete your account, the records stay and your
+        account id is removed from them.
       </p>
       <p className="mt-3 text-[var(--muted)]">
         The “Tell us” link on a gym page opens an email to us in your own mail app. If you send
@@ -71,6 +97,13 @@ export default function Privacy() {
         recently-viewed problems, your added boards, your theme and your logbook all live in
         your own browser’s local storage on your own device. Clearing your browser data
         removes them, and they are not sent anywhere.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        There is one case where adding a board sends something: if you say which gym the board
+        is at, the board’s setup can be sent to us as a report or a flag for that gym. Telling
+        us that a gym’s listed board is not correct sends a flag too. Neither needs an account.
+        What is sent, and what we keep, is described under “The gym directory” above. If you
+        do not choose a gym, adding a board sends nothing.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">If you sign in</h2>

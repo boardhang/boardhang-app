@@ -123,7 +123,7 @@ function build(container: HTMLElement, pins: MapPin[], dark: boolean): () => voi
       },
       paint: { 'text-color': '#ffffff' },
     })
-    // Hollow first, filled second, so a confirmed gym draws above an unconfirmed one.
+    // Hollow first, filled second, so a gym whose board is known draws above an unconfirmed one.
     const single = pins.length === 1
     map.addLayer({
       id: 'pins-hollow',

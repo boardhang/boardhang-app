@@ -1,7 +1,8 @@
 'use client'
 
-// The small map on the gym directory pages: the site's one client component. It is an
-// enhancement (docs/content-site.md): the list beside it carries the same facts, the box
+// The small map on the gym directory pages: a client component, like the directions
+// button (gym-directions.tsx). It is an enhancement (docs/content-site.md): the list
+// beside it carries the same facts, the box
 // keeps its height so nothing shifts, and the map library (gym-map-canvas.ts) is only
 // fetched once the box scrolls into view. If the library or the tiles fail, the box stays
 // empty and the page reads the same.
@@ -11,7 +12,7 @@ import { useEffect, useRef } from 'react'
 export interface MapPin {
   lat: number
   lng: number
-  /** Filled for a confirmed gym, hollow for one that is not confirmed. */
+  /** Filled for a gym whose board is known (reported or confirmed), hollow otherwise. */
   filled: boolean
   /** Where a tap on the pin goes: the gym's page. */
   href?: string

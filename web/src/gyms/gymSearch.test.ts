@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FIND_GYM_SEARCH_DEFAULTS, parseLatLng, validateFindGymSearch } from './findGymSearch'
 import {
+  areaHolds,
   boardsPresent,
   boundsOf,
   distanceKm,
@@ -11,6 +12,7 @@ import {
   nearestGyms,
   NO_FILTERS,
   searchGyms,
+  type MapArea,
 } from './gymSearch'
 import type { Gym } from './gymsStore'
 
@@ -65,33 +67,35 @@ describe('searchGyms', () => {
 describe('filters', () => {
   const board = (g: Gym, layoutId: number, boardName: string): Gym => ({ ...g, layoutId, angle: 40, boardName })
   const LIST: Gym[] = [
-    { ...GYMS[0], led: true },
-    board({ ...GYMS[1], led: true }, 3, 'MoonBoard 2024'),
-    board({ ...GYMS[2], led: false }, 3, 'MoonBoard 2024'),
+    GYMS[0],
+    board(GYMS[1], 3, 'MoonBoard 2024'),
+    board(GYMS[2], 3, 'MoonBoard 2024'),
     board(GYMS[3], 5, 'MoonBoard Masters 2019'),
     GYMS[4],
   ]
-  const ids = (led: boolean, layoutIds: number[]) => filterGyms(LIST, { led, layoutIds }).map((g) => g.id)
+  const ids = (layoutIds: number[]) => filterGyms(LIST, { layoutIds }).map((g) => g.id)
 
   it('passes everything with no filter on', () => {
     expect(hasFilters(NO_FILTERS)).toBe(false)
+    expect(hasFilters({ layoutIds: [3] })).toBe(true)
     expect(filterGyms(LIST, NO_FILTERS)).toBe(LIST)
   })
 
-  it('keeps only gyms the list says have LED lights', () => {
-    expect(ids(true, [])).toEqual(['gym-0001', 'gym-0002'])
+  it('keeps only gyms known to have one of the chosen boards', () => {
+    expect(ids([3])).toEqual(['gym-0002', 'gym-0003'])
+    expect(ids([3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
+    // A gym with no setup has no known board, so a board filter never shows it.
+    expect(ids([2])).toEqual([])
   })
 
-  it('keeps only gyms confirmed to have one of the chosen boards', () => {
-    expect(ids(false, [3])).toEqual(['gym-0002', 'gym-0003'])
-    expect(ids(false, [3, 5])).toEqual(['gym-0002', 'gym-0003', 'gym-0004'])
-    // An unconfirmed gym has no known board, so a board filter never shows it.
-    expect(ids(false, [2])).toEqual([])
-  })
-
-  it('combines LED and board', () => {
-    expect(ids(true, [3])).toEqual(['gym-0002'])
-    expect(ids(true, [5])).toEqual([])
+  it('counts a gym a climber reported like a confirmed one', () => {
+    const reported: Gym = { ...board(GYMS[4], 5, 'MoonBoard Masters 2019'), state: 'reported' }
+    const list = [...LIST.slice(0, 4), reported]
+    expect(filterGyms(list, { layoutIds: [5] }).map((g) => g.id)).toEqual(['gym-0004', 'gym-0005'])
+    expect(boardsPresent(list)).toEqual([
+      { layoutId: 3, name: 'MoonBoard 2024', count: 2 },
+      { layoutId: 5, name: 'MoonBoard Masters 2019', count: 2 },
+    ])
   })
 
   it('offers only the boards some gym has, most gyms first', () => {
@@ -130,6 +134,54 @@ describe('distance', () => {
       { lat: 53.386, lng: -1.476 },
       { lat: 63.818, lng: 20.318 },
     ])
+  })
+})
+
+describe('areaHolds', () => {
+  // Scandinavia and the Baltic.
+  const NORTH: MapArea = { center: { lat: 60, lng: 15 }, west: 5, south: 55, east: 25, north: 65 }
+
+  it('holds a point inside, edges included', () => {
+    expect(areaHolds(NORTH, { lat: 59.34, lng: 18.05 })).toBe(true)
+    expect(areaHolds(NORTH, { lat: 55, lng: 5 })).toBe(true)
+    expect(areaHolds(NORTH, { lat: 65, lng: 25 })).toBe(true)
+  })
+
+  it('does not hold a point north or south of it', () => {
+    expect(areaHolds(NORTH, { lat: 65.1, lng: 18 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 54.9, lng: 18 })).toBe(false)
+  })
+
+  it('does not hold a point east or west of it', () => {
+    expect(areaHolds(NORTH, { lat: 60, lng: 25.1 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 60, lng: 4.9 })).toBe(false)
+    expect(areaHolds(NORTH, { lat: 60, lng: -170 })).toBe(false)
+  })
+
+  it('holds points on both sides of the date line when the view crosses it', () => {
+    // The same view of the Pacific, as the map gives it from either side.
+    const eastPast180: MapArea = { center: { lat: 0, lng: 180 }, west: 170, south: -20, east: 190, north: 20 }
+    const westPastMinus180: MapArea = { center: { lat: 0, lng: -180 }, west: -190, south: -20, east: -170, north: 20 }
+    for (const area of [eastPast180, westPastMinus180]) {
+      expect(areaHolds(area, { lat: -17.7, lng: 178 })).toBe(true)
+      expect(areaHolds(area, { lat: -13.8, lng: -172 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: 180 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: -180 })).toBe(true)
+      expect(areaHolds(area, { lat: 0, lng: 165 })).toBe(false)
+      expect(areaHolds(area, { lat: 0, lng: -165 })).toBe(false)
+      expect(areaHolds(area, { lat: 0, lng: 0 })).toBe(false)
+    }
+  })
+
+  it('holds every longitude when the view is as wide as the world, and still checks the latitude', () => {
+    const world: MapArea = { center: { lat: 0, lng: 0 }, west: -200, south: -60, east: 200, north: 70 }
+    const exactly: MapArea = { center: { lat: 0, lng: 0 }, west: -180, south: -60, east: 180, north: 70 }
+    for (const area of [world, exactly]) {
+      expect(areaHolds(area, { lat: 59.34, lng: 18.05 })).toBe(true)
+      expect(areaHolds(area, { lat: -33.87, lng: 151.2 })).toBe(true)
+      expect(areaHolds(area, { lat: 21.3, lng: -157.8 })).toBe(true)
+      expect(areaHolds(area, { lat: 78, lng: 15 })).toBe(false)
+    }
   })
 })
 

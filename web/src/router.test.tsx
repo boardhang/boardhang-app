@@ -19,6 +19,8 @@ import { catalogNavTarget } from './catalog/catalogNav'
 import { resetLastOpened } from './catalog/lastOpenedStore'
 import { loadSeed } from './catalog/filterSeed'
 import type { CatalogProblem } from './catalog/catalogSync'
+import { GYMS_SAVED_KEY, resetGymsStore, type Gym } from './gyms/gymsStore'
+import { GYM_REPORTS_DEV_KEY } from './gyms/gymReports'
 
 // Keep the slab deterministic and network-free so route behavior is what's tested.
 function problem(id: string, name: string): CatalogProblem {
@@ -43,8 +45,21 @@ vi.mock('./catalog/useSlab', () => ({
   useSlab: () => ({ problems: SLAB, loading: false, degraded: false, resync: async () => true }),
 }))
 
+// No Supabase: the gym list is whatever copy a test puts on the device, and nothing here
+// reaches a network. Signed out is what every test in this file assumes anyway. One test
+// puts a stand-in client here for the length of a single call (`sb.client`).
+const sb = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('./supabase/client', () => ({
+  get supabase() {
+    return sb.client
+  },
+  isConfigured: false,
+}))
+
 beforeEach(() => {
+  sb.client = null
   localStorage.clear()
+  resetGymsStore()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
   resetLastOpened() // in-memory session singleton; clear so an open doesn't leak the bar
   resetAngleEdited()
@@ -628,6 +643,178 @@ describe('adding a board', () => {
     await openBoardsDrawer()
     expect(tileNames()).toHaveLength(6)
     expect(boardsDrawer().queryByRole('button', { name: 'Add a board' })).toBeNull()
+  })
+})
+
+describe('adding a board at a gym', () => {
+  const IKSU: Gym = { id: 'gym-0295', name: 'IKSU Sport', city: 'Umeå', country: 'Sweden', lat: 63.818, lng: 20.318 }
+  const KARBIN: Gym = {
+    id: 'gym-0002',
+    name: 'Karbin',
+    city: 'Stockholm',
+    country: 'Sweden',
+    lat: 59.34,
+    lng: 18.05,
+    layoutId: 3,
+    angle: 25,
+    boardName: 'MoonBoard 2024',
+  }
+  const GYM_ROW = 'Is this board at a gym? (optional)'
+  // `hidden`: while a sheet is open the page behind it is hidden from assistive tech.
+  const gymRow = () => within(screen.getByRole('group', { name: GYM_ROW, hidden: true }))
+  const chosen = (gym: Gym) =>
+    gymRow().getByRole('button', { name: `${gym.name}, ${gym.city}, ${gym.country}. Change gym`, hidden: true })
+
+  beforeEach(() => {
+    // The gym list, as this device last read it.
+    localStorage.setItem(GYMS_SAVED_KEY, JSON.stringify({ v: 1, gyms: [IKSU, KARBIN] }))
+    // jsdom's real history traversal is async and would fire stray popstates into later tests.
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    return () => {
+      back.mockRestore()
+      window.history.replaceState({}, '')
+    }
+  })
+
+  it('carries ?gym from step 1 to step 2, where the row starts on that gym', async () => {
+    const { router } = renderWithRouter('/boards/add?gym=gym-0295')
+    fireEvent.click((await screen.findByText('MoonBoard Masters 2019')).closest('button')!)
+    expect(await screen.findByRole('heading', { name: 'How is it set up?' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/add/5')
+    expect(router.state.location.search).toEqual({ gym: 'gym-0295' })
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    expect(chosen(IKSU)).toBeInTheDocument()
+    expect(getAddedBoardIds()).toEqual([]) // nothing is saved yet
+  })
+
+  it('shows no gym for an id that is not on the list', async () => {
+    renderWithRouter('/boards/add/5?gym=gym-9999')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(gymRow().getByRole('button', { name: 'Choose a gym' })).toBeInTheDocument()
+  })
+
+  it('keeps the plain add flow’s URLs clean', async () => {
+    const { router } = renderWithRouter('/boards/add')
+    fireEvent.click((await screen.findByText('MoonBoard Masters 2019')).closest('button')!)
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(router.state.location.href).toBe('/boards/add/5')
+    expect(gymRow().getByRole('button', { name: 'Choose a gym' })).toBeInTheDocument()
+  })
+
+  it('"I climb here" on an unconfirmed gym’s sheet opens step 1 with that gym chosen', async () => {
+    const { router } = renderWithRouter('/boards/find?gym=gym-0295')
+    await screen.findByRole('dialog', { name: 'IKSU Sport' })
+    fireEvent.click(screen.getByRole('button', { name: 'I climb here' }))
+    expect(await screen.findByRole('heading', { name: 'Which board?' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/add')
+    expect(router.state.location.search).toEqual({ gym: 'gym-0295' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'IKSU Sport' })).toBeNull())
+  })
+
+  it('a confirmed gym’s sheet has no "I climb here"', async () => {
+    renderWithRouter('/boards/find?gym=gym-0002')
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(screen.getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+  })
+
+  it('adds the board and opens its catalog, with no message when the report was not sent', async () => {
+    // Off the production host with the developer flag unset, nothing is sent: the report
+    // ends as "unavailable".
+    const { router } = renderWithRouter('/boards/add/5?gym=gym-0295')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(chosen(IKSU)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+
+    await screen.findByText('Alpha')
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+    expect(getAddedBoardIds()).toEqual([5])
+    expect(getActiveBoardId()).toBe(5)
+    // Long enough for the answer, which comes without a network, to have shown a message.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(screen.queryByText(/not sent/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'See it' })).toBeNull()
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+  })
+
+  it('after a report that was taken, "See it" on the message opens the gym on the map', async () => {
+    localStorage.setItem(GYM_REPORTS_DEV_KEY, '1') // sending is off outside production without it
+    const calls: { fn: string; args: Record<string, unknown> }[] = []
+    const { router } = renderWithRouter('/boards/add/5?gym=gym-0295')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(chosen(IKSU)).toBeInTheDocument()
+    // A database that takes the report. It is there for this one call only, so that
+    // nothing else on the page finds a client.
+    sb.client = {
+      rpc: (fn: string, args: Record<string, unknown>) => ({
+        abortSignal: async () => {
+          calls.push({ fn, args })
+          sb.client = null
+          return { data: { result: 'applied', state: 'reported', layout_id: 5, angle: 40, hold_sets: null }, error: null }
+        },
+      }),
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+
+    await screen.findByText('Alpha')
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({ fn: 'report_gym_setup', args: { p_gym_id: 'gym-0295', p_layout_id: 5 } })
+    expect(await screen.findByText('Thanks. Other climbers can now find this board at IKSU Sport.')).toBeInTheDocument()
+    // The message does not move the page by itself.
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+
+    fireEvent.click(screen.getByRole('button', { name: 'See it' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/find'))
+    expect(router.state.location.search).toMatchObject({ gym: 'gym-0295' })
+    // The gym's sheet, with the board this device just reported.
+    const sheet = await screen.findByRole('dialog', { name: 'IKSU Sport' })
+    expect(sheet).toHaveTextContent('MoonBoard Masters 2019')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(within(sheet).getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
+  })
+
+  it('Back closes the gym picker and stays on step 2', async () => {
+    const { router } = renderWithRouter('/boards/add/5')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    fireEvent.click(gymRow().getByRole('button', { name: 'Choose a gym' }))
+    await screen.findByRole('dialog', { name: 'Which gym?' })
+    expect(window.history.state?.gymPicker).toBe(true)
+
+    act(() => {
+      // jsdom's history traversal is async; replace+dispatch models the browser's Back.
+      window.history.replaceState({}, '')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Which gym?' })).toBeNull())
+    expect(router.state.location.pathname).toBe('/boards/add/5')
+    expect(screen.getByRole('heading', { name: 'How is it set up?' })).toBeInTheDocument()
+    await waitFor(() => expect(gymRow().getByRole('button', { name: 'Choose a gym' })).toHaveFocus())
+    expect(getAddedBoardIds()).toEqual([])
+  })
+
+  it('an unknown board in the step-2 URL goes to step 1 with the gym still chosen', async () => {
+    const { router } = renderWithRouter('/boards/add/999?gym=gym-0295')
+    expect(await screen.findByRole('heading', { name: 'Which board?' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards/add')
+    expect(router.state.location.search).toEqual({ gym: 'gym-0295' })
+  })
+
+  it('a board the climber already has opens its edit page, which has no gym row', async () => {
+    addBoard(3)
+    const { router } = renderWithRouter('/boards/add?gym=gym-0295')
+    fireEvent.click((await screen.findByText('You have this one')).closest('button')!)
+    expect(await screen.findByRole('heading', { name: 'Edit MoonBoard 2024' })).toBeInTheDocument()
+    expect(router.state.location.href).toBe('/boards/3/edit')
+    expect(screen.queryByText(GYM_ROW)).toBeNull()
+  })
+
+  it('drops a ?gym that is not a plain id', async () => {
+    const { router } = renderWithRouter(`/boards/add/5?gym=${'x'.repeat(65)}`)
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
   })
 })
 

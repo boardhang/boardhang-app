@@ -7,7 +7,9 @@ import raw from './gyms.generated.json'
 import { APP_MAP_LIVE } from './gym-indexing'
 import { APP_URL, CONTACT_EMAIL } from './urls'
 
-export type GymState = 'unconfirmed' | 'confirmed' | 'closed'
+/** `reported`: a climber said which board the gym has and the owner has not checked it.
+ *  It reads like a confirmed gym everywhere except in search engines (gym-indexing.ts). */
+export type GymState = 'unconfirmed' | 'reported' | 'confirmed' | 'closed'
 
 export interface Gym {
   id: string
@@ -27,6 +29,10 @@ export interface Gym {
   layoutId: number | null
   angle: number | null
   boardName: string | null
+  /** The hold sets on the board, as their ids, sorted. Null when nobody has said. */
+  holdSets: number[] | null
+  /** The names of `holdSets`, in the same order. */
+  holdSetNames: string[] | null
 }
 
 export interface City {
@@ -120,8 +126,19 @@ export function createDirectory(all: Gym[]): GymDirectory {
 
 export const directory = createDirectory(raw as Gym[])
 
-export function confirmedCount(gyms: Gym[]): number {
-  return gyms.filter((g) => g.state === 'confirmed').length
+/** Whether we can say which board the gym has: a climber reported it, or it is confirmed. */
+export function boardKnown(gym: Gym): boolean {
+  return gym.state === 'reported' || gym.state === 'confirmed'
+}
+
+export function boardKnownCount(gyms: Gym[]): number {
+  return gyms.filter(boardKnown).length
+}
+
+/** The hold sets as one line of text, or null when none is known. */
+export function holdSetLine(gym: Gym): string | null {
+  if (!boardKnown(gym) || !gym.holdSetNames || gym.holdSetNames.length === 0) return null
+  return gym.holdSetNames.join(', ')
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -130,7 +147,8 @@ export function plural(n: number, one: string, many: string): string {
 
 // ── "Tell us" ───────────────────────────────────────────────────────────────────────────
 
-/** The link text: a lead on an unconfirmed gym, a correction on any other. */
+/** The link text: a lead on an unconfirmed gym, a correction on any other (a reported gym
+ *  included: its board is shown, so what a visitor can add is that it is wrong). */
 export function tellUsLabel(gym: Gym): string {
   return gym.state === 'unconfirmed' ? 'Been here? Tell us which board it has' : 'Something wrong? Tell us'
 }
@@ -157,10 +175,10 @@ const APP_MAP = `${APP_URL}/boards/find`
  *  `web/src/gyms/gymData.test.ts` fails if that stops being true. */
 export const DEFAULT_BOARD_ANGLE = 40
 
-/** A confirmed gym's board in the app, in the canonical form of docs/content-site.md:
- *  `angle` only when it is not the board's default. */
+/** A reported or confirmed gym's board in the app, in the canonical form of
+ *  docs/content-site.md: `angle` only when it is not the board's default. */
 export function boardUrl(gym: Gym): string | null {
-  if (gym.state !== 'confirmed' || gym.layoutId === null || gym.angle === null) return null
+  if (!boardKnown(gym) || gym.layoutId === null || gym.angle === null) return null
   const query = gym.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${gym.angle}`
   return `${APP_URL}/board/${gym.layoutId}/catalog${query}`
 }
@@ -170,16 +188,25 @@ export function appMapUrl(live: boolean = APP_MAP_LIVE): string | null {
   return live ? APP_MAP : null
 }
 
-/** The app's map with this gym's sheet open. */
+/** The app's map with this gym's sheet open. Only a gym with a known board is on that map. */
 export function appMapGymUrl(gym: Gym, live: boolean = APP_MAP_LIVE): string | null {
-  if (!live || gym.state === 'closed') return null
+  if (!live || !boardKnown(gym)) return null
   return `${APP_MAP}?gym=${gym.id}`
 }
 
-/** The app's map on the region these gyms cover: `?ll={lat},{lng}&z={zoom}`. */
+/** The app's add-board flow with this gym chosen: how a climber tells us the board of a gym
+ *  that has none listed. Null for any other gym, and until the app with that flow has shipped. */
+export function appAddBoardUrl(gym: Gym, live: boolean = APP_MAP_LIVE): string | null {
+  if (!live || gym.state !== 'unconfirmed') return null
+  return `${APP_URL}/boards/add?gym=${gym.id}`
+}
+
+/** The app's map on the region these gyms cover: `?ll={lat},{lng}&z={zoom}`. The region is
+ *  that of the gyms with a known board, the only ones on that map; null when there is none. */
 export function appMapRegionUrl(gyms: Gym[], live: boolean = APP_MAP_LIVE): string | null {
-  if (!live || gyms.length === 0) return null
-  const { lat, lng, zoom } = regionView(gyms)
+  const onMap = gyms.filter(boardKnown)
+  if (!live || onMap.length === 0) return null
+  const { lat, lng, zoom } = regionView(onMap)
   return `${APP_MAP}?ll=${lat},${lng}&z=${zoom}`
 }
 
@@ -207,4 +234,14 @@ export function regionView(gyms: Gym[]): { lat: number; lng: number; zoom: numbe
 function round(value: number, places: number): number {
   const f = 10 ** places
   return Math.round(value * f) / f
+}
+
+/** Directions to the gym's pin in the two map apps people have. By position, not by name:
+ *  the pin is what we have checked, and a name search can land on another gym. */
+export function directionsUrls(gym: Gym): { google: string; apple: string } {
+  const at = `${gym.lat},${gym.lng}`
+  return {
+    google: `https://www.google.com/maps/dir/?api=1&destination=${at}`,
+    apple: `https://maps.apple.com/?daddr=${at}&dirflg=d`,
+  }
 }

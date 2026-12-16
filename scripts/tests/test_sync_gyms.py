@@ -1,0 +1,615 @@
+"""Tests for scripts/sync_gyms.py (push the gym file to the `gyms` table, pull state and setup
+back) and for the table-generic REST helpers in catalog_lib it is built on. No network, no DB:
+`ClampingServer` stands in for hosted PostgREST.
+
+Run:  python3 scripts/tests/test_sync_gyms.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from catalog_fakes import ClampingServer, http_error
+
+_SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+_spec = importlib.util.spec_from_file_location("sync_gyms", _SCRIPTS / "sync_gyms.py")
+mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mod)
+lib = mod.lib    # gym_lib, as the script imported it
+rest = mod.rest  # catalog_lib, as the script imported it
+
+BASE = "https://x.supabase.co"
+SERVICE_ENV = {"SUPABASE_URL": BASE, "SUPABASE_SERVICE_ROLE_KEY": "service", "SUPABASE_ANON_KEY": "anon"}
+ANON_ENV = {"SUPABASE_URL": BASE, "SUPABASE_SERVICE_ROLE_KEY": "", "SUPABASE_ANON_KEY": "anon"}
+
+
+def gym(n, state=lib.UNCONFIRMED, **over):
+    g = lib.new_gym(lib.format_id(n), f"Gym {n}", 59.3, round(18.0 + n / 1000, 3), "Sweden", "Stockholm")
+    g["state"] = state
+    if state in lib.BOARD_STATES:
+        g.update(layoutId=3, angle=25, boardName="MoonBoard 2024")
+    lib.assign_slugs([g])  # the slugs come from "Gym n"; a renamed gym keeps them, as in the file
+    g.update(over)
+    return g
+
+
+def table_row(g, **over):
+    """The `gyms` row a push of `g` inserts, as PostgREST returns it."""
+    row = dict(mod.row_from_gym(g), reported_at=None, updated_at="2026-12-14T00:00:00+00:00")
+    row.update(over)
+    return row
+
+
+class SyncCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "gyms.json")
+
+    def write(self, gyms):
+        lib.write_gyms(self.path, gyms)
+
+    def file(self):
+        return {g["id"]: g for g in lib.load_gyms(self.path)}
+
+    def text(self):
+        return pathlib.Path(self.path).read_text(encoding="utf-8")
+
+    def server(self, rows=(), **kw):
+        return ClampingServer([], tables={"gyms": rows}, **kw)
+
+    def run_cli(self, argv, server, env=SERVICE_ENV, path=None):
+        """Run the script; (stdout + exit message, exit code)."""
+        out = io.StringIO()
+        code = 0
+        with mock.patch.object(sys, "argv", ["sync_gyms.py", *argv, "--file", path or self.path]), \
+                mock.patch.dict(os.environ, env), mock.patch.object(rest, "urlopen", server), \
+                contextlib.redirect_stdout(out):
+            try:
+                mod.main()
+            except SystemExit as e:
+                code = e.code
+        if isinstance(code, str):
+            return out.getvalue() + code, 1
+        return out.getvalue(), code or 0
+
+
+class PushTests(SyncCase):
+    def test_push_into_an_empty_table_inserts_every_gym_with_the_files_state_and_setup(self):
+        gyms = [gym(1), gym(2, lib.CONFIRMED, holdSets=[5, 6]), gym(3, lib.REPORTED), gym(4, lib.CLOSED)]
+        self.write(gyms)
+        server = self.server()
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("4 inserted", out)
+        rows = {r["id"]: r for r in server.tables["gyms"]}
+        self.assertEqual(sorted(rows), ["gym-0001", "gym-0002", "gym-0003", "gym-0004"])
+        self.assertEqual({k: rows["gym-0002"][k] for k in ("state", "layout_id", "angle", "hold_sets")},
+                         {"state": "confirmed", "layout_id": 3, "angle": 25, "hold_sets": [5, 6]})
+        self.assertEqual({k: rows["gym-0001"][k] for k in ("state", "layout_id", "angle", "hold_sets")},
+                         {"state": "unconfirmed", "layout_id": None, "angle": None, "hold_sets": None})
+        self.assertEqual(rows["gym-0003"]["state"], "reported")
+        self.assertEqual(rows["gym-0004"]["state"], "closed")
+        self.assertEqual({k: rows["gym-0001"][k] for k in ("slug", "country_slug", "city_slug", "name", "country",
+                                                           "city", "lat", "lng", "address", "website", "led")},
+                         {"slug": "gym-1", "country_slug": "sweden", "city_slug": "stockholm", "name": "Gym 1",
+                          "country": "Sweden", "city": "Stockholm", "lat": 59.3, "lng": 18.001, "address": None,
+                          "website": None, "led": None})
+
+    def test_an_inserted_row_never_carries_the_board_name_or_a_server_owned_column(self):
+        self.write([gym(1, lib.CONFIRMED)])
+        server = self.server()
+        self.run_cli(["push", "--apply"], server)
+        (_, _, body), = server.writes
+        self.assertEqual(set(body[0]), {"id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat",
+                                        "lng", "address", "website", "led", "state", "layout_id", "angle",
+                                        "hold_sets"})
+
+    def test_a_second_push_changes_nothing(self):
+        self.write([gym(1), gym(2, lib.CONFIRMED)])
+        server = self.server()
+        self.run_cli(["push", "--apply"], server)
+        writes = len(server.writes)
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(server.writes), writes)
+        self.assertIn("0 inserted, 0 updated", out)
+
+    def test_inserts_are_plain_inserts_never_the_merge_upsert(self):
+        self.write([gym(1)])
+        server = self.server()
+        self.run_cli(["push", "--apply"], server)
+        posts = [r for r in server.requests if r.get_method() == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertNotIn("merge-duplicates", posts[0].get_header("Prefer") or "")
+
+    def test_a_dry_run_writes_nothing_and_says_what_it_would_do(self):
+        self.write([gym(1), gym(2)])
+        server = self.server([table_row(gym(1, name="Old name"))])
+        out, code = self.run_cli(["push"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.writes, [])
+        self.assertIn("DRY RUN", out)
+        self.assertIn("1 to insert, 1 to update", out)
+        self.assertIn("gym-0002", out)
+        self.assertIn("'Old name' -> 'Gym 1'", out)
+
+    def test_a_rename_updates_that_rows_name_and_nothing_else(self):
+        self.write([gym(1), gym(2), gym(3)])
+        server = self.server()
+        self.run_cli(["push", "--apply"], server)
+        before = json.loads(json.dumps(server.tables["gyms"]))
+        del server.writes[:]
+
+        self.write([gym(1), gym(2, name="Renamed"), gym(3)])  # the slug stays frozen
+
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        (method, url, body), = server.writes
+        self.assertEqual(method, "PATCH")
+        self.assertTrue(url.endswith("/rest/v1/gyms?id=eq.gym-0002"), url)
+        self.assertEqual(body, {"name": "Renamed"})
+        before[1]["name"] = "Renamed"
+        self.assertEqual(server.tables["gyms"], before)
+        self.assertIn("0 inserted, 1 updated", out)
+
+    def test_every_file_owned_field_is_pushed_when_it_differs(self):
+        g = gym(1, address="1 Road", website="https://gym.example", led=True)
+        self.write([g])
+        server = self.server([table_row(gym(1), lat=1.0, lng=2.0)])
+        self.run_cli(["push", "--apply"], server)
+        (_, _, body), = server.writes
+        self.assertEqual(body, {"lat": 59.3, "lng": 18.001, "address": "1 Road", "website": "https://gym.example",
+                                "led": True})
+
+    def test_a_reported_row_is_not_touched_when_the_file_says_unconfirmed(self):
+        self.write([gym(1, name="New name"), gym(2)])
+        reported = table_row(gym(1, lib.REPORTED, holdSets=[5]), reported_at="2026-12-14T10:00:00+00:00")
+        server = self.server([reported, table_row(gym(2))])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        # the rename still goes through, by column name; state and setup stay the table's
+        (method, url, body), = server.writes
+        self.assertEqual((method, body), ("PATCH", {"name": "New name"}))
+        row = server.row("gym-0001", "gyms")
+        self.assertEqual({k: row[k] for k in ("state", "layout_id", "angle", "hold_sets", "reported_at")},
+                         {"state": "reported", "layout_id": 3, "angle": 25, "hold_sets": [5],
+                          "reported_at": "2026-12-14T10:00:00+00:00"})
+        self.assertIn("not pushed, use gym_admin.py", out)
+        listed = [line for line in out.splitlines() if "gym-0001" in line and "unconfirmed" in line]
+        self.assertTrue(listed, out)
+        self.assertIn("reported", listed[0])
+        self.assertNotIn("gym-0002", out)
+        self.assertIn("1 not pushed", out)
+
+    def test_no_write_ever_names_a_state_or_setup_column_on_an_existing_row(self):
+        file_gyms = [gym(1, lib.CONFIRMED, layoutId=2, angle=40, boardName="MoonBoard 2016"),
+                     gym(2, lib.CLOSED), gym(3, lib.CONFIRMED, holdSets=[5, 6]), gym(4, name="Renamed")]
+        self.write(file_gyms)
+        server = self.server([table_row(gym(1, lib.REPORTED)), table_row(gym(2, lib.REPORTED)),
+                              table_row(gym(3, lib.CONFIRMED, holdSets=[5])), table_row(gym(4))])
+        before = {r["id"]: {k: r[k] for k in ("state", "layout_id", "angle", "hold_sets")}
+                  for r in server.tables["gyms"]}
+        out, _ = self.run_cli(["push", "--apply"], server)
+        for method, _, body in server.writes:
+            self.assertEqual(method, "PATCH")
+            self.assertFalse({"state", "layout_id", "angle", "hold_sets", "reported_at", "id"} & set(body))
+        after = {r["id"]: {k: r[k] for k in ("state", "layout_id", "angle", "hold_sets")}
+                 for r in server.tables["gyms"]}
+        self.assertEqual(after, before)
+        self.assertIn("3 not pushed", out)
+        for gym_id in ("gym-0001", "gym-0002", "gym-0003"):
+            self.assertIn(gym_id, out)
+
+    def test_a_hold_set_the_board_does_not_have_is_not_a_difference(self):
+        # the pull drops such an id, so the file can never carry it
+        self.write([gym(1, lib.REPORTED, holdSets=[5, 6])])
+        server = self.server([table_row(gym(1, lib.REPORTED), hold_sets=[6, 5, 99])])
+        out, _ = self.run_cli(["push"], server)
+        self.assertIn("0 not pushed", out)
+
+    def test_a_gym_added_to_the_file_is_inserted(self):
+        self.write([gym(1), gym(2)])
+        server = self.server([table_row(gym(1))])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        (method, _, body), = server.writes
+        self.assertEqual(method, "POST")
+        self.assertEqual([r["id"] for r in body], ["gym-0002"])
+        self.assertEqual(len(server.tables["gyms"]), 2)
+
+    def test_a_gym_removed_from_the_file_is_reported_and_not_deleted(self):
+        self.write([gym(1)])
+        server = self.server([table_row(gym(1)), table_row(gym(2))])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.writes, [])
+        self.assertEqual([r.get_method() for r in server.requests], ["GET"])
+        self.assertEqual(len(server.tables["gyms"]), 2)
+        self.assertIn("1 in the table but not in the file", out)
+        self.assertTrue(any("gym-0002" in line and "Gym 2" in line for line in out.splitlines()), out)
+
+    def test_a_name_with_control_characters_prints_escaped(self):
+        """A gym's name, from the file or from the table, never reaches the terminal raw."""
+        esc, rlo = chr(27), chr(0x202e)
+        self.write([gym(1), gym(3, name=f"Bad{esc}[2J name")])
+        server = self.server([table_row(gym(1)), table_row(gym(2), name=f"Evil{esc}[31m{rlo}gym\nsecond line",
+                                                           state=f"odd{esc}", angle=f"4{esc}0")])
+        out, code = self.run_cli(["push"], server)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(esc, out)
+        self.assertNotIn(rlo, out)
+        self.assertIn(r"insert  gym-0003 (Bad\x1b[2J name): unconfirmed", out)
+        self.assertIn(r"gym-0002 (Evil\x1b[31m" + chr(92) + r"u202egym\nsecond line)", out)
+        self.write([gym(1), gym(2)])
+        out, code = self.run_cli(["push"], server)  # the odd state and angle, in a "not pushed" line
+        self.assertNotIn(esc, out)
+        self.assertIn(r"the table says odd\x1b, layout None at 4\x1b0°", out)
+        out, code = self.run_cli(["pull"], server)  # and in the pull's refusal
+        self.assertEqual(code, 1)
+        self.assertNotIn(esc, out)
+
+    def test_push_reads_a_table_past_the_clamp_and_inserts_in_batches(self):
+        gyms = [gym(n) for n in range(1, 1301)]
+        self.write(gyms)
+        server = self.server()
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([len(body) for _, _, body in server.writes], [500, 500, 300])
+        del server.writes[:]
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(server.writes, [])  # all 1,300 were read back, past the 1,000-row clamp
+        self.assertIn("0 inserted, 0 updated", out)
+
+    def test_push_refuses_a_file_that_does_not_validate(self):
+        pathlib.Path(self.path).write_text(lib.render_lines([dict(gym(1), state="confirmed")]), encoding="utf-8")
+        server = self.server()
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 1)
+        self.assertIn("gym-0001", out)
+        self.assertEqual(server.requests, [])
+
+    def test_push_stops_on_an_http_error(self):
+        self.write([gym(1)])
+        server = self.server(failures=[http_error(403, b"permission denied for table gyms")])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 1)
+        self.assertIn("403", out)
+
+    def test_push_against_a_project_without_the_table_fails_loudly(self):
+        self.write([gym(1)])
+        server = ClampingServer([])  # no gyms table
+        out, code = self.run_cli(["push"], server)
+        self.assertEqual(code, 1)
+        self.assertIn("404", out)
+
+    def test_a_dry_run_push_of_the_committed_list_lists_every_gym_as_an_insert(self):
+        committed = lib.load_gyms()
+        server = self.server()
+        out, code = self.run_cli(["push"], server, path=lib.GYMS_PATH)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.writes, [])
+        self.assertGreaterEqual(len(committed), 600)
+        self.assertIn(f"{len(committed)} to insert, 0 to update", out)
+        inserts = [line for line in out.splitlines() if line.startswith("  insert  gym-")]
+        self.assertEqual(len(inserts), len(committed))
+
+
+class PullTests(SyncCase):
+    def test_pull_writes_a_reported_setup_and_leaves_the_file_owned_fields_alone(self):
+        mine = gym(1, name="File name", address="1 Road", website="https://gym.example", led=True)
+        self.write([mine, gym(2)])
+        # the table's copy of the file-owned fields is stale on purpose: a pull must not take them
+        row = table_row(gym(1, lib.REPORTED, layoutId=2, angle=40), hold_sets=[3, 2], name="Table name",
+                        slug="other", country_slug="x", city_slug="y", lat=1.0, lng=2.0, address=None,
+                        website=None, led=None, country="Norway", city="Oslo")
+        server = self.server([row, table_row(gym(2))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        got = self.file()
+        self.assertEqual(got["gym-0001"], dict(mine, state="reported", layoutId=2, angle=40,
+                                               boardName="MoonBoard 2016", holdSets=[2, 3]))
+        self.assertEqual(got["gym-0002"], gym(2))
+        self.assertEqual(server.writes, [])
+        self.assertIn("1 changed", out)
+
+    def test_pull_drops_a_hold_set_the_board_does_not_have_and_keeps_not_known_as_null(self):
+        self.write([gym(1), gym(2)])
+        server = self.server([table_row(gym(1, lib.REPORTED), hold_sets=[99, 6, 5, 5]),
+                              table_row(gym(2, lib.CONFIRMED), hold_sets=None)])
+        self.run_cli(["pull", "--apply"], server)
+        got = self.file()
+        self.assertEqual(got["gym-0001"]["holdSets"], [5, 6])
+        self.assertIsNone(got["gym-0002"]["holdSets"])
+        self.assertEqual(got["gym-0002"]["boardName"], "MoonBoard 2024")
+
+    def test_pull_of_an_undone_report_returns_the_gym_to_unconfirmed_with_no_setup(self):
+        self.write([gym(1, lib.REPORTED, holdSets=[5, 6])])
+        server = self.server([table_row(gym(1))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.file()["gym-0001"], gym(1))
+
+    def test_pull_writes_a_gym_closed_in_the_table_as_closed_with_no_setup(self):
+        self.write([gym(1, lib.CONFIRMED, holdSets=[5])])
+        server = self.server([table_row(gym(1, lib.CLOSED))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        got = self.file()["gym-0001"]
+        self.assertEqual((got["state"], got["layoutId"], got["angle"], got["boardName"], got["holdSets"]),
+                         ("closed", None, None, None, None))
+
+    def test_pull_reads_a_table_of_1200_rows_past_the_clamp(self):
+        gyms = [gym(n) for n in range(1, 1201)]
+        self.write(gyms)
+        rows = [table_row(g) for g in gyms]
+        rows[-1] = table_row(gym(1200, lib.REPORTED))  # beyond the first 1,000
+        server = self.server(rows)
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.file()["gym-1200"]["state"], "reported")
+        self.assertIn("1200 gyms in the table", out)
+        gets = server.gets()
+        self.assertEqual(len(gets), 2)
+        self.assertIn("order=id.asc", gets[0].full_url)
+        self.assertIn("id=gt.gym-1000", gets[1].full_url)
+
+    def test_pull_output_is_canonical_and_validates(self):
+        self.write([gym(n) for n in (1, 2, 3)])
+        server = self.server([table_row(gym(3, lib.CONFIRMED, layoutId=7, angle=40), hold_sets=[31, 28]),
+                              table_row(gym(1, lib.REPORTED)), table_row(gym(2, lib.CLOSED))])
+        self.run_cli(["pull", "--apply"], server)
+        gyms = lib.load_gyms(self.path)
+        self.assertEqual(lib.validate(gyms), [])
+        self.assertEqual(self.text(), lib.render_gyms(gyms))
+        self.assertEqual([g["id"] for g in gyms], ["gym-0001", "gym-0002", "gym-0003"])
+        self.assertEqual([list(g) for g in gyms], [list(lib.GYM_KEYS)] * 3)
+
+    def test_a_pull_that_changes_nothing_leaves_the_file_byte_identical(self):
+        self.write([gym(1), gym(2, lib.CONFIRMED, holdSets=[5])])
+        before = self.text()
+        server = self.server([table_row(gym(1)), table_row(gym(2, lib.CONFIRMED, holdSets=[5]))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.text(), before)
+        self.assertIn("0 changed", out)
+
+    def test_an_unknown_layout_id_stops_the_write_and_names_the_gym(self):
+        self.write([gym(1), gym(2)])
+        before = self.text()
+        server = self.server([table_row(gym(1, lib.REPORTED)),
+                              table_row(gym(2, lib.REPORTED), layout_id=99)])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 1)
+        self.assertIn("gym-0002 (Gym 2)", out)
+        self.assertIn("99", out)
+        self.assertEqual(self.text(), before)  # not even the good gym is written
+
+    def test_other_rows_that_break_the_contract_stop_the_write_too(self):
+        cases = {
+            "an angle the board has no catalog for": dict(table_row(gym(1, lib.REPORTED)), layout_id=6, angle=25),
+            "a reported row with no board": dict(table_row(gym(1)), state="reported"),
+            "an unknown state": dict(table_row(gym(1)), state="verified"),
+            "an unconfirmed row that carries a board": dict(table_row(gym(1)), layout_id=3, angle=40),
+            "hold sets that are not a list of integers": dict(table_row(gym(1, lib.REPORTED)), hold_sets="5,6"),
+        }
+        for name, row in cases.items():
+            with self.subTest(name):
+                self.write([gym(1)])
+                before = self.text()
+                out, code = self.run_cli(["pull", "--apply"], self.server([row]))
+                self.assertEqual(code, 1, out)
+                self.assertIn("gym-0001", out)
+                self.assertEqual(self.text(), before)
+
+    def test_a_gym_in_the_table_and_missing_from_the_file_is_an_error(self):
+        self.write([gym(1)])
+        before = self.text()
+        server = self.server([table_row(gym(1, lib.REPORTED)), table_row(gym(2, lib.REPORTED))])
+        for argv in (["pull"], ["pull", "--apply"]):
+            out, code = self.run_cli(argv, server)
+            self.assertEqual(code, 1, out)
+            self.assertIn("gym-0002", out)
+            self.assertIn("not in the file", out)
+            self.assertEqual(self.text(), before)
+
+    def test_a_gym_in_the_file_and_missing_from_the_table_is_left_alone(self):
+        self.write([gym(1), gym(2, lib.CONFIRMED)])
+        server = self.server([table_row(gym(1, lib.REPORTED))])
+        out, code = self.run_cli(["pull", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        got = self.file()
+        self.assertEqual(got["gym-0001"]["state"], "reported")
+        self.assertEqual(got["gym-0002"], gym(2, lib.CONFIRMED))
+        self.assertIn("1 in the file but not in the table", out)
+        self.assertIn("gym-0002", out)
+
+    def test_the_dry_run_lists_what_it_would_overwrite_and_writes_nothing(self):
+        self.write([gym(1), gym(2, lib.CONFIRMED, holdSets=[5]), gym(3), gym(4, lib.REPORTED)])
+        before = self.text()
+        server = self.server([table_row(gym(1, lib.REPORTED, layoutId=2, angle=40), hold_sets=[2, 3]),
+                              table_row(gym(2, lib.CONFIRMED, holdSets=[5, 6])),
+                              table_row(gym(3)),
+                              table_row(gym(4, lib.CLOSED))])
+        out, code = self.run_cli(["pull"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.text(), before)
+        self.assertEqual(server.writes, [])
+        self.assertIn("DRY RUN", out)
+        lines = {gym_id: [l for l in out.splitlines() if l.strip().startswith(gym_id)] for gym_id in
+                 ("gym-0001", "gym-0002", "gym-0003", "gym-0004")}
+        self.assertEqual([len(v) for v in lines.values()], [1, 1, 0, 1], out)
+        self.assertIn("unconfirmed -> reported, MoonBoard 2016 at 40°, hold sets 2, 3", lines["gym-0001"][0])
+        self.assertIn("hold sets 5 -> confirmed, MoonBoard 2024 at 25°, hold sets 5, 6", lines["gym-0002"][0])
+        self.assertIn("-> closed", lines["gym-0004"][0])
+        self.assertIn("3 would change", out)
+
+    def test_pull_never_writes_to_the_table(self):
+        self.write([gym(1)])
+        server = self.server([table_row(gym(1, lib.REPORTED))])
+        self.run_cli(["pull", "--apply"], server)
+        self.assertEqual([r.get_method() for r in server.requests], ["GET"])
+
+
+class CredentialTests(SyncCase):
+    def test_both_commands_refuse_without_the_service_role_key_dry_run_included(self):
+        self.write([gym(1)])
+        before = self.text()
+        no_url = dict(SERVICE_ENV, SUPABASE_URL="")
+        for env in (ANON_ENV, no_url):
+            for argv in (["push"], ["push", "--apply"], ["pull"], ["pull", "--apply"]):
+                with self.subTest(argv=argv, env=env):
+                    server = self.server([table_row(gym(1, lib.REPORTED))])
+                    out, code = self.run_cli(argv, server, env=env)
+                    self.assertEqual(code, 1)
+                    self.assertIn("SUPABASE_SERVICE_ROLE_KEY", out)
+                    self.assertEqual(server.requests, [])
+                    self.assertEqual(self.text(), before)
+
+    def test_requests_carry_the_service_role_key_never_the_anon_key(self):
+        self.write([gym(1)])
+        server = self.server()
+        self.run_cli(["push", "--apply"], server)
+        self.assertEqual({r.get_header("Apikey") for r in server.requests}, {"service"})
+
+
+class RestHelperTests(unittest.TestCase):
+    """The table-generic helpers in catalog_lib, against the fake's second and third tables."""
+
+    def call(self, server, fn, *args, **kw):
+        with mock.patch.object(rest, "urlopen", server):
+            return fn(BASE, "k", *args, **kw)
+
+    def reports(self, n):
+        return [{"id": i, "gym_id": f"gym-{i % 7:04d}", "applied": i % 2 == 0, "device_id": f"d{i % 3}",
+                 "created_at": f"2026-12-{1 + i % 28:02d}T00:00:00+00:00", "voided_at": None}
+                for i in range(1, n + 1)]
+
+    def test_table_rows_pages_an_integer_key_past_the_clamp_in_number_order(self):
+        server = ClampingServer([], tables={"gym_reports": self.reports(2300)})
+        got = self.call(server, rest.table_rows, "gym_reports")
+        self.assertEqual([r["id"] for r in got], list(range(1, 2301)))
+        self.assertEqual(len(server.requests), 3)
+        self.assertEqual(server.requests[0].get_header("Prefer"), "count=exact")
+        self.assertIn("id=gt.1000", server.requests[1].full_url)
+
+    def test_table_rows_filters_and_selects(self):
+        server = ClampingServer([], tables={"gym_reports": self.reports(40)})
+        got = self.call(server, rest.table_rows, "gym_reports", columns=("id", "applied"),
+                        filters=[("applied", "is", True), ("device_id", "in", ["d0", "d1"]),
+                                 ("created_at", "gte", "2026-12-10T00:00:00+00:00"), ("id", "lt", 30),
+                                 ("voided_at", "is", None)])
+        want = [r["id"] for r in self.reports(40) if r["applied"] and r["device_id"] in ("d0", "d1")
+                and r["created_at"] >= "2026-12-10T00:00:00+00:00" and r["id"] < 30]
+        self.assertTrue(want)
+        self.assertEqual([r["id"] for r in got], want)
+        self.assertEqual(set(got[0]), {"id", "applied"})
+
+    def test_table_rows_always_reads_the_key_column_it_pages_on(self):
+        server = ClampingServer([], tables={"gym_reports": self.reports(5)}, clamp=2)
+        got = self.call(server, rest.table_rows, "gym_reports", columns=("gym_id",))
+        self.assertEqual(len(got), 5)
+        self.assertIn("select=gym_id,id", server.requests[0].full_url)
+
+    def test_table_rows_pages_to_an_empty_page_without_a_count(self):
+        server = ClampingServer([], tables={"gym_reports": self.reports(2000)}, honour_count=False)
+        self.assertEqual(len(self.call(server, rest.table_rows, "gym_reports")), 2000)
+        self.assertEqual(len(server.requests), 3)
+
+    def test_table_rows_refuses_to_page_past_an_unsafe_key(self):
+        rows = [{"id": f"g{i:04d}"} for i in range(3)]
+        rows[1]["id"] = "g0001,x)"
+        server = ClampingServer([], tables={"gyms": rows}, clamp=2)
+        with self.assertRaises(SystemExit):
+            self.call(server, rest.table_rows, "gyms")
+
+    def test_a_filter_value_is_escaped(self):
+        self.assertEqual(rest.rest_filter("created_at", "gte", "2026-12-14T00:00:00+00:00"),
+                         "created_at=gte.2026-12-14T00%3A00%3A00%2B00%3A00")
+        self.assertEqual(rest.rest_filter("id", "eq", "gym-0001"), "id=eq.gym-0001")
+        self.assertEqual(rest.rest_filter("voided_at", "is", None), "voided_at=is.null")
+        self.assertEqual(rest.rest_filter("voided_at", "not.is", None), "voided_at=not.is.null")
+        self.assertEqual(rest.rest_filter("applied", "eq", False), "applied=eq.false")
+        self.assertEqual(rest.rest_filter("id", "in", [1, 2]), "id=in.(1,2)")
+        self.assertEqual(rest.rest_filter("name", "in", ["a b", 'c"d']), 'name=in.(%22a%20b%22,%22c%5C%22d%22)')
+        for column, op in (("id;drop", "eq"), ("id", "like"), ("id", "eq.x")):
+            with self.assertRaises(ValueError):
+                rest.rest_filter(column, op, "x")
+        with self.assertRaises(ValueError):
+            rest.rest_filter("id", "in", "gym-0001")  # a bare string is not a list
+
+    def test_insert_is_a_plain_insert_and_a_duplicate_key_stops_it(self):
+        server = ClampingServer([], tables={"gyms": [{"id": "gym-0001", "name": "A"}]})
+        self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0002", "name": "B"}])
+        self.assertEqual(server.requests[0].get_header("Prefer"), "return=minimal")
+        self.assertEqual(len(server.tables["gyms"]), 2)
+        with self.assertRaises(SystemExit) as ctx:
+            self.call(server, rest.sb_insert, "gyms", [{"id": "gym-0003", "name": "C"}, {"id": "gym-0001", "name": "X"}])
+        self.assertIn("409", str(ctx.exception))
+        self.assertEqual(len(server.tables["gyms"]), 2)  # nothing of the refused request landed
+        self.assertEqual(server.row("gym-0001", "gyms")["name"], "A")
+
+    def test_insert_can_return_the_rows_with_the_servers_defaults(self):
+        server = ClampingServer([], tables={"gym_flags": [{"id": 7, "gym_id": "gym-0001", "resolved_at": None}]},
+                                defaults={"gym_flags": {"resolved_at": None}})
+        got = self.call(server, rest.sb_insert, "gym_flags", [{"gym_id": "gym-0002"}], returning=True)
+        self.assertEqual(got, [{"resolved_at": None, "id": 8, "gym_id": "gym-0002"}])
+
+    def test_patch_updates_only_the_selected_rows_and_only_the_named_columns(self):
+        rows = [{"id": "gym-0001", "state": "unconfirmed", "name": "A"},
+                {"id": "gym-0002", "state": "reported", "name": "B"}]
+        server = ClampingServer([], tables={"gyms": rows})
+        got = self.call(server, rest.sb_patch, "gyms", [("id", "eq", "gym-0002")], {"state": "confirmed"})
+        self.assertIsNone(got)
+        self.assertEqual(server.tables["gyms"], [rows[0], {"id": "gym-0002", "state": "confirmed", "name": "B"}])
+        self.assertTrue(server.requests[0].full_url.endswith("/rest/v1/gyms?id=eq.gym-0002"))
+
+    def test_patch_can_return_the_rows_it_changed_so_a_conditional_update_can_be_checked(self):
+        rows = [{"id": "gym-0001", "state": "unconfirmed"}, {"id": "gym-0002", "state": "reported"}]
+        server = ClampingServer([], tables={"gyms": rows})
+        where = [("id", "eq", "gym-0001"), ("state", "eq", "reported")]
+        self.assertEqual(self.call(server, rest.sb_patch, "gyms", where, {"state": "confirmed"}, returning=True), [])
+        where = [("id", "eq", "gym-0002"), ("state", "eq", "reported")]
+        self.assertEqual(self.call(server, rest.sb_patch, "gyms", where, {"state": "confirmed"}, returning=True),
+                         [{"id": "gym-0002", "state": "confirmed"}])
+
+    def test_patch_refuses_to_run_without_a_filter_or_without_changes(self):
+        server = ClampingServer([], tables={"gyms": [{"id": "gym-0001", "state": "reported"}]})
+        for filters, changes in (([], {"state": "closed"}), ([("id", "eq", "gym-0001")], {})):
+            with self.assertRaises(ValueError):
+                self.call(server, rest.sb_patch, "gyms", filters, changes)
+        self.assertEqual(server.requests, [])
+
+    def test_the_fake_refuses_an_unfiltered_patch_and_an_unknown_table(self):
+        server = ClampingServer([], tables={"gyms": [{"id": "gym-0001"}]})
+        with mock.patch.object(rest, "urlopen", server):
+            with self.assertRaises(SystemExit):
+                rest.sb_request(f"{BASE}/rest/v1/gyms", "k", method="PATCH", body={"name": "x"})
+            with self.assertRaises(SystemExit):
+                rest.sb_request(f"{BASE}/rest/v1/gym_reports?select=id", "k")
+        self.assertEqual(server.tables["gyms"], [{"id": "gym-0001"}])
+
+    def test_a_table_name_is_checked_before_it_reaches_a_url(self):
+        server = ClampingServer([], tables={"gyms": []})
+        with self.assertRaises(ValueError):
+            self.call(server, rest.table_rows, "gyms?select=*")
+        self.assertEqual(server.requests, [])
+
+    def test_read_service_credentials_refuses_the_anon_key(self):
+        with mock.patch.dict(os.environ, ANON_ENV), self.assertRaises(SystemExit) as ctx:
+            rest.read_service_credentials("closed gyms are invisible to any other key")
+        self.assertIn("closed gyms are invisible to any other key", str(ctx.exception))
+        with mock.patch.dict(os.environ, SERVICE_ENV):
+            self.assertEqual(rest.read_service_credentials("why"), (BASE, "service"))
+
+
+if __name__ == "__main__":
+    unittest.main()

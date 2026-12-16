@@ -1,20 +1,46 @@
 # Gym Directory
 
-A read-only directory of climbing gyms with a MoonBoard. It is a list kept by hand in git,
-shown as pages on the content site (`https://boardhang.app/gyms`) and as a map page in the
-app (`https://www.boardhang.app/boards/find`). There is no database,
-no account and no way to submit a gym: a visitor who knows a gym's board sends an email,
-and the app admin edits the list.
+A directory of climbing gyms with a MoonBoard, shown as pages on the content site
+(`https://boardhang.app/gyms`) and as a map page in the app
+(`https://www.boardhang.app/boards/find`). The list of gyms is kept by hand in git. Which
+board each gym has is kept in the database: a climber adding a board in the app can say which
+gym it is at, and the first such report becomes that gym's listed setup at once, labelled
+"Reported by a climber". Anyone can flag a listed setup as wrong. The app admin reviews
+flags, confirms or undoes reports, and can pause intake. No account is needed for any of it,
+and nobody but the app admin can add a gym.
 
-**Key files:** `gym-data/gyms.json` (the canonical list) + `gym-data/README.md` (data
-credit) · `scripts/gym_lib.py` (record shape, slugs, ids, validation, writer) ·
-`scripts/import_gyms.py` (the one-off import) · `scripts/publish_gym_data.py` (copies the
-list into both apps) · `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
+**Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
+`supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
+`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer, the
+escaping of printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the
+same way) ·
+`scripts/sync_gyms.py` (file to table and back) · `scripts/gym_admin.py` (the owner's tool) ·
+`scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
+`scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
+(the one-off import) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
 (the two switches and the indexing rule) · `site/app/gyms/**` (the four page kinds) ·
 `site/components/gym-parts.tsx`, `gym-map.tsx`, `gym-map-canvas.ts` (shared pieces, the map)
-· `web/src/gyms/**` (the app's map page). Tests: `scripts/tests/test_gym_lib.py`,
-`scripts/tests/test_publish_gym_data.py`, `test_confirm_gyms.py`, `site/lib/*.test.ts`,
-`web/src/gyms/*.test.ts(x)`.
+· `web/src/gyms/**` (the app's map page, `gymsStore.ts` the list, `gymReports.ts` reports and
+flags) · `web/src/boards/AddBoardSetup.tsx`, `GymPicker.tsx` (the gym step of the add flow).
+Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
+`scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
+`test_confirm_gyms.py`, `test_publish_gym_data.py`, `site/lib/*.test.ts(x)`,
+`web/src/gyms/*.test.ts(x)`, `web/src/boards/*.test.tsx`.
+
+## Who is master of what
+
+Each field has one master, so neither side can undo the other.
+
+| Master | Fields | Changed by |
+| --- | --- | --- |
+| The file, `gym-data/gyms.json` | `id`, `slug`, `countrySlug`, `citySlug`, `name`, `country`, `city`, `lat`, `lng`, `address`, `website`, `led` | An edit in git, then `sync_gyms.py push` |
+| The database, table `gyms` | `state`, `layout_id`, `angle`, `hold_sets`, `reported_at` | A climber's report, and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`) |
+
+The file also holds `state`, `layoutId`, `angle`, `holdSets` and `boardName`, as a copy that
+`sync_gyms.py pull` refreshes from the table. Editing them in the file changes nothing: a
+push never sends state or setup for a gym the table already has, and the next pull
+overwrites the edit. `boardName` and hold-set names are not in the database; the scripts and
+the app derive them from their board tables.
 
 ## Data flow
 
@@ -22,24 +48,46 @@ list into both apps) · `scripts/confirm_gyms.py` (confirms gyms from a filled-i
 public list (local file, not committed) ──► scripts/import_gyms.py   run once, refuses to run again
 Photon place lookup (cached locally) ─────►        │
                                                    ▼
-app admin edits by hand ──────────────► gym-data/gyms.json            CANONICAL, committed
-                                                   │
-                                                   │  scripts/publish_gym_data.py
-                                    ┌──────────────┴──────────────┐
-                                    ▼                             ▼
-                  site/lib/gyms.generated.json            web/public/gyms.json
-                  every gym, closed included              not closed, null fields dropped
-                                    │                             │
-                                    ▼                             ▼
-                  site pages, sitemap, robots             served at www.boardhang.app/gyms.json
-                                    │                             │
-                                    │  links with a gym id        ▼
-                                    └──────────────────────► app map page /boards/find
+app admin edits identity, place, pin ─► gym-data/gyms.json ◄──────────────────────────────┐
+                                           │            │                                  │
+                  sync_gyms.py push        │            │  publish_gym_data.py             │ sync_gyms.py pull
+                  (new gyms, file-owned    │            │                                  │ (state and setup)
+                   fields only)            ▼            │                                  │
+ add-board flow ── report_gym_setup ──► gyms table ─────┼──────────────────────────────────┘
+ gym sheet, add flow ── flag_gym_setup ─► gym_flags     │
+ gym_admin.py, confirm_gyms.py ───────► gyms, the two logs, gym_report_settings
+ (service-role key)                        │            │
+                                           │     ┌──────┴───────────────────────┐
+                                           │     ▼                              ▼
+                                           │   site/lib/gyms.generated.json   web/public/gyms.json
+                                           │   every gym, closed included,    not closed, null fields dropped,
+                                           │   plus holdSetNames              state only when "reported"
+                                           │     │                              │
+                                           │     ▼                              ▼
+                                           │   site pages, sitemap, robots    www.boardhang.app/gyms.json
+                                           │   (manual deploy)                (the app's last fallback)
+                                           │     │ links with a gym id          │
+                                           ▼     ▼                              ▼
+                         live read ──► app map page /boards/find ◄── last good copy, then /gyms.json
 ```
 
 The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
 script automatically; a script test fails when a committed copy is stale.
+
+The site copy is the whole record plus `holdSetNames` (the names of `holdSets` in the same
+order, or `null`), since the site has no board registry. The app copy drops `null` fields,
+carries `state` only when it is `reported` (a gym with a `layoutId` and no `state` is a
+confirmed one) and has no names: the app takes them from its registry.
+
+The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
+name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
+Screw-on Feet, is left out). The publish script also writes it to
+`gym-data/boards.generated.json`, which nothing ships: `web/src/gyms/gymData.test.ts` reads
+it and fails when the table and `web/src/board/boards.ts` differ. The database has its own
+copy of the boards and angles, written into the SQL function `gym_setup_is_valid`:
+`scripts/tests/test_gym_lib.py` reads the newest migration that defines the function and
+fails when its pairs and `BOARDS` differ, or when it can no longer read them.
 
 ## The record
 
@@ -52,9 +100,13 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `name`, `country`, `city` | What the pages show. Free to correct. |
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
-| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A page shows it only when `true`, worded as the list's claim. |
-| `state` | `unconfirmed`, `confirmed` or `closed`. |
-| `layoutId`, `angle`, `boardName` | The board, for a confirmed gym only; `null` otherwise. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true`, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
+| `state` | `unconfirmed`, `reported` (a climber sent the board in from the app), `confirmed` or `closed`. |
+| `layoutId`, `angle`, `boardName` | The board, for a reported or confirmed gym only; `null` otherwise. Validation rejects a board or angle the app lacks and a name that is not that board's. |
+| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. `null` for a gym without a board. |
+
+The `gyms` table mirrors this in snake_case, without `boardName`, plus `reported_at` (when a
+climber's report became the setup) and `updated_at`.
 
 Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
 text on its page and not its address. A gym moved to another city keeps its old `citySlug`
@@ -62,48 +114,327 @@ and stays on the old city's page; the page is named after what most of its gyms 
 
 ### States
 
-| State | Pin | Gym page | In lists and maps | Indexed | In sitemap | Button |
-| --- | --- | --- | --- | --- | --- | --- |
-| Not confirmed | Hollow | "Not confirmed" note | Yes | No | No | Open Boardhang |
-| Confirmed | Filled | Board and angle | Yes | Yes | Yes | Open this board |
-| Closed | None | "Closed" note | No | No | No | None |
+| State | Means | Pin | Sheet and gym page | Board filters, "Open this board" | Indexed, in sitemap |
+| --- | --- | --- | --- | --- | --- |
+| Not confirmed | On the list, board unknown | Hollow | "Not confirmed" note; "I climb here" in the app | No | No |
+| Reported by a climber | The first climber's report | Filled | Setup, "Reported by a climber"; "Something not right? Tell us" in the app | Yes | No |
+| Confirmed | Set or checked by the owner | Filled | Setup; "Something not right? Tell us" in the app | Yes | Yes |
+| Closed | Gym or board gone | None | "Closed" note, on the site only | No | No |
 
-A city or country whose gyms are all closed keeps its page, with a sentence saying no gym
-is listed there now. That page is noindex and out of the sitemap.
+```
+not confirmed ── first climber report ──► reported ── promote ──► confirmed
+not confirmed ◄── undo ────────────────── reported
+not confirmed ── set ───────────────────────────────────────────► confirmed
+any state ── close ──► closed ── reopen ──► not confirmed
+```
+
+`set` also corrects the setup of a reported or confirmed gym; the gym is confirmed
+afterwards. A flag never moves a gym between states.
+
+A closed gym is invisible to every key but the service role's, so it is absent from the
+app. A city or country whose gyms are all closed keeps its page on the site, with a sentence
+saying no gym is listed there now. That page is noindex and out of the sitemap.
+
+## The database
+
+Migration `supabase/migrations/0019_gyms.sql`. Its header carries the reasoning; this is
+the contract.
+
+| Table | Holds | Client access |
+| --- | --- | --- |
+| `gyms` | One row per gym. | `anon` and `authenticated` may select rows that are not closed. No write. |
+| `gym_reports` | Append-only log of every accepted report: what was sent, `applied` (it became the gym's setup), `voided` (the owner undid it). | None. |
+| `gym_flags` | One row per flag: the setup listed at that moment, the suggested setup, the note, `resolved`. | None. |
+| `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
+
+Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
+deleted, so the record stays and the link goes. Row level security is on for all four
+tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
+service-role key; no policy or function reads an admin claim.
+
+Two `security definer` functions are the only way a client writes, and both are granted to
+`anon` as well as `authenticated`. They answer with one JSON object and raise nothing a
+client must tell apart.
+
+`report_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets)`:
+
+| `result` | Means |
+| --- | --- |
+| `applied` | The gym had no setup; it is reported with this one. Carries `state`, `layout_id`, `angle`, `hold_sets`. |
+| `already_known` | The gym had a setup; nothing changed. Carries the listed setup. A log row is written with `applied` false. |
+| `already_sent` | This device has reported this gym. |
+| `limit` | Over a limit, or reports are paused. |
+| `invalid` | An argument is missing or is not a board, angle or hold-set list the app supports. |
+| `unknown_gym` | No such gym, or it is closed. |
+
+`flag_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets, p_note)`, where
+everything after the device id is optional:
+
+| `result` | Means |
+| --- | --- |
+| `sent` | Stored, open. The gym is not changed. |
+| `already_sent` | This device has flagged this gym. |
+| `limit` | Over a limit, or flags are paused. |
+| `invalid` | As for a report. A suggested board needs its angle; hold sets without a board are refused. |
+| `unknown_gym` | No such gym, or it is closed. |
+| `no_setup` | The gym has no setup to flag. |
+
+The checks run in this order: arguments, paused, already sent, the limits, then the gym. Only
+`applied`, `already_known` and `sent` write a row.
+
+- **What is accepted.** Layout ids 2 to 7; angle 40 on every board and 25 on the four
+  full-size boards; a device id that is a UUID; at most 12 hold-set ids from 1 to 99. Hold
+  sets are stored sorted and without duplicates. A note has control characters removed, is
+  made one line and is cut to 280 characters. The board and angle pairs live in
+  `gym_setup_is_valid` and mirror `web/src/board/boards.ts`; a board or angle added to the
+  app needs a migration that replaces that function.
+- **First report wins.** One conditional update sets the setup only where the gym is
+  unconfirmed. A report never changes a gym that has a setup.
+- **Limits.** One device reports a given gym once and flags a given gym once. One device
+  sends at most 5 reports and 5 flags in 24 hours. All devices together send at most 200
+  reports and 200 flags in 24 hours. Reports and flags are counted apart.
+- **What counts.** Every row written in the last 24 hours: a report that was not applied
+  counts, and so does one the owner has voided, so an undo does not hand out a fresh
+  allowance. A refused call writes nothing and uses nothing. Voiding a report lets its
+  device report that gym again; resolving a flag does not let its device flag that gym
+  again.
+- **The device id** is a random UUID the app makes on first use and keeps in localStorage
+  under `gymReportsDeviceId`. It is not a secret and a determined sender can rotate it: the
+  all-devices limit, the pause switch and bulk undo are the backstop. When the id cannot be
+  kept (storage blocked or full) nothing is sent.
 
 ## Runbook
 
-Every change is the same four steps: edit `gym-data/gyms.json`, publish, test, ship.
+The scripts that touch the database need `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in
+the environment, the dry runs and the listings too: closed gyms, the logs and the switch
+are invisible to any other key. Every command that changes something is a dry run until
+`--apply` is added.
+
+### Change a gym's name, place or pin, or add a gym
+
+Edit `gym-data/gyms.json`, then:
 
 ```bash
-python3 scripts/publish_gym_data.py                               # writes both copies
+python3 scripts/sync_gyms.py push            # what the file would add or change in the table
+python3 scripts/sync_gyms.py push --apply
+python3 scripts/publish_gym_data.py          # writes the two copies
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, copies fresh
 (cd web && npm run test -- src/gyms)                               # board exists in the app
 ```
 
-Commit the list and both copies together and open a PR. **Merging ships the app copy**
-(`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the manual
-deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep the old
-data.
-
-- **Confirm a gym.** Set `"state": "confirmed"` and fill in `layoutId`, `angle` and
-  `boardName` exactly as the board is written in `web/src/board/boards.ts` (for example
-  `"layoutId": 3, "angle": 40, "boardName": "MoonBoard 2024"`). The web test rejects a
-  layout the app does not have, an angle that board does not offer, or a name that differs.
-- **Confirm many at once.** `python3 scripts/confirm_gyms.py SHEET.csv` reads a CSV with the
-  columns `id`, `CONFIRM?`, `board` and `angle`, and confirms every row marked `yes` (dry
-  run by default, `--apply` to write). The board is one of `2016`, `Masters 2017`,
-  `Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`. One bad row stops the whole load.
-- **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address` or
-  `website`. Leave `id` and the three slugs alone.
-- **Close a gym.** Set `"state": "closed"` and set `layoutId`, `angle` and `boardName` to
-  `null`. Never delete the line.
+- **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address`, `website` or
+  `led`. Leave `id` and the three slugs alone.
 - **Add a gym.** Append a line with the next unused id (one past the highest in the file,
-  closed gyms included) and slugs made from its names: lower case, ASCII, hyphens. The
-  address path must be unique. Validation rejects a duplicate id or path.
+  closed gyms included), slugs made from its names (lower case, ASCII, hyphens) and
+  `"state": "unconfirmed"` with no setup. The address path must be unique. Validation
+  rejects a duplicate id or path. The push inserts it; give it a setup afterwards with
+  `gym_admin.py set`.
+- **Never delete a line.** The push lists a gym that is in the table and not in the file
+  and leaves it alone.
 
-Messages arrive at the site's contact address from the "Tell us" link on every gym page.
-The subject starts with the gym's id, which is how to find its line.
+A push inserts a missing gym with the file's state and setup, and for a gym the table has
+updates only the file-owned fields that differ. A gym whose state or setup differs between
+the file and the table is listed as "not pushed, use gym_admin.py".
+
+### Add photos of a gym
+
+Photos are kept by hand and shown by the content site only. They are not in
+`gym-data/gyms.json`, the database or the app, so no script or deploy other than the site's
+is involved.
+
+1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
+   take one from a gym's website, a map service or social media. Leave out photos in which
+   a person can be recognised unless they have agreed.
+2. Save it at `site/public/gym-photos/{gym id}/{name}.jpg` (`.jpeg`, `.png`, `.webp` and
+   `.avif` also work), about 2000 pixels on its long side at most.
+3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
+   photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
+   `credit`. The first photo leads the strip.
+4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
+   file or an empty `alt`), commit and deploy the site.
+
+To take a photo down, remove its entry and its file, and deploy.
+
+### Change a gym's state or setup
+
+```bash
+python3 scripts/gym_admin.py flags                    # open flags by gym, and the 24-hour use of the limits
+python3 scripts/gym_admin.py reports [--limit N]      # recent reports with their device ids, and the same use
+python3 scripts/gym_admin.py promote GYM              # reported -> confirmed, with the reported setup
+python3 scripts/gym_admin.py set GYM --board 2024 --angle 40 [--hold-sets 5,6,7]
+python3 scripts/gym_admin.py undo GYM                 # reported -> not confirmed
+python3 scripts/gym_admin.py close GYM
+python3 scripts/gym_admin.py reopen GYM               # closed -> not confirmed
+python3 scripts/gym_admin.py resolve GYM              # mark the gym's open flags as dealt with
+```
+
+`GYM` is an id such as `gym-0042`. `--board` is one of `2016`, `Masters 2017`,
+`Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`.
+
+- **`promote`** is refused for a gym with no report; use `set`.
+- **`set`** confirms the gym with the given board and angle, whatever it was before, except
+  closed. `--hold-sets` takes the board's hold-set ids or `unknown`; left out, the hold sets
+  are kept when the board stays the same and become not known when it changes.
+- **`undo`** clears the setup and the report time and marks the gym's report log rows
+  voided, so any device can report it again. After the gym is cleared it reads the log once
+  more and voids a report that lost to the undone one in the meantime; a new report of the
+  cleared gym, and the reports that lose to that one, stay. It is refused for a confirmed
+  gym: correct that with `set`, or `close` it.
+- **`close`** clears the setup. **`reopen`** also voids the gym's report log rows.
+- **`resolve`** changes no gym: act on a flag with `promote`, `set`, `undo` or `close`
+  first.
+- **Confirm many at once.** `python3 scripts/confirm_gyms.py SHEET.csv` reads a CSV with
+  the columns `id`, `CONFIRM?`, `board` and `angle`, and does what `set` does for every row
+  marked `yes`. One bad row stops the whole load; a closed gym marked `yes` is a bad row.
+
+A change to a gym is written only if the gym is still as the script read it. A report that
+lands in between is not overwritten: the script names the gym, and the command is run again.
+
+### Refresh the file and the site
+
+The app shows a change in the table on its next load of the list. The site and the app's
+static fallback show it only after this, at whatever rhythm suits:
+
+```bash
+python3 scripts/sync_gyms.py pull            # which states and setups the table would overwrite in the file
+python3 scripts/sync_gyms.py pull --apply
+python3 scripts/publish_gym_data.py
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+(cd web && npm run test -- src/gyms)
+```
+
+Commit the list and the copies together and open a PR. **Merging ships the app's static
+copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the
+manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep
+the old data.
+
+A pull stops and writes nothing when the table has a gym the file lacks, or a row the app
+could not show (an unknown layout id, an angle the board lacks). A gym in the file that the
+table lacks is listed and left as it is: push first.
+
+### Emergency: junk reports
+
+```bash
+python3 scripts/gym_admin.py pause --apply                    # refuse reports and flags; --reports or --flags for one
+python3 scripts/gym_admin.py reports --limit 200              # what came in, with device ids
+python3 scripts/gym_admin.py undo --since 3h --apply          # every report since then
+python3 scripts/gym_admin.py undo --device DEVICE-ID --apply  # every report from one device
+python3 scripts/gym_admin.py resume --apply
+```
+
+- While paused, the functions answer `limit`. A pause holds for calls that start after it.
+- `--since` takes a date or a date and time, read as UTC unless it carries an offset
+  (`2026-12-14`, `2026-12-14T09:30`), or a span back from now (`90m`, `3h`, `2d`). `--since`
+  and `--device` combine.
+- Bulk undo takes every gym that is still reported and whose applied report matches, and
+  undoes it as `undo GYM` does. A gym promoted or set since is left alone. Run it without
+  `--apply` first to see the list.
+- A gym is undone only when the matching report is its newest applied one that is not
+  voided. An older matching row is a leftover of an undo that stopped halfway, and the gym
+  has been reported again since: that row alone is voided, the gym keeps its setup, and the
+  output lists it under "Reported again since".
+- Undone reports still count toward the 24-hour limits.
+- Without the script, the pause is one statement, run as the service role or in the
+  Supabase SQL Editor:
+
+  ```sql
+  update public.gym_report_settings set reports_open = false, flags_open = false;
+  ```
+
+  Setting both to `true` resumes.
+
+Reported gym pages are not indexed, so a burst does not reach search engines.
+
+### The signed-out smoke test
+
+Run it with the PUBLIC (anon) key after the migration is applied to the hosted project and
+before the app that calls the functions ships. It is the one check of the path through the
+hosted API; the migration test proves the rest on a throwaway Postgres.
+
+```bash
+H=(-H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" -H "Content-Type: application/json")
+DEVICE=00000000-0000-4000-8000-000000000001
+
+# 1. Reading gyms works: a JSON list (empty before the seed).
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state&limit=3"
+
+# 1b. A page past the end answers 200 with an empty list, not an error: the app pages until
+#     an empty page. The offset is the number of gyms in the file, so it is past the end
+#     before the seed and after it. Prints [] and then 200.
+N=$(python3 -c "import json; print(len(json.load(open('gym-data/gyms.json'))))")
+curl -s -w '\n%{http_code}\n' "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id&order=id&offset=$N"
+
+# 2. Reading the logs and the settings row is refused: each answers an error object
+#    with "code":"42501" (permission denied), not a list.
+for t in gym_reports gym_flags gym_report_settings; do
+  curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/$t?select=*&limit=1"; echo
+done
+
+# 3. A board that does not exist (layout 1): both answer {"result":"invalid"}.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-0001\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":1,\"p_angle\":40}"; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/flag_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-0001\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":1,\"p_angle\":40}"; echo
+
+# 4. A valid board with a gym id that does not exist: both answer {"result":"unknown_gym"}.
+#    This runs every check and both locks, which "invalid" (the first check) does not.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-none\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/flag_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-none\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+```
+
+Then, with the service-role key, check that nothing was written:
+
+```bash
+python3 scripts/gym_admin.py reports     # "No reports yet." and "0 of 200 reports, 0 of 200 flags"
+python3 scripts/gym_admin.py flags       # "No open flags."
+```
+
+Never send a valid board with a real gym id as a test: after the seed that is a real report.
+If a function call answers "not found" right after the migration, the API has not picked up
+the new functions yet; run `notify pgrst, 'reload schema';` in the SQL Editor and try again.
+
+### Rollout
+
+Merging ships the app at once, and the database and the site are changed by hand, so steps
+1 to 3 come before step 4.
+
+1. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`). It is
+   safe to run twice. Run the smoke test above.
+2. Seed the table: `python3 scripts/sync_gyms.py push --apply`. Check the result twice:
+   - A second `push` dry run: the file and the table hold the same number of gyms, with
+     nothing to insert, to update or "not pushed".
+   - The counts by state. In the SQL Editor (the public key cannot see closed gyms):
+
+     ```sql
+     select state, count(*) from public.gyms group by 1 order by 1;
+     ```
+
+     The rows must equal the file's, state for state, and so must their sum:
+
+     ```bash
+     python3 -c "import json, collections; c = collections.Counter(g['state'] for g in json.load(open('gym-data/gyms.json'))); print(sorted(c.items()), sum(c.values()))"
+     ```
+
+   Then run check 1b of the smoke test again, now against the seeded table.
+3. Deploy the site from the PR branch, so the privacy page that describes reports and
+   flags is live before the app can send one.
+4. Merge the PR. The production app starts reading the table and sending reports.
+5. From then on, the refresh above (pull, publish, commit, deploy the site).
+
+Merging before steps 1 to 3 breaks nothing in the app: with no table or an empty one the
+map shows the static file, and a report ends as "not sent". It would put the app ahead of
+the privacy page, which is why the order is fixed.
+
+Before the PR leaves draft, check `main` for another migration numbered `0019`. If one has
+landed, rename this migration, its test file (`tests/0019_gyms_rls.sql`) and its
+`run_case` line in `run_rls_test.sh` to the next free number.
+
+### Mail
+
+Messages arrive at the site's contact address from the "Tell us" link on every gym page
+and gym sheet. The subject starts with the gym's id, which is what the scripts take.
 
 ## Indexing and the two switches
 
@@ -112,8 +443,9 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 `gymSitemapPaths`, so a page and the sitemap cannot disagree.
 
 - **The rule.** The front page, and a country or city page that lists at least one gym, may
-  be indexed. A gym's own page may be indexed only once it is confirmed. Everything else is
-  `noindex, follow` and absent from the sitemap.
+  be indexed. A gym's own page may be indexed only once it is confirmed: a reported gym's
+  page stays out until the owner promotes it. Everything else is `noindex, follow` and
+  absent from the sitemap.
 - **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
   directory page, the front page included, becomes noindex and leaves the sitemap in that
   one deploy. Set it back to `true` and deploy to undo it.
@@ -126,26 +458,65 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 ## The pages
 
 `/gyms`, `/gyms/{country}`, `/gyms/{country}/{city}` and `/gyms/{country}/{city}/{gym}` are
-statically generated from the data file (`generateStaticParams`, `dynamicParams = false`),
-so an address that is not in the file is a 404.
+statically generated from the site copy (`generateStaticParams`, `dynamicParams = false`),
+so an address that is not in the file is a 404. They show the table's states and setups as
+of the last pull, publish and deploy.
 
-- A gym page has three renderings, one per state. An unconfirmed gym says nothing about
-  which board it has. The one board fact shown without our checking is "LED lights: yes,
-  according to the public list", on gyms whose `led` is `true`. No page suggests that a gym or Moon Climbing endorses Boardhang.
-- "Open this board" on a confirmed gym is the app's canonical board link,
+- A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
+  under its board box, as a strip to swipe through, each photo a link to the full file,
+  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
+  and a closed gym, shows none. A list of gyms shows no photos.
+- Under its map, a gym that is not closed has one "Get directions" button
+  (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
+  the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with
+  scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
+  Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
+  the same thing as a text link, "Directions".
+- A gym page has four renderings, one per state. A confirmed gym shows its board, angle
+  and, when known, its hold sets. A reported gym shows the same with "Reported by a
+  climber. We have not checked it ourselves yet." An unconfirmed gym says nothing about
+  which board it has. The one board fact shown without our checking or a climber's word is
+  "LED lights: yes, according to the public list", on gyms whose `led` is `true`; a list
+  row shows it as an "LED" badge, without the source. No page suggests that a gym or Moon
+  Climbing endorses Boardhang.
+- Lists and counts treat reported and confirmed alike as "board known": a
+  filled pin, the board and angle in the list row (with "Reported by a climber" on a
+  reported one) and "board known for N" counts. A list puts the gyms with a known board
+  first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
+  app's map: a city or country page is indexable only when it lists a gym, and most have
+  none with a known board yet.
+- A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
+  whole card is the link to the gym's page. Under the name it says the board and angle, or
+  "Board not known yet" inside a dashed border, and has two links of its own: "Open board"
+  (the gym page's "Open this board") or, for an unconfirmed gym, "Add its board" (the
+  add-board flow with the gym chosen), and "Directions".
+- The front page lists every country as a plain link with its number of gyms, grouped by
+  continent and largest first, so the page stays short and every country page is one link
+  from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
+  not name is shown under "Elsewhere", and `continents.test.ts` fails until it is added.
+- Links into the app follow what the app shows. A gym with a known board links to itself
+  on the app's map, and a city or country to the region of its gyms with a known board
+  (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
+  gym chosen (`/boards/add?gym={id}`), under "Do you climb here?" on its page and as "Add
+  its board" in its list row. All of them wait for `APP_MAP_LIVE`.
+- "Open this board" on a reported or confirmed gym is the app's canonical board link,
   `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
   [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the
   default of every board in the app's registry; `web/src/gyms/gymData.test.ts` fails if
   that changes, because `DEFAULT_BOARD_ANGLE` in `site/lib/gyms.ts` would then be wrong.
 - The "Tell us" link is a `mailto:` to the contact address with the gym's id and name as
-  the subject. The address is also shown as text, for a device with no mail app.
+  the subject. The address is also shown as text, for a device with no mail app. The site
+  has no report or flag form: those are in the app.
 - Every page credits OpenStreetMap for place names.
 
 ### The map
 
-Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for
-confirmed, hollow for not confirmed. It is an enhancement: the list beside it carries the
-same facts, and with scripting off or the tile host unreachable the page reads the same.
+Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for a
+gym whose board is known, hollow for not confirmed. The map has no legend, and a list row
+has no dot: the row says the board in words, and has a dashed border when it is not known.
+The map is an enhancement: the list beside
+it carries the same facts, and with scripting off or the tile host unreachable the page
+reads the same.
 
 - MapLibre GL, a pinned dependency, with OpenFreeMap vector tiles (no key, no service
   guarantee). The style URLs are two constants in `site/components/gym-map-canvas.ts`.
@@ -162,41 +533,133 @@ same facts, and with scripting off or the tile host unreachable the page reads t
 
 `/boards/find` in the PWA (`web/src/gyms/`), opened from the "Find a gym" row in the boards
 drawer and from a link on the first-run page. It works with no board added and signed out.
-How it sits in the app's navigation (the sheet in the URL, Back, links in) is in
+How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
 [navigation-and-ui-flows.md](navigation-and-ui-flows.md#web-pwa-routing).
 
-- **The list** is fetched from `/gyms.json` when the page opens (`gymsStore.ts`), not
-  bundled. The service worker serves it stale-while-revalidate (`web/vite.config.ts`), so
-  the page works offline after one visit, and a newly confirmed gym shows up on the second
-  open after a deploy without an app update. The app host answers an unknown path with the
-  app's HTML, so a response that is not a JSON list of gyms counts as a failed load, with a
-  retry button.
-- **The cards** are the 20 gyms nearest the middle of the map, re-sorted each time the map
-  stops moving (not while a finger is on the strip). A search matches gym name, city and
-  country without case or accents; it shows every match, narrows the pins and fits the map
-  to them. The cards are the keyboard and screen-reader route to every gym, because the
-  pins are canvas.
-- **Filters** sit under the search box: "LED lights" (the list's `led` flag) and one per
-  board that at least one gym is confirmed to have, with its count. A board filter leaves
-  only confirmed gyms, since an unconfirmed gym has no known board. Filters narrow the pins
-  and the cards and combine with each other and with the search.
+- **The list is read in three steps** (`gymsStore.ts`): live from the `gyms` table, else
+  the last good live list kept on the device (localStorage `gymsLastGood`), else the static
+  file `/gyms.json`. The saved copy, or the static file when there is none, is shown at
+  once, and the live list replaces it when it arrives. So a climber's report shows on the
+  next load of the list, with no app update and no deploy. The live read is paged, 1,000
+  rows at a time in id order, because the API caps a response at 1,000 rows.
+- **Time limits.** The live read gives up after 15 seconds and the static file after 10. The
+  store does not retry a failed read itself: the Supabase client already retries a read
+  three times. A report or flag call gives up after 15 seconds and counts as not sent.
+- **The half-count rule.** A live read is good only when it returns at least one gym and at
+  least half as many gyms as the list on show. Anything less is a failed read: it is neither
+  shown nor saved. A missing table, an empty or half-seeded one, no Supabase configuration
+  and no connection all end at a working map.
+- **The static file** is served stale-while-revalidate by the service worker
+  (`web/vite.config.ts`), so the page works offline after one visit. The app host answers an
+  unknown path with the app's HTML, so a response that is not a JSON list of gyms counts as
+  a failed load. With no list from any of the three steps the page shows a retry button.
+- A row whose board this version of the app lacks is shown as a gym with no known setup. A
+  hold-set id the board lacks is left out.
+- **Only gyms with a known board are on the page.** A gym with no setup, reported or
+  confirmed, has no pin and no card, and search and "Near me" do not find it. It stays in
+  the list for the add-board flow's gym picker, and a link with its id (`?gym=`) still
+  opens its sheet.
+- **The cards** are the gyms on the part of the map in view, nearest first: from the
+  user's position after "Near me", else from the middle of the map. They follow every move
+  of the map. With no gym in view the strip says so and offers "Go to the nearest". A
+  search matches gym name, city and country without case or accents; it shows every match,
+  wherever the map is, narrows the pins and fits the map to them. With no map the cards
+  are every gym, as a plain list. The cards are the keyboard and screen-reader route to
+  the gyms, because the pins are canvas. A reported gym's card says "Reported by a
+  climber" under its board.
+- **Scrolling the cards marks a pin.** When the user scrolls the strip and it comes to
+  rest, the card in the middle is marked, with its pin. The map moves only if it must: to
+  a gym outside the view, or closer in, just far enough, when the pin is inside a cluster.
+  Such a move does not change the cards. A pin the user picks stays marked after its sheet
+  closes.
+- **Filters** sit under the search box: one per board that at least one gym has
+  ("MoonBoard 2019", without "Masters"). Each shows how many gyms in view (or in the
+  search) have that board, 0 included, and keeps its place. They narrow the pins and the
+  cards and combine with each other and with the search.
 - **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
-  clustered GeoJSON source, hollow and filled circle layers, a ring on the selected gym. The
-  style follows the app theme. `mapLibre.ts` is the only import of the library and it is
-  dynamic. The build names its chunk, stylesheet and worker `maplibre-gl-*`; those are kept
-  out of the service worker's precache (`globIgnores`) and nothing caches them at runtime.
-  Tiles are never cached either: the tile host's terms forbid it.
+  clustered GeoJSON source, a filled circle for a gym with a setup (the hollow layer for
+  one without is unused on this page), a ring on the selected gym. The user's position is an orange dot in a halo. The style follows the app theme. `mapLibre.ts` is the
+  only import of the library and it is dynamic. The build names its chunk, stylesheet and
+  worker `maplibre-gl-*`; those are kept out of the service worker's precache
+  (`globIgnores`) and nothing caches them at runtime. Tiles are never cached either: the
+  tile host's terms forbid it.
 - **No connection, or the map cannot load:** the page says "The map needs a connection",
   the map area goes away and the cards become a plain list. Search still works.
-- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, its state, the board and
-  "Open this board" when confirmed, the list's LED line when `led` is `true`, the "Tell us" mail link with the address as text, and
-  the website when there is one. "Open this board" behaves like any board link
-  (`gymLinks.ts`).
+- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, and the website when
+  there is one. A gym with a setup also shows a box with the board's picture, name, angle,
+  known hold sets, a badge for the list's `led` flag ("LED lights" for `true`, "No LED
+  lights listed" for `false`, nothing for unknown) and "Reported by a climber" when it is
+  one; then "Open this board" (which behaves like any board link, `gymLinks.ts`) and the
+  link "Something not right? Tell us", which opens the flag sheet. A gym without a setup,
+  reachable only by a link, shows the "Not confirmed" note, "I climb here" and the "Tell
+  us" mail link with the address as text.
 - **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
   success it centres the map, shows a dot and puts distances on the cards; when the nearest
   gym is more than about 200 km away it shows the user and that gym together. Denied,
   unavailable, timed out and unsupported each get one plain message on the page. The
   position is not stored and not sent anywhere.
+
+## Reporting and flagging from the app
+
+`web/src/gyms/gymReports.ts` owns the device id, the two calls, the rule for when two
+setups match and the messages. Its functions never throw: a network error, a missing
+client, an unexpected answer and `unknown_gym` all end as "unavailable".
+
+- **Where sending is on.** Only on the production host, `www.boardhang.app`. A preview or a
+  local build sends nothing, because previews talk to the production database. A developer
+  switches it on for one browser with `localStorage.setItem('gymReportsDev', '1')`.
+- **What a request carries.** The gym id, the device id, a board, an angle, hold sets and,
+  for a flag, a note. The account id is taken from the session by the database when the
+  caller is signed in. A request never carries a position, and no step asks for one.
+- **Hold sets** are sent only when the climber changed the hold-set selection on the setup
+  page: the board's filterable hold-set ids in the selection, sorted. An untouched
+  selection is sent as not known.
+- **When two setups match.** The same board and angle, and hold sets that do not
+  contradict: they are compared as sets, and only when both sides know them.
+- **The gym step of the add flow** (`AddBoardSetup.tsx`, `GymPicker.tsx`). Step 2 has an
+  optional row, "Is this board at a gym?", that opens a search over the gym list, as a list
+  or on a map of every gym (a tapped pin shows a card with "Choose"; no position is asked
+  for, and the map loads only when that view is opened). Only a gym on the list can be
+  chosen. The row is hidden when the list cannot be loaded. On "Add
+  board" the board is added on the device first, exactly as with no gym chosen, and then,
+  without being waited for:
+  - a gym with no listed setup gets a report of the climber's setup;
+  - a gym whose listed setup matches gets nothing;
+  - a gym whose listed setup differs gets nothing, unless the climber ticked "Tell Boardhang
+    this gym's listed setup is wrong" (off by default). Then a flag is sent with the
+    climber's setup as the suggestion. If the server answers `no_setup`, because the
+    device's list was old, the same setup is sent as a report instead.
+- **"I climb here"** on the sheet of a gym with no setup opens the add flow with that gym
+  chosen. The tap sends nothing. A board the climber has already added opens its edit page,
+  and nothing is reported from there.
+- **"Something not right? Tell us"** on the sheet of a gym with a setup opens the flag sheet
+  (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three answers, and
+  each answer shows only what it needs, with "Back" to the question:
+  - **The board or the angle is wrong:** the boards as pictures to tap, the listed one
+    marked, and the angle under them. The listed board starts chosen when it has more than
+    one angle. A chosen board needs an angle before "Send" is enabled; a board with one
+    angle takes it. The listed board at the listed angle cannot be sent.
+  - **The board is gone or the gym is closed:** a note that starts "Board gone or gym
+    closed. ". A flag has no reason field, so this text is how the owner tells such a flag
+    apart; the climber can edit it.
+  - **Something else:** a note.
+
+  A note is at most 280 characters and optional beside a board. A flag with neither a board
+  nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
+  "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
+  keeps it open.
+- **The server's answer is the truth.** After `applied` and after `already_known` the gym
+  is updated in the loaded list and in the saved copy, so the map is right without a
+  reload. A live read that was already under way when the answer came does not undo it:
+  the store lays such setups over every list it shows until a read that started later
+  completes.
+- **Messages after adding a board.** Applied: a thank-you that other climbers can now find
+  the board at the gym. Already known: what the gym is listed with. Both carry a "See it"
+  button that opens the gym on the map (the app shell hands `gymReports.ts` the way in with
+  `setOpenGymOnMap`). A stored flag: "Thanks. We'll check {gym}." Anything that was not
+  sent (the limit, no connection, sending off, already sent, invalid) says nothing: the
+  board was added, and a message offers no retry. They are raised from `gymReports.ts`,
+  because the add flow has moved on to the catalog by then.
 
 ## The import (already run)
 

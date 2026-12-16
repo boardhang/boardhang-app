@@ -1,16 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useHistoryBackClose } from '../beta/useHistoryBackClose'
 import { addBoard, getAngle, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { markAngleEdited, resetAngleEdited } from '../boards/angleEdited'
 import type { Gym } from './gymsStore'
 
-const h = vi.hoisted(() => ({ navigate: vi.fn() }))
+const h = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  flag: vi.fn(async (): Promise<{ result: string }> => ({ result: 'sent' })),
+}))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
 }))
+vi.mock('./gymReports', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  flagGymSetup: h.flag,
+}))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
+}))
 
+import { toast } from 'sonner'
+import { resetFlaggedGyms } from './gymReports'
 import { GymSheet } from './GymSheet'
 
 const UNCONFIRMED: Gym = { id: 'gym-0007', name: 'Rock & Klätter', city: 'Umeå', country: 'Sweden', lat: 63.8, lng: 20.3 }
@@ -27,13 +41,67 @@ const AT_25: Gym = {
   boardName: 'MoonBoard 2024',
 }
 const AT_40: Gym = { ...AT_25, id: 'gym-0005', name: 'The School Room', angle: 40, website: undefined }
+const REPORTED: Gym = { ...AT_25, id: 'gym-0006', name: 'Klatreverket', state: 'reported', website: undefined }
 
 beforeEach(() => {
   h.navigate.mockClear()
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
   resetAngleEdited()
+  resetFlaggedGyms()
+  h.flag.mockReset()
+  h.flag.mockResolvedValue({ result: 'sent' })
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.info).mockClear()
+  // history.back() is mocked: jsdom's real traversal is async and would fire stray
+  // popstates into later tests (see useHistoryBackClose.test.ts).
+  vi.spyOn(window.history, 'back').mockImplementation(() => {})
 })
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.history.replaceState({}, '')
+})
+
+// The flag sheet opens on a question; each answer is a step with its own title.
+const FLAG_TITLE = 'What is wrong?'
+const FLAG_TITLES = /^(What is wrong\?|Which board does it have\?|The board is gone or the gym is closed|Something else)$/
+const WRONG_BOARD = 'The board or the angle is wrong'
+const SOMETHING_ELSE = 'Something else'
+const FLAG_ACTION = 'Something not right? Tell us'
+const FLAG_SENT = 'Thanks, sent'
+const flagAction = () => screen.getByRole('button', { name: FLAG_ACTION, hidden: true })
+/** The hold sets drawn on the board's picture, by id. */
+const drawnHoldSets = () => [...document.querySelectorAll('[data-holdset]')].map((el) => Number(el.getAttribute('data-holdset')))
+const flagDialog = () => screen.queryByRole('dialog', { name: FLAG_TITLES })
+const gymDialog = (name: string) => screen.queryByRole('dialog', { name, hidden: true })
+
+const FLAG_NOTE = 'The lights are out'
+
+/** Open the flag sheet and answer its question, which shows the step with "Send". Under
+ *  "Something else" a note is written too: a flag that says nothing cannot be sent. */
+async function openFlagSheet(answer = SOMETHING_ELSE) {
+  fireEvent.click(await screen.findByRole('button', { name: FLAG_ACTION }))
+  const sheet = await screen.findByRole('dialog', { name: FLAG_TITLE })
+  fireEvent.click(screen.getByRole('button', { name: answer }))
+  await screen.findByRole('button', { name: 'Send' })
+  if (answer === SOMETHING_ELSE) fireEvent.change(screen.getByRole('textbox'), { target: { value: FLAG_NOTE } })
+  return sheet
+}
+
+/** Go back one history entry, as the browser would: the entry under the top one lacks `key`. */
+function back(key: string) {
+  act(() => {
+    window.history.replaceState({ ...window.history.state, [key]: undefined }, '')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+}
+
+/** The gym sheet over a page that holds it in one history entry, as the map page does. */
+function Page({ gym }: { gym: Gym }) {
+  const [open, setOpen] = useState(true)
+  useHistoryBackClose(open, () => setOpen(false), 'gymSheet')
+  return <GymSheet gym={open ? gym : null} onClose={() => setOpen(false)} />
+}
 
 const target = () => h.navigate.mock.calls.at(-1)![0] as { to: string; params: unknown; search: { angle: number } }
 
@@ -56,12 +124,47 @@ describe('GymSheet', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
-  it('passes on the list’s LED flag only when it says yes', async () => {
+  it('passes on the list’s LED flag in the board box: yes, no as "not listed", and nothing when not known', async () => {
+    const yes = render(<GymSheet gym={{ ...AT_25, led: true }} onClose={() => {}} />)
+    const lit = await screen.findByRole('dialog')
+    expect(lit).toHaveTextContent('LED lights')
+    expect(lit).not.toHaveTextContent('No LED lights listed')
+    expect(lit).not.toHaveTextContent('according to the public list')
+    yes.unmount()
+    const no = render(<GymSheet gym={{ ...AT_25, led: false }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('No LED lights listed')
+    no.unmount()
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
+  })
+
+  it('says nothing about LED for a gym with no board, whatever the list says', async () => {
     const { unmount } = render(<GymSheet gym={{ ...UNCONFIRMED, led: true }} onClose={() => {}} />)
-    expect(await screen.findByRole('dialog')).toHaveTextContent('LED lights: yes, according to the public list.')
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
     unmount()
     render(<GymSheet gym={{ ...UNCONFIRMED, led: false }} onClose={() => {}} />)
-    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED lights')
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('LED')
+  })
+
+  it('pictures the board with all its hold sets, or only the gym’s when they are known', async () => {
+    const all = boardByLayoutId(3)!.holdSets.map((s) => s.id).sort((a, b) => a - b)
+    const unknown = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets().sort((a, b) => a - b)).toEqual(all)
+    unknown.unmount()
+    const known = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7] }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets().sort((a, b) => a - b)).toEqual([5, 7])
+    expect(all.length).toBeGreaterThan(2)
+    known.unmount()
+    // No picture without a board: an unconfirmed gym, or a board the app does not have.
+    const none = render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Rock & Klätter' })
+    expect(drawnHoldSets()).toEqual([])
+    none.unmount()
+    render(<GymSheet gym={{ ...AT_25, layoutId: 99 }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(drawnHoldSets()).toEqual([])
   })
 
   it('writes a mail draft that carries the gym id and survives an & in the name', async () => {
@@ -75,17 +178,50 @@ describe('GymSheet', () => {
     expect(query.get('body')).toContain('Gym: Rock & Klätter, Umeå, Sweden (gym-0007)')
   })
 
-  it('shows a confirmed gym with its board, the correction link and its website', async () => {
+  it('shows a confirmed gym with its board, the correction action and its website, and no email line', async () => {
     render(<GymSheet gym={AT_25} onClose={() => {}} />)
     const sheet = await screen.findByRole('dialog', { name: 'Karbin' })
     expect(sheet).toHaveTextContent('MoonBoard 2024')
     expect(sheet).toHaveTextContent('Set at 25°')
     expect(sheet).not.toHaveTextContent('Not confirmed')
-    expect(screen.getByRole('link', { name: 'Something wrong? Tell us' })).toBeInTheDocument()
+    expect(sheet).not.toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Hold sets')
+    expect(flagAction()).toBeEnabled()
     expect(screen.getByRole('link', { name: 'example.com/karbin' })).toHaveAttribute(
       'href',
       'https://www.example.com/karbin/',
     )
+    // The flag action stands in for the email line: the website is the only link.
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(sheet).not.toHaveTextContent('or write to')
+  })
+
+  it('shows a reported gym with its board, "Reported by a climber" and the correction action', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    const sheet = await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(sheet).toHaveTextContent('MoonBoard 2024')
+    expect(sheet).toHaveTextContent('Set at 25°')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Not confirmed')
+    expect(flagAction()).toBeEnabled()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(sheet).not.toHaveTextContent('or write to')
+  })
+
+  it('opens a reported gym’s board like a confirmed one', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open this board' }))
+    expect(target()).toMatchObject({ to: '/board/$layoutId/catalog', params: { layoutId: '3' } })
+    expect(target().search.angle).toBe(25)
+  })
+
+  it('names the hold sets when they are known, reported or confirmed, and leaves out an id the board lacks', async () => {
+    const { unmount } = render(<GymSheet gym={{ ...AT_25, holdSets: [5, 7, 17] }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Hold Set D, Hold Set F')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Hold Set A')
+    unmount()
+    render(<GymSheet gym={{ ...REPORTED, holdSets: [8] }} onClose={() => {}} />)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Hold sets: Wooden Holds')
   })
 
   it('opens the board at a non-default angle with that angle', async () => {
@@ -124,6 +260,141 @@ describe('GymSheet', () => {
     render(<GymSheet gym={{ ...AT_25, layoutId: 99 }} onClose={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Open this board' }))
     expect(h.navigate).not.toHaveBeenCalled()
+  })
+
+  it('"I climb here" on an unconfirmed gym starts the add-board flow with that gym chosen', async () => {
+    render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'I climb here' }))
+    expect(h.navigate).toHaveBeenCalledTimes(1)
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add', search: { gym: 'gym-0007' } })
+    expect(localStorage.length).toBe(0) // the tap itself sends and saves nothing
+  })
+
+  it('has no "I climb here" for a reported or a confirmed gym', async () => {
+    const { unmount } = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+    unmount()
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(screen.queryByRole('button', { name: 'I climb here' })).toBeNull()
+  })
+
+  it('has "Something not right? Tell us" under "Open this board" on a reported and a confirmed gym, and not on an unconfirmed one', async () => {
+    const { unmount } = render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Klatreverket' })
+    expect(flagAction()).toBeEnabled()
+    unmount()
+    const confirmed = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(flagAction()).toBeEnabled()
+    const openBoard = screen.getByRole('button', { name: 'Open this board' })
+    expect(openBoard.compareDocumentPosition(flagAction()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    confirmed.unmount()
+    render(<GymSheet gym={UNCONFIRMED} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Rock & Klätter' })
+    expect(screen.queryByRole('button', { name: FLAG_ACTION })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Tell us/ })).toBeNull()
+  })
+
+  it('opens the flag sheet over the gym sheet and sends nothing until "Send"', async () => {
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    const flag = await openFlagSheet()
+    expect(flag).toHaveTextContent('Listed now: MoonBoard 2024 at 25°')
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(h.flag).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(h.flag).toHaveBeenCalledTimes(1))
+    expect(h.flag).toHaveBeenCalledWith('gym-0002', { suggestion: { layoutId: null, angle: null }, note: FLAG_NOTE })
+  })
+
+  it.each([
+    ['sent', 'success', "Thanks. We'll check Karbin."],
+    ['already-sent', 'info', 'You have already told us about Karbin.'],
+  ] as const)('after %s the flag sheet closes, a message shows and the action reads "Thanks, sent"', async (result, kind, line) => {
+    h.flag.mockResolvedValue({ result })
+    const onClose = vi.fn()
+    render(<GymSheet gym={AT_25} onClose={onClose} />)
+    await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(toast[kind]).toHaveBeenCalledWith(line)
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    const sent = await screen.findByRole('button', { name: FLAG_SENT })
+    expect(sent).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: FLAG_ACTION })).toBeNull()
+    await waitFor(() => expect(sent).toHaveFocus())
+    fireEvent.click(sent)
+    expect(flagDialog()).toBeNull()
+    expect(h.flag).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reads "Thanks, sent" when the same gym is opened again, and not for another gym', async () => {
+    const { unmount } = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('button', { name: FLAG_SENT })
+    unmount()
+    const again = render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    expect(await screen.findByRole('button', { name: FLAG_SENT })).toHaveAttribute('aria-disabled', 'true')
+    again.rerender(<GymSheet gym={AT_40} onClose={() => {}} />)
+    expect(await screen.findByRole('button', { name: FLAG_ACTION })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: FLAG_SENT })).toBeNull()
+  })
+
+  it('leaves the flag sheet open and the action as it was when the limit is reached', async () => {
+    h.flag.mockResolvedValue({ result: 'limit' })
+    render(<GymSheet gym={AT_25} onClose={() => {}} />)
+    const flag = await openFlagSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(flag).toHaveTextContent('Not sent. Too many have been sent today. Try again tomorrow.'),
+    )
+    expect(flagDialog()).not.toBeNull()
+    fireEvent.keyDown(flag, { key: 'Escape' })
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(flagAction()).toBeEnabled()
+    expect(screen.queryByRole('button', { name: FLAG_SENT })).toBeNull()
+  })
+
+  it('does not change the gym’s shown setup after a flag that suggests another one', async () => {
+    render(<GymSheet gym={REPORTED} onClose={() => {}} />)
+    await openFlagSheet(WRONG_BOARD)
+    // A Mini has one angle, so choosing the board chooses it.
+    fireEvent.click(screen.getByRole('button', { name: 'Mini MoonBoard 2025' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(h.flag).toHaveBeenCalledWith('gym-0006', { suggestion: { layoutId: 7, angle: 40 }, note: '' })
+    const sheet = screen.getByRole('dialog', { name: 'Klatreverket' })
+    expect(sheet).toHaveTextContent('MoonBoard 2024')
+    expect(sheet).toHaveTextContent('Set at 25°')
+    expect(sheet).toHaveTextContent('Reported by a climber')
+    expect(sheet).not.toHaveTextContent('Mini MoonBoard 2025')
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('Escape in the flag sheet closes it and leaves the gym sheet open', async () => {
+    const onClose = vi.fn()
+    render(<GymSheet gym={AT_25} onClose={onClose} />)
+    const flag = await openFlagSheet()
+    fireEvent.keyDown(flag, { key: 'Escape' })
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+    expect(gymDialog('Karbin')).not.toBeNull()
+    await waitFor(() => expect(flagAction()).toHaveFocus())
+  })
+
+  it('Back closes the flag sheet and leaves the gym sheet open; a second Back closes the gym sheet', async () => {
+    render(<Page gym={AT_25} />)
+    await openFlagSheet()
+    expect(window.history.state).toMatchObject({ gymSheet: true, gymFlag: true })
+    back('gymFlag')
+    await waitFor(() => expect(flagDialog()).toBeNull())
+    expect(gymDialog('Karbin')).not.toBeNull()
+    expect(flagAction()).toBeEnabled()
+    back('gymSheet')
+    await waitFor(() => expect(gymDialog('Karbin')).toBeNull())
   })
 
   it('asks to close when the sheet is dismissed', async () => {

@@ -1,8 +1,11 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
+import { GymDirections } from '@/components/gym-directions'
+import { GymGallery } from '@/components/gym-gallery'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapGymUrl, boardUrl, directory, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import { appAddBoardUrl, appMapGymUrl, boardUrl, directionsUrls, directory, holdSetLine, tellUsHref, tellUsLabel, type Gym } from '@/lib/gyms'
+import { photosFor } from '@/lib/gym-photos'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
 type Params = { country: string; city: string; gym: string }
@@ -18,6 +21,9 @@ function describe(gym: Gym): string {
   const place = `${gym.city}, ${gym.country}`
   if (gym.state === 'confirmed') {
     return `${gym.name} in ${place} has a ${gym.boardName} set at ${gym.angle}°. Open the board in Boardhang to browse its problems and light them.`
+  }
+  if (gym.state === 'reported') {
+    return `A climber reported that ${gym.name} in ${place} has a ${gym.boardName} set at ${gym.angle}°. Open the board in Boardhang to browse its problems and light them.`
   }
   if (gym.state === 'closed') return `${gym.name} in ${place} is closed, or its MoonBoard is gone.`
   return `${gym.name} in ${place} is on a public list of MoonBoard locations from May 2026. Nobody has confirmed which board it has.`
@@ -59,12 +65,21 @@ function LedLine({ gym }: { gym: Gym }) {
 
 function BoardBlock({ gym }: { gym: Gym }) {
   const board = boardUrl(gym)
-  if (gym.state === 'confirmed' && board) {
+  const addBoard = appAddBoardUrl(gym)
+  if ((gym.state === 'confirmed' || gym.state === 'reported') && board) {
+    const holdSets = holdSetLine(gym)
     return (
       <section className="mt-6 rounded-xl border border-[var(--border)] p-5">
         <p className="text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">Board</p>
         <p className="mt-1 text-xl font-semibold">{gym.boardName}</p>
         <p className="text-[var(--muted)]">Set at {gym.angle}°</p>
+        {holdSets && <p className="text-[var(--muted)]">Hold sets: {holdSets}</p>}
+        {gym.state === 'reported' && (
+          <p className="mt-3 text-sm">
+            <span className="font-medium">Reported by a climber.</span>{' '}
+            <span className="text-[var(--muted)]">We have not checked it ourselves yet.</span>
+          </p>
+        )}
         <p className="mt-4">
           <a href={board} className={primary}>
             Open this board in Boardhang
@@ -99,12 +114,27 @@ function BoardBlock({ gym }: { gym: Gym }) {
         board it has, or that it is still there.
       </p>
       <LedLine gym={gym} />
+      {addBoard ? (
+        <>
+          <p className="mt-4 font-medium">Do you climb here?</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Add its board in Boardhang and it shows here for other climbers. It takes a minute and
+            needs no account.
+          </p>
+          <p className="mt-4">
+            <a href={addBoard} className={primary}>
+              Add this gym’s board in Boardhang
+            </a>
+          </p>
+        </>
+      ) : (
+        <p className="mt-4">
+          <a href={APP_URL} className={primary}>
+            Open Boardhang
+          </a>
+        </p>
+      )}
       <TellUs gym={gym} />
-      <p className="mt-4">
-        <a href={APP_URL} className={primary}>
-          Open Boardhang
-        </a>
-      </p>
     </section>
   )
 }
@@ -132,8 +162,10 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
       </p>
 
       {!closed && <GymMap className="mt-6 h-64" pins={pinsFor([gym], false)} />}
+      {!closed && <GymDirections className="mt-3" gymName={gym.name} {...directionsUrls(gym)} />}
 
       <BoardBlock gym={gym} />
+      {!closed && <GymGallery className="mt-8" photos={photosFor(gym.id)} />}
 
       {(gym.address || gym.website) && (
         <dl className="mt-8 grid grid-cols-[6rem_1fr] gap-y-2 text-sm">

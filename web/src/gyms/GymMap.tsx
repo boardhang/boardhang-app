@@ -9,8 +9,8 @@
 
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { FilterSpecification, GeoJSONSource, Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
-import { boundsOf, type LatLng } from './gymSearch'
-import { isConfirmed, type Gym } from './gymsStore'
+import { areaHolds, boundsOf, type LatLng, type MapArea } from './gymSearch'
+import { hasSetup, type Gym } from './gymsStore'
 import { loadMapLibre, MAP_STYLE_DARK, MAP_STYLE_LIGHT, type MapLibreModule } from './mapLibre'
 
 export interface MapView {
@@ -18,8 +18,24 @@ export interface MapView {
   zoom: number
 }
 
+function areaOf(map: MapLibreMap): MapArea {
+  const c = map.getCenter()
+  const b = map.getBounds()
+  return {
+    center: { lat: c.lat, lng: c.lng },
+    west: b.getWest(),
+    south: b.getSouth(),
+    east: b.getEast(),
+    north: b.getNorth(),
+  }
+}
+
 export interface GymMapHandle {
   flyTo(at: LatLng, zoom: number): void
+  /** Bring a gym's pin into sight. A gym in view is not moved to; one outside is centred
+   *  at the zoom the map has. If its pin is inside a cluster, zoom in just far enough for
+   *  the pin to stand on its own. */
+  showGym(gym: Gym): void
   /** Show all of these points; a single point is centred at `maxZoom`. */
   fitTo(points: LatLng[], maxZoom: number): void
 }
@@ -35,8 +51,9 @@ interface Props {
   /** Where the map starts. Read once. */
   initialView: MapView
   onSelect: (id: string) => void
-  /** The map stopped moving. `byUser` is false for a move this component was asked to make. */
-  onMoveEnd: (center: LatLng, byUser: boolean) => void
+  /** The map stopped moving, and once when it first shows. `byUser` is false for a move
+   *  this component was asked to make. */
+  onMoveEnd?: (area: MapArea, byUser: boolean) => void
   onFailed: () => void
 }
 
@@ -45,6 +62,7 @@ const ME_SOURCE = 'me'
 // The theme's primary and background are CSS variables the canvas cannot read, so the
 // pins use the brand blue directly (brand/README.md), as the content site's map does.
 const BRAND = '#3b82f6'
+const ME_COLOR = '#f97316'
 const PIN_LAYERS = ['gym-pins-hollow', 'gym-pins-filled']
 
 /** What a GeoJSON source takes as data. */
@@ -60,7 +78,7 @@ function toFeatures(gyms: Gym[]): GeoData {
     features: gyms.map((gym) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [gym.lng, gym.lat] },
-      properties: { id: gym.id, confirmed: isConfirmed(gym) },
+      properties: { id: gym.id, setup: hasSetup(gym) },
     })),
   }
 }
@@ -110,12 +128,12 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
     },
     paint: { 'text-color': '#ffffff' },
   })
-  // Hollow first, filled second: a confirmed gym draws above an unconfirmed one.
+  // Hollow first, filled second: a gym with a known board draws above one without.
   map.addLayer({
     id: 'gym-pins-hollow',
     type: 'circle',
     source: SOURCE,
-    filter: ['all', ['!', ['has', 'point_count']], ['!', ['get', 'confirmed']]],
+    filter: ['all', ['!', ['has', 'point_count']], ['!', ['get', 'setup']]],
     paint: {
       'circle-color': '#ffffff',
       'circle-radius': 6,
@@ -127,7 +145,7 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
     id: 'gym-pins-filled',
     type: 'circle',
     source: SOURCE,
-    filter: ['all', ['!', ['has', 'point_count']], ['get', 'confirmed']],
+    filter: ['all', ['!', ['has', 'point_count']], ['get', 'setup']],
     paint: {
       'circle-color': BRAND,
       'circle-radius': 7,
@@ -147,15 +165,27 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
       'circle-stroke-width': 3,
     },
   })
+  // The user's own position: another colour than the gyms, in a soft halo, so it is not
+  // taken for a gym.
+  map.addLayer({
+    id: 'me-halo',
+    type: 'circle',
+    source: ME_SOURCE,
+    paint: {
+      'circle-color': ME_COLOR,
+      'circle-opacity': 0.22,
+      'circle-radius': 20,
+    },
+  })
   map.addLayer({
     id: 'me-dot',
     type: 'circle',
     source: ME_SOURCE,
     paint: {
-      'circle-color': '#0ea5e9',
-      'circle-radius': 7,
+      'circle-color': ME_COLOR,
+      'circle-radius': 6,
       'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 3,
+      'circle-stroke-width': 2.5,
     },
   })
 }
@@ -163,6 +193,49 @@ function draw(map: MapLibreMap, gyms: Gym[], selectedId: string | null, me: LatL
 /** The ring layer's filter. With no gym selected it matches an id no gym has. */
 function selectedFilter(selectedId: string | null): FilterSpecification {
   return ['all', ['!', ['has', 'point_count']], ['==', ['get', 'id'], selectedId ?? '']]
+}
+
+/**
+ * The zoom at which this gym's pin stops being part of a cluster, or null when it is not in
+ * one (or its cluster is not in the tiles loaded now).
+ */
+async function zoomToUncluster(map: MapLibreMap, gymId: string): Promise<number | null> {
+  const source = map.getSource(SOURCE) as GeoJSONSource | undefined
+  if (!source) return null
+  try {
+    const holds = async (clusterId: number) =>
+      (await source.getClusterLeaves(clusterId, Infinity, 0)).some((leaf) => leaf.properties?.id === gymId)
+    const seen = new Set<number>()
+    let clusterId: number | null = null
+    for (const feature of map.querySourceFeatures(SOURCE, { filter: ['has', 'point_count'] })) {
+      const id = feature.properties?.cluster_id as number | undefined
+      if (id === undefined || seen.has(id)) continue
+      seen.add(id)
+      if (await holds(id)) {
+        clusterId = id
+        break
+      }
+    }
+    if (clusterId === null) return null
+    // Walk down: the cluster may split into smaller clusters that still hold the gym.
+    for (;;) {
+      const zoom = await source.getClusterExpansionZoom(clusterId)
+      const children = await source.getClusterChildren(clusterId)
+      if (children.some((child) => child.properties?.id === gymId)) return zoom
+      let next: number | null = null
+      for (const child of children) {
+        const id = child.properties?.cluster_id as number | undefined
+        if (id !== undefined && (await holds(id))) {
+          next = id
+          break
+        }
+      }
+      if (next === null) return zoom
+      clusterId = next
+    }
+  } catch {
+    return null
+  }
 }
 
 export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMoveEnd, onFailed }: Props) {
@@ -173,6 +246,8 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
   const [failed, setFailed] = useState(false)
 
   // The latest props, for handlers and for redrawing after a style change.
+  // Which showGym call is the newest: an older one must not move the map after it.
+  const showTurn = useRef(0)
   const latest = useRef({ gyms, selectedId, me, onSelect, onMoveEnd, onFailed })
   latest.current = { gyms, selectedId, me, onSelect, onMoveEnd, onFailed }
   const firstView = useRef(initialView)
@@ -219,13 +294,15 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
           credit?.removeAttribute('open')
           setStyled((n) => n + 1)
         })
+        current.once('load', () => {
+          if (!dead) latest.current.onMoveEnd?.(areaOf(current), false)
+        })
         // The style did not load: no map. An error after that (one tile) leaves it up.
         current.on('error', () => {
           if (!everStyled) setTimeout(fail, 0)
         })
         current.on('moveend', (e) => {
-          const c = current.getCenter()
-          latest.current.onMoveEnd({ lat: c.lat, lng: c.lng }, 'originalEvent' in e && !!e.originalEvent)
+          latest.current.onMoveEnd?.(areaOf(current), 'originalEvent' in e && !!e.originalEvent)
         })
 
         const idOf = (feature: MapGeoJSONFeature | undefined) => String(feature?.properties?.id ?? '')
@@ -288,6 +365,28 @@ export function GymMap({ ref, gyms, selectedId, me, initialView, onSelect, onMov
   useImperativeHandle(ref, () => ({
     flyTo(at, zoom) {
       mapRef.current?.flyTo({ center: [at.lng, at.lat], zoom, duration: 700 })
+    },
+    showGym(gym) {
+      const map = mapRef.current
+      if (!map) return
+      const turn = ++showTurn.current
+      const center: [number, number] = [gym.lng, gym.lat]
+      const mine = () => turn === showTurn.current && mapRef.current === map
+      void zoomToUncluster(map, gym.id).then((zoom) => {
+        if (!mine()) return
+        const closer = zoom !== null && zoom > map.getZoom()
+        const inView = areaHolds(areaOf(map), gym)
+        if (closer || !inView) map.easeTo({ center, ...(closer ? { zoom } : {}), duration: 500 })
+        // The gym may have been outside the loaded tiles, so its cluster was not known:
+        // look once more where the map has come to rest.
+        if (zoom !== null) return
+        void map.once('idle').then(() => {
+          if (!mine()) return
+          void zoomToUncluster(map, gym.id).then((later) => {
+            if (mine() && later !== null && later > map.getZoom()) map.easeTo({ center, zoom: later, duration: 500 })
+          })
+        })
+      })
     },
     fitTo(points, maxZoom) {
       const map = mapRef.current

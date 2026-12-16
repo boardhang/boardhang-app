@@ -2,7 +2,7 @@
 """
 Copy the canonical gym list into the two apps that show it.
 
-    python3 scripts/publish_gym_data.py            # write both copies
+    python3 scripts/publish_gym_data.py            # write the copies
     python3 scripts/publish_gym_data.py --check    # exit 1 when a copy is stale
 
 WHY
@@ -10,8 +10,13 @@ WHY
 The content site's deploy uploads only site/ and the web app bundles only web/, so neither
 can read gym-data/ at build time. This writes a copy into each, and both are committed:
 
-    site/lib/gyms.generated.json   every gym, closed ones included (a closed gym keeps its page)
-    web/public/gyms.json           what the map needs; closed gyms left out; null fields dropped
+    site/lib/gyms.generated.json   every gym, closed ones included (a closed gym keeps its page),
+                                   plus `holdSetNames`: the site has no board registry
+    web/public/gyms.json           what the map needs; closed gyms left out; null fields dropped;
+                                   `state` only when it is "reported"
+
+It also writes gym-data/boards.generated.json, the board table of gym_lib as JSON. Nothing
+ships it: web/src/gyms/gymData.test.ts reads it to compare that table with the app's registry.
 
 Run it after every edit of gym-data/gyms.json. Nothing runs it automatically:
 scripts/tests/test_publish_gym_data.py fails when a committed copy is stale.
@@ -26,23 +31,45 @@ import gym_lib as lib  # noqa: E402
 SITE_COPY = os.path.join("site", "lib", "gyms.generated.json")
 WEB_COPY = os.path.join("web", "public", "gyms.json")
 
-# The app copy's keys, in order. A gym with a `layoutId` is a confirmed one.
-WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "layoutId", "angle", "boardName")
+BOARDS_COPY = os.path.join("gym-data", "boards.generated.json")
+
+# The app copy's keys, in order. A gym with a `layoutId` has a board: one a climber reported
+# when `state` is there, a confirmed one when it is not.
+WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "layoutId", "angle",
+            "boardName", "holdSets")
+
+
+def _checked(gyms):
+    """The gyms in id order, or InvalidGyms."""
+    lib.render_gyms(gyms)  # validates
+    return sorted(gyms, key=lib.id_number)
 
 
 def site_text(gyms):
-    return lib.render_gyms(gyms)
+    """Every record whole, plus the names of its hold sets in the order of `holdSets`."""
+    return lib.render_lines([
+        {**{k: g[k] for k in lib.GYM_KEYS}, "holdSetNames": lib.hold_set_names(g["layoutId"], g["holdSets"])}
+        for g in _checked(gyms)])
+
+
+def _web_record(g):
+    record = {k: g[k] for k in WEB_KEYS if g[k] is not None}
+    if record["state"] != lib.REPORTED:
+        del record["state"]
+    return record
 
 
 def web_text(gyms):
-    lib.render_gyms(gyms)  # validates
-    open_gyms = sorted((g for g in gyms if g["state"] != lib.CLOSED), key=lib.id_number)
-    return lib.render_lines([{k: g[k] for k in WEB_KEYS if g[k] is not None} for g in open_gyms])
+    return lib.render_lines([_web_record(g) for g in _checked(gyms) if g["state"] != lib.CLOSED])
+
+
+def boards_text():
+    return lib.render_lines(lib.boards_table())
 
 
 def build_outputs(gyms):
-    """Both copies as {path relative to the repo root: text}."""
-    return {SITE_COPY: site_text(gyms), WEB_COPY: web_text(gyms)}
+    """Every copy as {path relative to the repo root: text}."""
+    return {SITE_COPY: site_text(gyms), WEB_COPY: web_text(gyms), BOARDS_COPY: boards_text()}
 
 
 def stale_copies(outputs, root=lib.REPO_ROOT):
@@ -72,7 +99,7 @@ def main():
         stale = stale_copies(outputs)
         if stale:
             raise SystemExit("stale: " + ", ".join(stale) + "\nrun python3 scripts/publish_gym_data.py")
-        print("both copies are up to date")
+        print("every copy is up to date")
         return
     for rel, text in outputs.items():
         lib.write_text_atomic(os.path.join(lib.REPO_ROOT, rel), text)

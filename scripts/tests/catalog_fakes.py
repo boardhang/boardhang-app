@@ -1,16 +1,34 @@
-"""Test doubles shared by the catalog pipeline tests (no network, no DB).
+"""Test doubles shared by the catalog and gym script tests (no network, no DB).
 
-`ClampingServer` stands in for hosted PostgREST in front of `catalog_problems`: it honours
-PostgREST filters on the URL (`eq.`, `gt.`, `is.`, `in.()`), `order=`, `limit=` and `Range`,
-but never returns more than `clamp` rows per response (`db-max-rows`, default 1000) — with a
-200, not an error — and reports the total in Content-Range only under `Prefer: count=exact`.
-It records every request, applies POST upserts and PATCH updates to its in-memory rows, and
-raises injected failures in order so retry paths can be exercised.
+`ClampingServer` stands in for hosted PostgREST. It serves any number of in-memory tables:
+`catalog_problems` (the positional `rows`, as always) and whatever `tables` names, e.g.
+`ClampingServer([], tables={"gyms": [...], "gym_reports": [...]})`. The table is the last
+segment of the request path (`/rest/v1/gyms`); a table it does not have answers 404.
+
+Reads honour PostgREST filters on the URL (`eq.`, `neq.`, `gt.`, `gte.`, `lt.`, `lte.`,
+`is.`, `in.()`, each optionally behind `not.`), `order=` (several terms, `.asc`/`.desc`),
+`select=`, `limit=` and `Range`, but never return more than `clamp` rows per response
+(`db-max-rows`, default 1000) with a 200, not an error, and report the total in
+Content-Range only under `Prefer: count=exact`. Comparisons are typed by the stored value: an
+integer column compares as a number, text as text.
+
+Writes: POST with `Prefer: resolution=merge-duplicates` is an upsert on the table's key; a
+plain POST is an insert that answers 409 when a key already exists (nothing of that request
+is written). PATCH updates every row its URL filters select and refuses a URL with no filter,
+as the hosted project does. `Prefer: return=representation` answers a write with the rows it
+wrote. The key column is `id`, or `source_catalog_id` for `catalog_problems`, or what `keys`
+says; `defaults` gives a table's column defaults for inserted rows, and a row inserted
+without a key gets the next integer.
+
+It records every request, and raises injected failures in order so retry paths can be
+exercised.
 """
 import io
 import json
 import urllib.parse
 from urllib.error import HTTPError
+
+CATALOG = "catalog_problems"
 
 
 class FakeResponse:
@@ -33,52 +51,97 @@ def http_error(code, body=b"busy"):
     return HTTPError("https://x.supabase.co", code, "err", hdrs=None, fp=io.BytesIO(body))
 
 
+def _typed(text, like):
+    """The filter's text as the type of the stored value it is compared with."""
+    if isinstance(like, bool):
+        return {"true": True, "false": False}.get(text.lower(), text)
+    if isinstance(like, int):
+        return int(text)
+    if isinstance(like, float):
+        return float(text)
+    return text
+
+
 def _matches(row, column, op):
+    if op.startswith("not."):
+        return not _matches(row, column, op[4:])
     value = row.get(column)
-    if op.startswith("eq."):
-        return str(value) == op[3:]
-    if op.startswith("gt."):
-        return str(value) > op[3:]
     if op.startswith("is."):
         want = {"true": True, "false": False, "null": None}[op[3:]]
-        return value is want or value == want
+        return value is want or (value is not None and value == want)
     if op.startswith("in.("):
         wanted = [x.strip('"') for x in op[4:-1].split(",")] if op[4:-1] else []
         return str(value) in wanted
-    raise AssertionError(f"unsupported filter {column}={op}")
+    name, _, text = op.partition(".")
+    if name not in ("eq", "neq", "gt", "gte", "lt", "lte"):
+        raise AssertionError(f"unsupported filter {column}={op}")
+    if value is None:  # SQL: a comparison with null is never true
+        return False
+    if isinstance(value, bool) or name in ("eq", "neq"):
+        same = str(value).lower() == text.lower() if isinstance(value, bool) else str(value) == text
+        if name not in ("eq", "neq"):
+            raise AssertionError(f"unsupported filter on a boolean: {column}={op}")
+        return same if name == "eq" else not same
+    want = _typed(text, value)
+    return {"gt": value > want, "gte": value >= want, "lt": value < want, "lte": value <= want}[name]
 
 
 class ClampingServer:
-    """Callable drop-in for `urllib.request.urlopen` over an in-memory `catalog_problems`."""
+    """Callable drop-in for `urllib.request.urlopen` over in-memory tables."""
 
-    def __init__(self, rows, clamp=1000, honour_count=True, failures=()):
-        self.rows = [dict(r) for r in rows]
+    def __init__(self, rows=(), clamp=1000, honour_count=True, failures=(), tables=None, keys=None,
+                 defaults=None):
+        self.tables = {CATALOG: [dict(r) for r in rows]}
+        for name, table_rows in (tables or {}).items():
+            self.tables[name] = [dict(r) for r in table_rows]
+        self.keys = {CATALOG: "source_catalog_id", **(keys or {})}
+        self.defaults = {CATALOG: {"deleted": False}, **(defaults or {})}
         self.clamp, self.honour_count = clamp, honour_count
         self.failures = list(failures)  # exceptions raised on the next N calls, in order
         self.requests = []              # every Request object, in order
         self.writes = []                # (method, url, body) for POST/PATCH, in order
+
+    @property
+    def rows(self):
+        """The `catalog_problems` rows."""
+        return self.tables[CATALOG]
+
+    @rows.setter
+    def rows(self, rows):
+        self.tables[CATALOG] = rows
 
     def __call__(self, req, timeout=None):
         self.requests.append(req)
         if self.failures:
             raise self.failures.pop(0)
         method = req.get_method()
+        table = self._table(req)
+        if table not in self.tables:
+            raise http_error(404, f'{{"code":"PGRST205","message":"Could not find the table public.{table}"}}'.encode())
         if method == "GET":
-            return self._get(req)
+            return self._get(req, table)
         body = json.loads(req.data.decode()) if req.data else None
         self.writes.append((method, req.full_url, body))
         if method == "POST":
-            return self._upsert(body)
+            return self._post(req, table, body)
         if method == "PATCH":
-            return self._patch(req, body)
+            return self._patch(req, table, body)
         raise AssertionError(f"unsupported method {method}")
 
+    @staticmethod
+    def _table(req):
+        return urllib.parse.urlparse(req.full_url).path.rstrip("/").rsplit("/", 1)[-1]
+
+    def key(self, table):
+        return self.keys.get(table, "id")
+
     # -- reads -------------------------------------------------------------------------
-    def _filtered(self, req):
+    def _selected(self, req, table):
+        """(the stored rows the URL's filters select, in `order`; limit; select)."""
         parsed = urllib.parse.urlparse(req.full_url)
         params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-        rows = list(self.rows)
-        order, limit, select = None, None, None
+        rows = list(self.tables[table])
+        order, limit, select, filters = None, None, None, 0
         for column, op in params:
             if column == "select":
                 select = op
@@ -89,18 +152,24 @@ class ClampingServer:
             elif column == "offset":
                 raise AssertionError("offset paging is not supported; page by keyset or Range")
             else:
+                filters += 1
                 rows = [r for r in rows if _matches(r, column, op)]
         if order:
             for term in reversed(order.split(",")):
                 column, _, direction = term.partition(".")
                 rows.sort(key=lambda r: (r.get(column) is None, r.get(column)), reverse=(direction == "desc"))
+        return rows, limit, select, filters
+
+    @staticmethod
+    def _project(rows, select):
         if select and select != "*":
             columns = [c.strip() for c in select.split(",")]
-            rows = [{c: r.get(c) for c in columns} for r in rows]
-        return rows, limit
+            return [{c: r.get(c) for c in columns} for r in rows]
+        return [dict(r) for r in rows]
 
-    def _get(self, req):
-        rows, limit = self._filtered(req)
+    def _get(self, req, table):
+        rows, limit, select, _ = self._selected(req, table)
+        rows = self._project(rows, select)
         total = len(rows)
         lo, hi = 0, None
         if req.get_header("Range"):
@@ -116,28 +185,52 @@ class ClampingServer:
         return FakeResponse(page, f"{span}/{total if exact else '*'}")
 
     # -- writes ------------------------------------------------------------------------
-    def _upsert(self, body):
-        by_id = {r["source_catalog_id"]: r for r in self.rows}
-        for incoming in body:
-            row = by_id.get(incoming["source_catalog_id"])
-            if row is None:
-                row = {"deleted": False}
-                self.rows.append(row)
-                by_id[incoming["source_catalog_id"]] = row
-            row.update(incoming)
-        return FakeResponse(None, status=201)
+    def _written(self, req, rows, status):
+        if "return=representation" in (req.get_header("Prefer") or ""):
+            select = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(req.full_url).query)).get("select")
+            return FakeResponse(self._project(rows, select), status=200 if status == 204 else status)
+        return FakeResponse(None, status=status)
 
-    def _patch(self, req, body):
-        rows, _ = self._filtered(req)
-        ids = {r["source_catalog_id"] for r in rows}
-        for row in self.rows:
-            if row["source_catalog_id"] in ids:
-                row.update(body)
-        return FakeResponse(None, status=204)
+    def _post(self, req, table, body):
+        key = self.key(table)
+        stored = self.tables[table]
+        by_key = {r[key]: r for r in stored}
+        merge = "resolution=merge-duplicates" in (req.get_header("Prefer") or "")
+        incoming_rows = body if isinstance(body, list) else [body]
+        if not merge:
+            taken, fresh = set(by_key), set()
+            for incoming in incoming_rows:
+                k = incoming.get(key)
+                if k is not None and (k in taken or k in fresh):
+                    raise http_error(409, f'{{"code":"23505","message":"duplicate key value ({key})=({k})"}}'.encode())
+                fresh.add(k)
+        written = []
+        for incoming in incoming_rows:
+            row = by_key.get(incoming.get(key)) if merge else None
+            if row is None:
+                defaults = self.defaults.get(table, {})
+                row = dict(defaults(incoming) if callable(defaults) else defaults)
+                if incoming.get(key) is None:
+                    numbers = [r[key] for r in stored if isinstance(r.get(key), int)]
+                    row[key] = max(numbers, default=0) + 1
+                stored.append(row)
+            row.update({c: v for c, v in incoming.items() if not (c == key and v is None)})
+            by_key[row[key]] = row
+            written.append(row)
+        return self._written(req, written, 201)
+
+    def _patch(self, req, table, body):
+        rows, _, _, filters = self._selected(req, table)
+        if not filters:
+            raise http_error(400, b'{"code":"21000","message":"UPDATE requires a WHERE clause"}')
+        for row in rows:  # the stored dicts themselves
+            row.update(body)
+        return self._written(req, rows, 204)
 
     # -- helpers for assertions ----------------------------------------------------------
-    def row(self, source_catalog_id):
-        return next(r for r in self.rows if r["source_catalog_id"] == source_catalog_id)
+    def row(self, key, table=CATALOG):
+        column = self.key(table)
+        return next(r for r in self.tables[table] if r[column] == key)
 
     def gets(self):
         return [r for r in self.requests if r.get_method() == "GET"]

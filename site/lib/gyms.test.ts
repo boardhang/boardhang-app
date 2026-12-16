@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appAddBoardUrl,
   appMapGymUrl,
   appMapRegionUrl,
   appMapUrl,
+  boardKnown,
+  boardKnownCount,
   boardUrl,
   createDirectory,
   directory,
+  holdSetLine,
   regionView,
   tellUsHref,
   tellUsLabel,
@@ -30,12 +34,16 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     layoutId: null,
     angle: null,
     boardName: null,
+    holdSets: null,
+    holdSetNames: null,
     ...over,
   }
 }
 
 const confirmed = (n: number, over: Partial<Gym> = {}) =>
   gym(n, { state: 'confirmed', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
+const reported = (n: number, over: Partial<Gym> = {}) =>
+  gym(n, { state: 'reported', layoutId: 3, angle: 40, boardName: 'MoonBoard 2024', ...over })
 
 describe('createDirectory', () => {
   const dir = createDirectory([
@@ -80,10 +88,65 @@ describe('createDirectory', () => {
 
 describe('the committed list', () => {
   it('gives every gym a page address that finds it again', () => {
-    expect(directory.gyms.length).toBeGreaterThan(700)
+    expect(directory.gyms.length).toBeGreaterThan(600)
     for (const g of directory.gyms) {
       expect(directory.gym(g.countrySlug, g.citySlug, g.slug)?.id).toBe(g.id)
     }
+  })
+})
+
+describe('the committed list', () => {
+  it('gives every gym one of the four states, and a board to every reported or confirmed one', () => {
+    for (const g of directory.gyms) {
+      expect(['unconfirmed', 'reported', 'confirmed', 'closed']).toContain(g.state)
+      if (boardKnown(g)) {
+        expect(g.boardName, g.id).toBeTruthy()
+        expect(boardUrl(g), g.id).not.toBeNull()
+      }
+      expect(g.holdSetNames?.length ?? 0, g.id).toBe(g.holdSets?.length ?? 0)
+    }
+  })
+})
+
+describe('a reported gym', () => {
+  const dir = createDirectory([gym(1), reported(2), confirmed(3), gym(4, { state: 'closed' })])
+
+  it('is listed like any gym that is not closed', () => {
+    expect(dir.listed.map((g) => g.state)).toEqual(['unconfirmed', 'reported', 'confirmed'])
+  })
+
+  it('counts as a gym whose board is known, together with the confirmed ones', () => {
+    expect(boardKnown(reported(2))).toBe(true)
+    expect(boardKnown(confirmed(3))).toBe(true)
+    expect(boardKnown(gym(1))).toBe(false)
+    expect(boardKnown(gym(4, { state: 'closed' }))).toBe(false)
+    expect(boardKnownCount(dir.listed)).toBe(2)
+    expect(boardKnownCount([gym(1)])).toBe(0)
+  })
+
+  it('reads as a correction in the "Tell us" link, and can be opened on the app map', () => {
+    expect(tellUsLabel(reported(2))).toBe('Something wrong? Tell us')
+    expect(appMapGymUrl(reported(2), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0002')
+  })
+})
+
+describe('holdSetLine', () => {
+  const sets = { holdSets: [1, 2, 5], holdSetNames: ['Original School Holds', 'Hold Set A', 'Wooden Holds'] }
+
+  it('names the hold sets of a confirmed and of a reported gym, in the order of the record', () => {
+    expect(holdSetLine(confirmed(1, sets))).toBe('Original School Holds, Hold Set A, Wooden Holds')
+    expect(holdSetLine(reported(1, sets))).toBe('Original School Holds, Hold Set A, Wooden Holds')
+  })
+
+  it('is nothing when the hold sets are not known', () => {
+    expect(holdSetLine(confirmed(1))).toBeNull()
+    expect(holdSetLine(reported(1))).toBeNull()
+    expect(holdSetLine(confirmed(1, { holdSets: [], holdSetNames: [] }))).toBeNull()
+  })
+
+  it('is nothing for a gym whose board is not known, whatever the record holds', () => {
+    expect(holdSetLine(gym(1, sets))).toBeNull()
+    expect(holdSetLine(gym(1, { state: 'closed', ...sets }))).toBeNull()
   })
 })
 
@@ -117,33 +180,59 @@ describe('boardUrl', () => {
     expect(boardUrl(confirmed(1, { angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
   })
 
-  it('is nothing for a gym that is not confirmed', () => {
+  it('opens the board of a reported gym, the same link a confirmed gym gets', () => {
+    expect(boardUrl(reported(1))).toBe('https://www.boardhang.app/board/3/catalog')
+    expect(boardUrl(reported(1, { angle: 25 }))).toBe('https://www.boardhang.app/board/3/catalog?angle=25')
+  })
+
+  it('is nothing for a gym whose board is not known', () => {
     expect(boardUrl(gym(1))).toBeNull()
     expect(boardUrl(gym(1, { state: 'closed' }))).toBeNull()
+    expect(boardUrl(gym(1, { state: 'closed', layoutId: 3, angle: 40 }))).toBeNull()
+    expect(boardUrl(reported(1, { layoutId: null }))).toBeNull()
   })
 })
 
 describe('map links', () => {
   it('return nothing while the app map is not live', () => {
     expect(appMapUrl(false)).toBeNull()
-    expect(appMapGymUrl(gym(1), false)).toBeNull()
-    expect(appMapRegionUrl([gym(1)], false)).toBeNull()
+    expect(appMapGymUrl(confirmed(1), false)).toBeNull()
+    expect(appMapRegionUrl([confirmed(1)], false)).toBeNull()
+    expect(appAddBoardUrl(gym(1), false)).toBeNull()
   })
 
   it('are on in this build', () => {
     expect(appMapUrl()).toBe('https://www.boardhang.app/boards/find')
-    expect(appMapGymUrl(gym(1))).toBe('https://www.boardhang.app/boards/find?gym=gym-0001')
-    expect(appMapRegionUrl([gym(1)])).toMatch(/\/boards\/find\?ll=59\.3,18&z=12$/)
+    expect(appMapGymUrl(confirmed(1))).toBe('https://www.boardhang.app/boards/find?gym=gym-0001')
+    expect(appMapRegionUrl([confirmed(1)])).toMatch(/\/boards\/find\?ll=59\.3,18&z=12$/)
+    expect(appAddBoardUrl(gym(1))).toBe('https://www.boardhang.app/boards/add?gym=gym-0001')
   })
 
   it('open the map on a gym, or on a region by centre and zoom', () => {
     expect(appMapUrl(true)).toBe('https://www.boardhang.app/boards/find')
-    expect(appMapGymUrl(gym(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
+    expect(appMapGymUrl(confirmed(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
+    expect(appMapGymUrl(reported(12), true)).toBe('https://www.boardhang.app/boards/find?gym=gym-0012')
     expect(appMapGymUrl(gym(12, { state: 'closed' }), true)).toBeNull()
-    expect(appMapRegionUrl([gym(1, { lat: 59.3, lng: 18.06 })], true)).toBe(
+    expect(appMapRegionUrl([confirmed(1, { lat: 59.3, lng: 18.06 })], true)).toBe(
       'https://www.boardhang.app/boards/find?ll=59.3,18.06&z=12',
     )
     expect(appMapRegionUrl([], true)).toBeNull()
+  })
+
+  it('leave out a gym with no known board: the app map does not show it', () => {
+    expect(appMapGymUrl(gym(12), true)).toBeNull()
+    expect(appMapRegionUrl([gym(1), gym(2)], true)).toBeNull()
+    // The region is that of the gyms with a board, not of all of them.
+    expect(appMapRegionUrl([confirmed(1, { lat: 59.3, lng: 18.06 }), gym(2, { lat: 10, lng: 10 })], true)).toBe(
+      'https://www.boardhang.app/boards/find?ll=59.3,18.06&z=12',
+    )
+  })
+
+  it('link a gym with no board to the add-board flow with it chosen, and no other gym', () => {
+    expect(appAddBoardUrl(gym(7), true)).toBe('https://www.boardhang.app/boards/add?gym=gym-0007')
+    expect(appAddBoardUrl(confirmed(7), true)).toBeNull()
+    expect(appAddBoardUrl(reported(7), true)).toBeNull()
+    expect(appAddBoardUrl(gym(7, { state: 'closed' }), true)).toBeNull()
   })
 
   it('zooms out as the gyms spread', () => {

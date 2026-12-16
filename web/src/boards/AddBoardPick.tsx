@@ -1,15 +1,20 @@
 // Add a board, step 1 of 2: "Which board?". Every board in the registry as a picture
 // tile. A board that is already added says so and opens its edit page instead, so a
 // second copy can never be added.
+//
+// A gym chosen before the flow started ("I climb here" on a gym's sheet, `?gym`) is
+// carried to step 2. The edit page of an added board does not get it: nothing is reported
+// from there.
 
 import { useNavigate } from '@tanstack/react-router'
 import { BOARDS } from '../board/boards'
 import { useBoardStore } from '../board/boardStore'
 import { AddBoardHeader } from './AddBoardHeader'
+import { addBoardSearch } from './addBoardSearch'
 import { BoardPicture } from './BoardPicture'
 import { useGoBack } from './useGoBack'
 
-export function AddBoardPick() {
+export function AddBoardPick({ gymId }: { gymId?: string }) {
   const navigate = useNavigate()
   const back = useGoBack()
   const { addedBoards } = useBoardStore()
@@ -29,7 +34,9 @@ export function AddBoardPick() {
               className="flex flex-col rounded-xl border p-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
               onClick={() =>
                 void navigate(
-                  added ? { to: '/boards/$layoutId/edit', params } : { to: '/boards/add/$layoutId', params },
+                  added
+                    ? { to: '/boards/$layoutId/edit', params }
+                    : { to: '/boards/add/$layoutId', params, ...addBoardSearch(gymId) },
                 )
               }
             >

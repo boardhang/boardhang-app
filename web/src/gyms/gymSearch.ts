@@ -1,7 +1,7 @@
 // Pure helpers for the "Find a gym" page: text search and distance sorting over the gym
 // list. No React, no map.
 
-import type { Gym } from './gymsStore'
+import { hasSetup, type Gym } from './gymsStore'
 
 export interface LatLng {
   lat: number
@@ -32,35 +32,29 @@ export function searchGyms(gyms: Gym[], query: string): Gym[] {
 
 /** The filters above the map. Empty `layoutIds` means any board. */
 export interface GymFilters {
-  /** Only gyms the public list says have LED lights. */
-  led: boolean
-  /** Only gyms confirmed to have one of these boards. */
+  /** Only gyms known to have one of these boards, reported or confirmed. */
   layoutIds: number[]
 }
 
-export const NO_FILTERS: GymFilters = { led: false, layoutIds: [] }
+export const NO_FILTERS: GymFilters = { layoutIds: [] }
 
 export function hasFilters(filters: GymFilters): boolean {
-  return filters.led || filters.layoutIds.length > 0
+  return filters.layoutIds.length > 0
 }
 
-/** Gyms that pass every filter that is on. A board filter leaves only confirmed gyms: an
- *  unconfirmed gym has no known board to match. */
+/** Gyms that pass the filter when it is on. A board filter leaves only gyms with a setup,
+ *  reported or confirmed: any other gym has no known board to match. */
 export function filterGyms(gyms: Gym[], filters: GymFilters): Gym[] {
   if (!hasFilters(filters)) return gyms
-  return gyms.filter(
-    (gym) =>
-      (!filters.led || gym.led === true) &&
-      (filters.layoutIds.length === 0 || (gym.layoutId !== undefined && filters.layoutIds.includes(gym.layoutId))),
-  )
+  return gyms.filter((gym) => hasSetup(gym) && filters.layoutIds.includes(gym.layoutId))
 }
 
-/** The boards at least one gym is confirmed to have, with how many gyms, most gyms first.
+/** The boards at least one gym is known to have, with how many gyms, most gyms first.
  *  A board nobody has is not offered as a filter. */
 export function boardsPresent(gyms: Gym[]): { layoutId: number; name: string; count: number }[] {
   const boards = new Map<number, { layoutId: number; name: string; count: number }>()
   for (const gym of gyms) {
-    if (gym.layoutId === undefined || gym.boardName === undefined) continue
+    if (!hasSetup(gym)) continue
     const entry = boards.get(gym.layoutId) ?? { layoutId: gym.layoutId, name: gym.boardName, count: 0 }
     entry.count += 1
     boards.set(gym.layoutId, entry)
@@ -104,4 +98,22 @@ export function boundsOf(points: LatLng[]): [LatLng, LatLng] | null {
     { lat: Math.min(...lats), lng: Math.min(...lngs) },
     { lat: Math.max(...lats), lng: Math.max(...lngs) },
   ]
+}
+
+/** The part of the world the map shows. `west` can be past -180 and `east` past 180 when
+ *  the view crosses the date line. */
+export interface MapArea {
+  center: LatLng
+  west: number
+  south: number
+  east: number
+  north: number
+}
+
+/** Is this point inside the area? Longitudes are compared around the globe. */
+export function areaHolds(area: MapArea, at: LatLng): boolean {
+  if (at.lat < area.south || at.lat > area.north) return false
+  const width = area.east - area.west
+  if (width >= 360) return true
+  return (((at.lng - area.west) % 360) + 360) % 360 <= width
 }
