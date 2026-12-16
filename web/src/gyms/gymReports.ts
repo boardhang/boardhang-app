@@ -62,24 +62,48 @@ export interface FlagSuggestion {
   holdSetsChanged?: boolean
 }
 
+/** One board of a gym's list, named by its type and angle. */
+export interface BoardRef {
+  layoutId: number
+  angle: number
+}
+
 export interface FlagOptions {
   suggestion?: FlagSuggestion | null
   /** A short note. Trimmed; empty is sent as none. The database cuts it at 280 characters. */
   note?: string | null
+  /** The listed board the flag is about, as this device's list has it. Left out for a
+   *  flag about the gym as a whole. */
+  about?: BoardRef | null
+  /** The flag says the gym has one more board, not that a listed one is wrong. Its note
+   *  then starts with `ADDITION_NOTE`. */
+  addition?: boolean
 }
 
-/** How a report ended. `applied`: the gym now lists this board. `already-known`: the gym
- *  lists this board type already, at this angle or another, and nothing changed; `board`
- *  is that entry, when the answer carried the gym's list. */
+/** A flag has no reason field: a flag that reports one more board is told apart by how its
+ *  note starts. The owner's `flags` command looks for this exact sentence
+ *  (`ADDITION_PREFIX` in scripts/gym_admin.py), so change both together. */
+export const ADDITION_NOTE = 'This gym also has this board.'
+
+/**
+ * How a report ended.
+ *  - `applied`: the gym now lists this board.
+ *  - `already-known`: the gym lists this board type already, at this angle or another, and
+ *    nothing changed; `board` is that entry, when the answer carried the gym's list.
+ *  - `sign-in-needed`: the gym lists boards of other types, and adding one more takes an
+ *    account the database accepts. Nothing was stored.
+ *  - `further-limit`: the same case, signed in, on a day when no more boards can be added
+ *    to gyms that list one. Nothing was stored.
+ */
 export type ReportOutcome =
   | { result: 'applied' }
   | { result: 'already-known'; board: GymBoard | null }
-  | { result: 'already-sent' | 'limit' | 'invalid' | 'unavailable' }
+  | { result: 'sign-in-needed' | 'further-limit' | 'already-sent' | 'limit' | 'invalid' | 'unavailable' }
 
 /** How a flag ended. `no-setup`: the gym has no setup to flag. */
 export type FlagOutcome = { result: 'sent' | 'already-sent' | 'limit' | 'invalid' | 'no-setup' | 'unavailable' }
 
-/** What the add flow's "this gym's listed setup is wrong" ended up sending. */
+/** What the add flow's "tell Boardhang" ended up sending. */
 export type FlagOrReportOutcome =
   | { sent: 'flag'; outcome: FlagOutcome }
   | { sent: 'report'; outcome: ReportOutcome }
@@ -231,9 +255,12 @@ function takeListing(gymId: string, body: Record<string, unknown>): GymListing |
   return listing
 }
 
-/** Report a board a gym has. The first report of a gym becomes its first board; a gym that
- *  lists the board type already is left as it is. The answer says what the gym lists, and
- *  this device's copy of the gym takes that. Never throws. */
+/**
+ * Report a board a gym has. The first report of a gym becomes its first board. A gym that
+ * lists the board type already is left as it is. A gym that lists other board types gets
+ * the board added when the caller is signed in. Every answer given after the gym was read
+ * says what the gym lists, and this device's copy of the gym takes that. Never throws.
+ */
 export async function reportGymSetup(gymId: string, draft: SetupDraft): Promise<ReportOutcome> {
   const holdSets = reportHoldSets(draft)
   const answer = await call('report_gym_setup', (device) => ({
@@ -255,21 +282,30 @@ export async function reportGymSetup(gymId: string, draft: SetupDraft): Promise<
         board: entryOfType(listing?.boards ?? [], draft.layoutId, draft.angle),
       }
     }
+    case 'sign_in_needed':
+      takeListing(gymId, answer.body)
+      return { result: 'sign-in-needed' }
+    case 'limit':
+      // The limit on further boards is answered after the gym was read, so it carries the
+      // gym's list. The device's and the all-devices limit, and a pause, carry none.
+      return { result: takeListing(gymId, answer.body) ? 'further-limit' : 'limit' }
     case 'already_sent':
       return { result: 'already-sent' }
-    case 'limit':
     case 'invalid':
-      return { result: answer.result }
+      return { result: 'invalid' }
     default:
       return UNAVAILABLE
   }
 }
 
-/** Flag what a gym lists as wrong, with an optional suggested board and note. Changes
- *  nothing anyone sees and shows no message. Never throws. */
+/** Flag what a gym lists as wrong, or as short of a board, with an optional suggested
+ *  board, the listed board it is about and a note. Changes nothing anyone sees and shows no
+ *  message. Never throws. */
 export async function flagGymSetup(gymId: string, options: FlagOptions = {}): Promise<FlagOutcome> {
   const suggestion = options.suggestion ?? {}
-  const note = options.note?.trim()
+  const written = options.note?.trim() ?? ''
+  const note = options.addition ? `${ADDITION_NOTE} ${written}`.trim() : written
+  const about = options.about ?? null
   const answer = await call('flag_gym_setup', (device) => ({
     p_gym_id: gymId,
     p_device_id: device,
@@ -277,6 +313,8 @@ export async function flagGymSetup(gymId: string, options: FlagOptions = {}): Pr
     p_angle: suggestion.angle ?? null,
     p_hold_sets: reportHoldSets(suggestion),
     p_note: note ? note : null,
+    p_about_layout_id: about?.layoutId ?? null,
+    p_about_angle: about?.angle ?? null,
   }))
   switch (answer?.result) {
     case 'sent':
@@ -292,13 +330,38 @@ export async function flagGymSetup(gymId: string, options: FlagOptions = {}): Pr
   }
 }
 
-/** The add flow's flag: the climber's setup as the suggested correction. The device's
- *  list can be old, so when the server says the gym lists no board after all, the same
- *  setup is sent as a report instead. Shows no message. Never throws. */
-export async function flagGymSetupOrReport(gymId: string, draft: SetupDraft): Promise<FlagOrReportOutcome> {
-  const outcome = await flagGymSetup(gymId, { suggestion: draft })
+/** What the add flow's flag says beside the climber's setup: the listed board it is about,
+ *  and whether it reports one more board. */
+export type AddFlowFlag = Pick<FlagOptions, 'about' | 'addition'>
+
+/** The add flow's flag: the climber's setup as the suggestion. The device's list can be
+ *  old, so when the server says the gym lists no board after all, the same setup is sent
+ *  as a report instead. Shows no message. Never throws. */
+export async function flagGymSetupOrReport(
+  gymId: string,
+  draft: SetupDraft,
+  flag: AddFlowFlag = {},
+): Promise<FlagOrReportOutcome> {
+  const outcome = await flagGymSetup(gymId, { suggestion: draft, about: flag.about, addition: flag.addition })
   if (outcome.result !== 'no-setup') return { sent: 'flag', outcome }
   return { sent: 'report', outcome: await reportGymSetup(gymId, draft) }
+}
+
+// ─── Who is sending ──────────────────────────────────────────────────────────────────────
+
+/** Whether a session is there, asked once the client has finished restoring it. This
+ *  module has no access to the app's sign-in state (a hook), and a message can be due
+ *  after the page that sent the report is gone. No client, no answer in time and a failed
+ *  read all count as signed out. Never throws. */
+export async function hasSession(): Promise<boolean> {
+  try {
+    const client = supabase
+    if (!client) return false
+    const answer = await withTimeLimit(CALL_TIMEOUT_MS, () => client.auth.getSession())
+    return Boolean(answer?.data.session)
+  } catch {
+    return false
+  }
 }
 
 // ─── Flags sent since the page loaded ────────────────────────────────────────────────────
@@ -347,8 +410,9 @@ export function setOpenGymOnMap(open: ((gymId: string) => void) | null): void {
   openGymOnMap = open
 }
 
-/** What to tell the climber after a report sent while adding a board, or null for nothing. */
-export function reportMessage(gym: GymRef, outcome: ReportOutcome): Message | null {
+/** What to tell the climber after a report sent while adding a board, or null for nothing.
+ *  `signedIn` is whether the climber has a session; it matters for one answer only. */
+export function reportMessage(gym: GymRef, outcome: ReportOutcome, signedIn = false): Message | null {
   switch (outcome.result) {
     case 'applied':
       return {
@@ -364,6 +428,16 @@ export function reportMessage(gym: GymRef, outcome: ReportOutcome): Message | nu
           : `${gym.name} already has this board listed.`,
         seeGymId: gym.id,
       }
+    // The gym lists other boards, and the database did not take this one. Signed out, the
+    // way on is to sign in and add it from the gym's sheet, which "See it" opens. Signed
+    // in, the account is one the database does not accept (its email is not confirmed, or
+    // it was closed), and there is no sign-in to offer.
+    case 'sign-in-needed':
+      return signedIn
+        ? { kind: 'info', text: `Your board was not added to ${gym.name}. This account cannot add boards to gyms.` }
+        : { kind: 'info', text: `${gym.name} lists other boards. Sign in to add yours.`, seeGymId: gym.id }
+    case 'further-limit':
+      return { kind: 'info', text: `Your board was not added to ${gym.name} today. Try again tomorrow.` }
     // Not sent (the limit, no connection, sending off): nothing. The board was added, which
     // is what the climber came for, and there is no retry to offer from a message.
     default:
@@ -395,23 +469,39 @@ function show(message: Message | null): void {
   }
 }
 
-/** Show the message for a report's outcome, if it has one. */
-export function showReportMessage(gym: GymRef, outcome: ReportOutcome): void {
-  show(reportMessage(gym, outcome))
+/** Show the message for a report's outcome, if it has one. Never throws. */
+export async function showReportMessage(gym: GymRef, outcome: ReportOutcome): Promise<void> {
+  // Asked only for the one answer whose message depends on it, and after the answer: the
+  // call itself waited for the session to be restored.
+  const signedIn = outcome.result === 'sign-in-needed' && (await hasSession())
+  show(reportMessage(gym, outcome, signedIn))
 }
 
 /** `reportGymSetup`, then the message for its outcome. For the add flow: call it after
  *  the local add and do not await it. Never throws. */
 export async function sendReportWithMessages(gym: GymRef, draft: SetupDraft): Promise<ReportOutcome> {
   const outcome = await reportGymSetup(gym.id, draft)
-  showReportMessage(gym, outcome)
+  await showReportMessage(gym, outcome)
   return outcome
 }
 
-/** `flagGymSetupOrReport`, then the message for whichever was sent. For the add flow's
- *  ticked "this gym's listed setup is wrong" box. Never throws. */
-export async function sendFlagOrReportWithMessages(gym: GymRef, draft: SetupDraft): Promise<FlagOrReportOutcome> {
-  const sent = await flagGymSetupOrReport(gym.id, draft)
-  show(sent.sent === 'flag' ? addFlowFlagMessage(gym, sent.outcome) : reportMessage(gym, sent.outcome))
+/** For a board the gym gets only from a signed-in climber, pressed while the session was
+ *  still being restored: wait for the session, then send the report with its message when
+ *  there is one, and nothing when there is none. Never throws. */
+export async function sendReportOnceSignedIn(gym: GymRef, draft: SetupDraft): Promise<ReportOutcome | null> {
+  if (!(await hasSession())) return null
+  return sendReportWithMessages(gym, draft)
+}
+
+/** `flagGymSetupOrReport`, then the message for whichever was sent. For what the climber
+ *  chose to tell Boardhang in the add flow. Never throws. */
+export async function sendFlagOrReportWithMessages(
+  gym: GymRef,
+  draft: SetupDraft,
+  flag: AddFlowFlag = {},
+): Promise<FlagOrReportOutcome> {
+  const sent = await flagGymSetupOrReport(gym.id, draft, flag)
+  if (sent.sent === 'flag') show(addFlowFlagMessage(gym, sent.outcome))
+  else await showReportMessage(gym, sent.outcome)
   return sent
 }

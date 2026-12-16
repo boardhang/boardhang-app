@@ -2,14 +2,17 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import {
+  ADDITION_NOTE,
   flagGymSetup,
   flagGymSetupOrReport,
   GYM_REPORTS_DEV_KEY,
   GYM_REPORTS_DEVICE_KEY,
   gymReportsEnabled,
+  hasSession,
   reportGymSetup,
   reportHoldSets,
   sendFlagOrReportWithMessages,
+  sendReportOnceSignedIn,
   sendReportWithMessages,
   setOpenGymOnMap,
   setupsMatch,
@@ -24,6 +27,9 @@ import { ensureGymsLoaded, GYMS_SAVED_KEY, resetGymsStore, useGyms, type Gym, ty
 //   error       when set, every call answers with it instead
 //   throws      when set, every call rejects (a network failure)
 //   hold        when set, every call waits for this promise first
+//   session     what the client's session read answers: a session, or null for signed out
+//   sessionThrows  when set, the session read rejects
+//   sessionHold    when set, the session read waits for this promise first
 const h = vi.hoisted(() => ({
   configured: true,
   answers: {} as Record<string, unknown>,
@@ -32,6 +38,10 @@ const h = vi.hoisted(() => ({
   hold: null as Promise<void> | null,
   rpc: [] as { fn: string; args: Record<string, unknown> }[],
   signals: [] as AbortSignal[],
+  session: null as { user: { id: string } } | null,
+  sessionThrows: null as Error | null,
+  sessionHold: null as Promise<void> | null,
+  sessionReads: 0,
 }))
 
 vi.mock('../supabase/client', () => {
@@ -52,6 +62,14 @@ vi.mock('../supabase/client', () => {
         return { data: h.answers[fn] ?? null, error: null }
       },
     }),
+    auth: {
+      getSession: async () => {
+        h.sessionReads += 1
+        if (h.sessionHold) await h.sessionHold
+        if (h.sessionThrows) throw h.sessionThrows
+        return { data: { session: h.session }, error: null }
+      },
+    },
   }
   return {
     get supabase() {
@@ -121,6 +139,10 @@ beforeEach(() => {
   h.hold = null
   h.rpc = []
   h.signals = []
+  h.session = null
+  h.sessionThrows = null
+  h.sessionHold = null
+  h.sessionReads = 0
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.info).mockClear()
   vi.mocked(toast.error).mockClear()
@@ -230,6 +252,8 @@ describe('the requests', () => {
       p_angle: null,
       p_hold_sets: null,
       p_note: null,
+      p_about_layout_id: null,
+      p_about_angle: null,
     }
     expect(h.rpc).toEqual([
       { fn: 'flag_gym_setup', args: empty },
@@ -242,11 +266,34 @@ describe('the requests', () => {
     expect(h.rpc[0].args).toMatchObject({ p_layout_id: 7, p_angle: 40, p_hold_sets: null, p_note: 'It is the Mini now.' })
   })
 
-  it('carry no position', async () => {
+  it('a flag about one listed board names it by its type and angle', async () => {
+    await flagGymSetup(GYM, { suggestion: { layoutId: 5, angle: 40 }, about: { layoutId: 5, angle: 25 } })
+    expect(h.rpc[0].args).toMatchObject({ p_layout_id: 5, p_angle: 40, p_about_layout_id: 5, p_about_angle: 25, p_note: null })
+    await flagGymSetup(GYM, { note: 'gone', about: null })
+    expect(h.rpc[1].args).toMatchObject({ p_about_layout_id: null, p_about_angle: null })
+  })
+
+  it('a flag that reports one more board starts its note with the fixed sentence', async () => {
+    // The owner's `flags` command tells such a flag by this exact start
+    // (ADDITION_PREFIX in scripts/gym_admin.py): change both together.
+    expect(ADDITION_NOTE).toBe('This gym also has this board.')
+    await flagGymSetup(GYM, { suggestion: { layoutId: 4, angle: 25 }, addition: true })
+    await flagGymSetup(GYM, { suggestion: { layoutId: 4, angle: 25 }, addition: true, note: '  Next to the 2019. ' })
+    await flagGymSetup(GYM, { suggestion: { layoutId: 4, angle: 25 }, addition: false, note: 'Next to the 2019.' })
+    expect(h.rpc.map((call) => call.args.p_note)).toEqual([
+      'This gym also has this board.',
+      'This gym also has this board. Next to the 2019.',
+      'Next to the 2019.',
+    ])
+  })
+
+  it('carry no position and no account', async () => {
     await reportGymSetup(GYM, { layoutId: 5, angle: 40, holdSets: [17], holdSetsChanged: true })
-    await flagGymSetup(GYM, { suggestion: { layoutId: 3, angle: 25 }, note: 'Wrong board' })
+    await flagGymSetup(GYM, { suggestion: { layoutId: 3, angle: 25 }, note: 'Wrong board', about: { layoutId: 3, angle: 40 } })
     expect(Object.keys(h.rpc[0].args).sort()).toEqual(['p_angle', 'p_device_id', 'p_gym_id', 'p_hold_sets', 'p_layout_id'])
     expect(Object.keys(h.rpc[1].args).sort()).toEqual([
+      'p_about_angle',
+      'p_about_layout_id',
       'p_angle',
       'p_device_id',
       'p_gym_id',
@@ -254,7 +301,7 @@ describe('the requests', () => {
       'p_layout_id',
       'p_note',
     ])
-    expect(JSON.stringify(h.rpc)).not.toMatch(/lat|lng|lon|coord|position|location|accuracy/i)
+    expect(JSON.stringify(h.rpc)).not.toMatch(/lat|lng|lon|coord|position|location|accuracy|user|account|email/i)
   })
 })
 
@@ -272,6 +319,17 @@ describe('outcomes', () => {
     expect(await send()).toEqual({ result: 'limit' })
     answer('report_gym_setup', { result: 'invalid' })
     expect(await send()).toEqual({ result: 'invalid' })
+    // The gym lists boards of other types: adding one more takes an account, and has a
+    // limit of its own, which is told from the general one by the list it carries.
+    answer('report_gym_setup', { result: 'sign_in_needed', state: 'confirmed', boards: [entry(5, 40)] })
+    expect(await send()).toEqual({ result: 'sign-in-needed' })
+    answer('report_gym_setup', { result: 'limit', state: 'confirmed', boards: [entry(5, 40)] })
+    expect(await send()).toEqual({ result: 'further-limit' })
+    // Without a list the refusal is still a refusal, and the limit is the general one.
+    answer('report_gym_setup', { result: 'sign_in_needed' })
+    expect(await send()).toEqual({ result: 'sign-in-needed' })
+    answer('report_gym_setup', { result: 'limit', state: 'confirmed' })
+    expect(await send()).toEqual({ result: 'limit' })
   })
 
   it('already known names the entry at the climber’s angle when the gym has the type at two', async () => {
@@ -357,6 +415,156 @@ describe('outcomes', () => {
   })
 })
 
+// The answers `report_gym_setup` gives, copied as they are from the assertions of
+// supabase/migrations/tests/0019_gyms_rls.sql. If the function's answer changes shape, that
+// file's assertions change, and these must be copied again.
+describe('the database’s answers, as its own test asserts them', () => {
+  const read = (text: string) => JSON.parse(text) as unknown
+  const m17 = board(4, 25, { holdSets: [11, 12], state: 'reported' })
+  const m19 = (angle: number, over: Partial<GymBoard> = {}) => board(5, angle, over)
+
+  /** Send one report of `draft` with this answer, and give the outcome and the gym after it. */
+  async function sendWith(text: string, draft: { layoutId: number; angle: number }, before: Partial<Gym> = {}) {
+    resetGymsStore()
+    const hook = await loadGyms([gym(1), gym(2, before)])
+    answer('report_gym_setup', read(text))
+    let outcome: unknown
+    await act(async () => {
+      outcome = await reportGymSetup(GYM, draft)
+    })
+    const after = hook.result.current.gyms[1]
+    hook.unmount()
+    return { outcome, after }
+  }
+
+  it('applied, for the first board of a gym (AE1)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "applied", "state": "reported",
+        "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "reported"}]}`,
+      { layoutId: 5, angle: 40 },
+    )
+    expect(outcome).toEqual({ result: 'applied' })
+    expect(after).toEqual({ ...gym(2), state: 'reported', boards: [m19(40, { state: 'reported' })] })
+  })
+
+  it('applied, for a further board of a confirmed gym (AE2)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "applied", "state": "confirmed",
+        "boards": [{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"},
+                   {"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}`,
+      { layoutId: 4, angle: 25 },
+      { boards: [m19(40)] },
+    )
+    expect(outcome).toEqual({ result: 'applied' })
+    // Both boards, the new one as a climber's report, and the gym still confirmed.
+    expect(after).toEqual({ ...gym(2), boards: [m17, m19(40)] })
+  })
+
+  it('already known, for a listed board type at another angle (AE4)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "already_known", "state": "confirmed",
+        "boards": [{"layout_id": 5, "angle": 25, "hold_sets": null, "state": "confirmed"}]}`,
+      { layoutId: 5, angle: 40 },
+    )
+    expect(outcome).toEqual({ result: 'already-known', board: m19(25) })
+    expect(after).toEqual({ ...gym(2), boards: [m19(25)] })
+  })
+
+  it('already known, for a listed board with other hold sets (AE5)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "already_known", "state": "confirmed",
+        "boards": [{"layout_id": 3, "angle": 40, "hold_sets": [5, 6], "state": "confirmed"}]}`,
+      { layoutId: 3, angle: 40 },
+    )
+    expect(outcome).toEqual({ result: 'already-known', board: board(3, 40, { holdSets: [5, 6] }) })
+    expect(after).toEqual({ ...gym(2), boards: [board(3, 40, { holdSets: [5, 6] })] })
+  })
+
+  it('sign in needed, for a further board from a signed-out caller (AE3)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "sign_in_needed", "state": "confirmed",
+        "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}`,
+      { layoutId: 4, angle: 25 },
+    )
+    expect(outcome).toEqual({ result: 'sign-in-needed' })
+    // This device thought the gym had no board: it takes the list all the same.
+    expect(after).toEqual({ ...gym(2), boards: [m19(40)] })
+  })
+
+  it('the limit on further boards, which carries the gym’s list (AE8)', async () => {
+    const { outcome, after } = await sendWith(
+      `{"result": "limit", "state": "confirmed",
+        "boards": [{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]}`,
+      { layoutId: 4, angle: 25 },
+      { state: 'reported', boards: [m19(40, { state: 'reported' })] },
+    )
+    expect(outcome).toEqual({ result: 'further-limit' })
+    expect(after).toEqual({ ...gym(2), boards: [m19(40)] })
+  })
+
+  it('the general limit, which carries none', async () => {
+    const { outcome, after } = await sendWith(`{"result": "limit"}`, { layoutId: 4, angle: 25 }, { boards: [m19(40)] })
+    expect(outcome).toEqual({ result: 'limit' })
+    expect(after).toEqual({ ...gym(2), boards: [m19(40)] })
+  })
+})
+
+describe('the session', () => {
+  it('is there or not, as the client says once it has restored it', async () => {
+    expect(await hasSession()).toBe(false)
+    h.session = { user: { id: 'user-1' } }
+    expect(await hasSession()).toBe(true)
+  })
+
+  it('counts as signed out with no client, a failed read or no answer in time', async () => {
+    h.session = { user: { id: 'user-1' } }
+    h.configured = false
+    expect(await hasSession()).toBe(false)
+    h.configured = true
+    h.sessionThrows = new Error('storage is blocked')
+    expect(await hasSession()).toBe(false)
+    h.sessionThrows = null
+    vi.useFakeTimers()
+    h.sessionHold = new Promise<void>(() => {})
+    const settled = vi.fn()
+    void hasSession().then(settled)
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(settled).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('a report pressed while the session was being restored', () => {
+  const place = { id: GYM, name: 'Klatreverket' }
+  const draft = { layoutId: 4, angle: 25 }
+  const APPLIED = { result: 'applied', state: 'confirmed', boards: [entry(4, 25, null, 'reported'), entry(5, 40)] }
+
+  it('waits for the session, then is sent with its message when the climber is signed in', async () => {
+    let restored = () => {}
+    h.sessionHold = new Promise<void>((resolve) => (restored = resolve))
+    answer('report_gym_setup', APPLIED)
+    const settled = vi.fn()
+    void sendReportOnceSignedIn(place, draft).then(settled)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.rpc).toEqual([])
+    expect(settled).not.toHaveBeenCalled()
+
+    h.session = { user: { id: 'user-1' } }
+    restored()
+    await waitFor(() => expect(settled).toHaveBeenCalledWith({ result: 'applied' }))
+    expect(h.rpc.map((call) => call.fn)).toEqual(['report_gym_setup'])
+    expect(vi.mocked(toast.success).mock.calls[0][0]).toBe('Thanks. Other climbers can now find this board at Klatreverket.')
+  })
+
+  it('sends nothing and says nothing when the climber is signed out', async () => {
+    answer('report_gym_setup', APPLIED)
+    expect(await sendReportOnceSignedIn(place, draft)).toBeNull()
+    expect(h.rpc).toEqual([])
+    expect(toasts()).toEqual([])
+  })
+})
+
 describe('where sending is on', () => {
   it('on the production host it is on', () => {
     expect(gymReportsEnabled()).toBe(true)
@@ -421,7 +629,7 @@ describe('the gym list after a report', () => {
   it('an answer without a list leaves the gym’s boards as they were', async () => {
     const hook = await loadGyms([gym(1), gym(2, { boards: [board(3, 25)] })])
     const before = hook.result.current.gyms
-    for (const result of ['applied', 'already_known']) {
+    for (const result of ['applied', 'already_known', 'sign_in_needed', 'limit']) {
       answer('report_gym_setup', { result })
       await act(async () => {
         await reportGymSetup(GYM, { layoutId: 3, angle: 25 })
@@ -434,6 +642,24 @@ describe('the gym list after a report', () => {
       }
     }
     expect(hook.result.current.gyms).toBe(before)
+  })
+
+  it('a refusal that carries the gym’s list updates the gym too', async () => {
+    const hook = await loadGyms([gym(1), gym(2, { boards: [board(5, 40)] })])
+    answer('report_gym_setup', {
+      result: 'sign_in_needed',
+      state: 'confirmed',
+      boards: [entry(3, 25, null, 'reported'), entry(5, 40)],
+    })
+    await act(async () => {
+      await reportGymSetup(GYM, { layoutId: 4, angle: 25 })
+    })
+    expect(hook.result.current.gyms[1]).toEqual({ ...gym(2), boards: [board(3, 25, { state: 'reported' }), board(5, 40)] })
+    answer('report_gym_setup', { result: 'limit', state: 'confirmed', boards: [entry(5, 40)] })
+    await act(async () => {
+      await reportGymSetup(GYM, { layoutId: 4, angle: 25 })
+    })
+    expect(hook.result.current.gyms[1]).toEqual({ ...gym(2), boards: [board(5, 40)] })
   })
 
   it('any other outcome, and a flag, leave the list alone', async () => {
@@ -604,6 +830,52 @@ describe('report messages', () => {
     expect(second).not.toHaveBeenCalled()
   })
 
+  describe('when the gym lists other boards and the database did not take this one', () => {
+    const REFUSED = { result: 'sign_in_needed', state: 'confirmed', boards: [entry(3, 25)] }
+
+    it('signed out: says to sign in, with "See it" to the gym, where the board can be added', async () => {
+      const open = vi.fn()
+      setOpenGymOnMap(open)
+      answer('report_gym_setup', REFUSED)
+      expect((await sendReportWithMessages(place, draft)).result).toBe('sign-in-needed')
+      expect(toasts()).toHaveLength(1)
+      expect(vi.mocked(toast.info).mock.calls[0][0]).toBe('Klatreverket lists other boards. Sign in to add yours.')
+      expect(action()?.label).toBe('See it')
+      action()!.onClick()
+      expect(open).toHaveBeenCalledWith(GYM)
+    })
+
+    it('signed in: says this account cannot add boards, with nothing to press', async () => {
+      setOpenGymOnMap(vi.fn())
+      h.session = { user: { id: 'user-1' } }
+      answer('report_gym_setup', REFUSED)
+      await sendReportWithMessages(place, draft)
+      expect(toasts()).toEqual([
+        ['Your board was not added to Klatreverket. This account cannot add boards to gyms.', { action: undefined }],
+      ])
+    })
+
+    it('asks for the session only for this answer', async () => {
+      answer('report_gym_setup', APPLIED)
+      await sendReportWithMessages(place, draft)
+      answer('report_gym_setup', KNOWN)
+      await sendReportWithMessages(place, draft)
+      answer('report_gym_setup', { result: 'limit' })
+      await sendReportWithMessages(place, draft)
+      expect(h.sessionReads).toBe(0)
+      answer('report_gym_setup', REFUSED)
+      await sendReportWithMessages(place, draft)
+      expect(h.sessionReads).toBe(1)
+    })
+  })
+
+  it('the limit on further boards says the board was not added today, with nothing to press', async () => {
+    setOpenGymOnMap(vi.fn())
+    answer('report_gym_setup', { result: 'limit', state: 'confirmed', boards: [entry(3, 25)] })
+    expect((await sendReportWithMessages(place, draft)).result).toBe('further-limit')
+    expect(toasts()).toEqual([['Your board was not added to Klatreverket today. Try again tomorrow.', { action: undefined }]])
+  })
+
   it('already sent and invalid say nothing', async () => {
     answer('report_gym_setup', { result: 'already_sent' })
     await sendReportWithMessages(place, draft)
@@ -635,8 +907,33 @@ describe('a flag from the add flow', () => {
     expect(h.rpc).toHaveLength(1)
     expect(h.rpc[0]).toMatchObject({
       fn: 'flag_gym_setup',
-      args: { p_gym_id: GYM, p_layout_id: 5, p_angle: 40, p_hold_sets: [17, 19], p_note: null },
+      args: {
+        p_gym_id: GYM,
+        p_layout_id: 5,
+        p_angle: 40,
+        p_hold_sets: [17, 19],
+        p_note: null,
+        p_about_layout_id: null,
+        p_about_angle: null,
+      },
     })
+  })
+
+  it('says which listed board it is about, and whether it reports one more board', async () => {
+    answer('flag_gym_setup', { result: 'sent' })
+    // "The listed angle is wrong": about the listed entry, a correction.
+    await flagGymSetupOrReport(GYM, draft, { about: { layoutId: 5, angle: 25 } })
+    // "This gym has it at both angles": about the listed entry, an addition.
+    await flagGymSetupOrReport(GYM, draft, { about: { layoutId: 5, angle: 25 }, addition: true })
+    // "This gym also has this board": about no listed board, an addition.
+    await sendFlagOrReportWithMessages(place, draft, { addition: true })
+    expect(h.rpc.map((call) => [call.args.p_about_layout_id, call.args.p_about_angle, call.args.p_note])).toEqual([
+      [5, 25, null],
+      [5, 25, ADDITION_NOTE],
+      [null, null, ADDITION_NOTE],
+    ])
+    for (const call of h.rpc) expect(call.args).toMatchObject({ p_layout_id: 5, p_angle: 40, p_hold_sets: [17, 19] })
+    expect(toast.success).toHaveBeenCalledWith("Thanks. We'll check Klatreverket.", { action: undefined })
   })
 
   it('that returns no setup is followed by a report of the same setup', async () => {

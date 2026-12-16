@@ -412,7 +412,11 @@ describe('GymSheet', () => {
     expect(h.flag).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(h.flag).toHaveBeenCalledTimes(1))
-    expect(h.flag).toHaveBeenCalledWith('gym-0002', { suggestion: { layoutId: null, angle: null }, note: FLAG_NOTE })
+    expect(h.flag).toHaveBeenCalledWith('gym-0002', {
+      suggestion: { layoutId: null, angle: null },
+      note: FLAG_NOTE,
+      about: null,
+    })
   })
 
   it.each([
@@ -472,7 +476,12 @@ describe('GymSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mini MoonBoard 2025' }))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(flagDialog()).toBeNull())
-    expect(h.flag).toHaveBeenCalledWith('gym-0006', { suggestion: { layoutId: 7, angle: 40 }, note: '' })
+    // The flag is about the gym's one board.
+    expect(h.flag).toHaveBeenCalledWith('gym-0006', {
+      suggestion: { layoutId: 7, angle: 40 },
+      note: '',
+      about: { layoutId: 3, angle: 25 },
+    })
     const sheet = screen.getByRole('dialog', { name: 'Klatreverket' })
     expect(sheet).toHaveTextContent('MoonBoard 2024')
     expect(sheet).toHaveTextContent('Set at 25°')

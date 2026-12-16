@@ -56,9 +56,32 @@ vi.mock('./supabase/client', () => ({
   isConfigured: false,
 }))
 
+// Signed in, as the pages see it, for the one test that sets it: the real provider with its
+// status replaced. There is still no client, so nothing is read or written for the account.
+const who = vi.hoisted(() => ({ signedIn: false }))
+vi.mock('./auth/AuthProvider', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./auth/AuthProvider')>()
+  const profile = { id: 'user-1', handle: 'ada', displayName: 'Ada', avatarPath: null, avatarUrl: null, createdAt: null }
+  // One object per value of the real one, so a consumer sees a new one only when it changed.
+  const signedIn = new WeakMap<object, object>()
+  return {
+    ...real,
+    useAuth: () => {
+      const auth = real.useAuth()
+      if (!who.signedIn) return auth
+      if (!signedIn.has(auth)) signedIn.set(auth, { ...auth, status: 'signedInWithProfile', profile })
+      return signedIn.get(auth) as typeof auth
+    },
+  }
+})
+
 beforeEach(() => {
   sb.client = null
+  who.signedIn = false
   localStorage.clear()
+  // A join page visited signed out leaves its token here for after the sign-in, and a test
+  // that is signed in would be taken to it.
+  sessionStorage.clear()
   resetGymsStore()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
   resetLastOpened() // in-memory session singleton; clear so an open doesn't leak the bar
@@ -779,6 +802,105 @@ describe('adding a board at a gym', () => {
     expect(sheet).toHaveTextContent('MoonBoard Masters 2019')
     expect(sheet).toHaveTextContent('Reported by a climber')
     expect(within(sheet).getByRole('button', { name: 'Open this board' })).toBeInTheDocument()
+  })
+
+  it('signed in, a board the gym does not list is added to it, and "See it" shows the gym with both', async () => {
+    localStorage.setItem(GYM_REPORTS_DEV_KEY, '1')
+    who.signedIn = true
+    const calls: { fn: string; args: Record<string, unknown> }[] = []
+    const { router } = renderWithRouter('/boards/add/5?gym=gym-0002')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(chosen(KARBIN)).toBeInTheDocument()
+    expect(gymRow().getByText('Listed with MoonBoard 2024 at 25°')).toBeInTheDocument()
+    expect(gymRow().getByText('Your board will be added to this gym, shown as reported by a climber.')).toBeInTheDocument()
+    expect(gymRow().queryByRole('checkbox', { hidden: true })).toBeNull()
+    // A database that adds the board, there for this one call only.
+    sb.client = {
+      rpc: (fn: string, args: Record<string, unknown>) => ({
+        abortSignal: async () => {
+          calls.push({ fn, args })
+          sb.client = null
+          return {
+            data: {
+              result: 'applied',
+              state: 'confirmed',
+              boards: [
+                { layout_id: 3, angle: 25, hold_sets: null, state: 'confirmed' },
+                { layout_id: 5, angle: 40, hold_sets: null, state: 'reported' },
+              ],
+            },
+            error: null,
+          }
+        },
+      }),
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+
+    await screen.findByText('Alpha')
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({
+      fn: 'report_gym_setup',
+      args: { p_gym_id: 'gym-0002', p_layout_id: 5, p_angle: 40, p_hold_sets: null },
+    })
+    expect(await screen.findByText('Thanks. Other climbers can now find this board at Karbin.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'See it' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/find'))
+    expect(router.state.location.search).toMatchObject({ gym: 'gym-0002' })
+    // The gym's sheet, with the board it had and the one this climber added.
+    const sheet = await screen.findByRole('dialog', { name: 'Karbin' })
+    expect(within(sheet).getByRole('button', { name: 'Open this board: MoonBoard 2024 at 25°' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Open this board: MoonBoard Masters 2019 at 40°' })).toBeInTheDocument()
+    expect(within(sheet).getAllByText('Reported by a climber')).toHaveLength(1)
+  })
+
+  it('signed out, the same gym offers sign-in and a box to tick, which sends a flag and no report', async () => {
+    localStorage.setItem(GYM_REPORTS_DEV_KEY, '1')
+    const calls: { fn: string; args: Record<string, unknown> }[] = []
+    const { router } = renderWithRouter('/boards/add/5?gym=gym-0002')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    expect(gymRow().getByText('Listed with MoonBoard 2024 at 25°')).toBeInTheDocument()
+    expect(gymRow().getByRole('button', { name: 'Sign in to add yours' })).toBeInTheDocument()
+    expect(gymRow().queryByText(/Your board will be added/)).toBeNull()
+    fireEvent.click(gymRow().getByRole('checkbox', { name: 'Tell Boardhang this gym also has this board' }))
+    sb.client = {
+      rpc: (fn: string, args: Record<string, unknown>) => ({
+        abortSignal: async () => {
+          calls.push({ fn, args })
+          sb.client = null
+          return { data: { result: 'sent' }, error: null }
+        },
+      }),
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+
+    await screen.findByText('Alpha')
+    expect(router.state.location.pathname).toBe('/board/5/catalog')
+    expect(getAddedBoardIds()).toEqual([5])
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({
+      fn: 'flag_gym_setup',
+      args: {
+        p_gym_id: 'gym-0002',
+        p_layout_id: 5,
+        p_angle: 40,
+        p_note: 'This gym also has this board.',
+        p_about_layout_id: null,
+        p_about_angle: null,
+      },
+    })
+    expect(await screen.findByText("Thanks. We'll check Karbin.")).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'See it' })).toBeNull()
+  })
+
+  it('"Sign in to add yours" opens the sign-in over step 2, which keeps its gym', async () => {
+    renderWithRouter('/boards/add/5?gym=gym-0002')
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    fireEvent.click(gymRow().getByRole('button', { name: 'Sign in to add yours' }))
+    expect(await screen.findByRole('dialog', { name: 'Sign in to add your board' })).toBeInTheDocument()
+    expect(chosen(KARBIN)).toBeInTheDocument()
+    expect(getAddedBoardIds()).toEqual([])
   })
 
   it('Back closes the gym picker and stays on step 2', async () => {

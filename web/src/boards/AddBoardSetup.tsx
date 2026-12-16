@@ -7,21 +7,24 @@
 //
 // Under the setup fields is the optional gym row: "Is this board at a gym?". It is part of
 // this step, not a third one. A chosen gym is held here too and changes nothing about the
-// local add; after the add, a gym that lists no board gets a report of this setup, and a
-// gym that lists boards without this one among them gets a flag when the climber ticked the
-// box. Neither is waited for (docs/gym-directory.md). The row is hidden when the gym list
-// cannot load.
+// local add. What the row shows, and what is sent after the add, depends on where this
+// board is among the boards the gym lists (`gymCase` below, docs/gym-directory.md): a
+// report when the gym can take the board, a flag when the climber ticked a box, or nothing.
+// Neither is waited for. The row is hidden when the gym list cannot load.
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronRight, X } from 'lucide-react'
+import { useAuth } from '../auth/AuthProvider'
+import { SignInDialog } from '../auth/SignInDialog'
 import type { CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
 import { holdSetContext } from '../board/holdSetMembership'
 import { catalogNavTarget } from '../catalog/catalogNav'
 import {
   sendFlagOrReportWithMessages,
+  sendReportOnceSignedIn,
   sendReportWithMessages,
   setupsMatch,
   type SetupDraft,
@@ -44,6 +47,41 @@ import { BoardSetupFields } from './BoardSetupFields'
 import { GymPicker } from './GymPicker'
 import { setupSummary } from './boardDisplay'
 import { useGoBack } from './useGoBack'
+
+/**
+ * Where the climber's board is among the boards the chosen gym lists, judged by this
+ * device's copy of the gym:
+ *  - `first`: the gym lists no board. A report makes this its first one.
+ *  - `same`: the gym lists this board at this angle. Nothing to send.
+ *  - `hold-sets`: it lists this board at this angle with other hold sets.
+ *  - `angle`: it lists this board type at another angle.
+ *  - `add`: it lists boards, none of this type, and the climber is signed in. A report
+ *    adds the board.
+ *  - `sign-in`: the same gym for a signed-out climber, whose report would change nothing.
+ *  - `waiting`: the same gym while the session is still being restored.
+ */
+type GymCase = 'first' | 'same' | 'hold-sets' | 'angle' | 'add' | 'sign-in' | 'waiting'
+
+/** What the climber can choose to tell Boardhang, each off by default. */
+type Tell = 'hold-sets' | 'angle-wrong' | 'both-angles' | 'also-has'
+
+/** The choices each case offers. A report cannot say any of them. */
+const TELLS: Record<GymCase, readonly Tell[]> = {
+  first: [],
+  same: [],
+  'hold-sets': ['hold-sets'],
+  angle: ['angle-wrong', 'both-angles'],
+  add: [],
+  'sign-in': ['also-has'],
+  waiting: [],
+}
+
+const TELL_LABEL: Record<Tell, string> = {
+  'hold-sets': 'Tell Boardhang the listed hold sets are wrong',
+  'angle-wrong': 'Tell Boardhang the listed angle is wrong',
+  'both-angles': 'Tell Boardhang this gym has it at both angles',
+  'also-has': 'Tell Boardhang this gym also has this board',
+}
 
 interface AddBoardSetupProps {
   board: CatalogBoardDef
@@ -70,23 +108,51 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
   const gymsState = useGyms()
   useEffect(() => ensureGymsLoaded(), [])
   const [gymId, setGymId] = useState<string | null>(linkedGymId || null)
-  const [tellWrong, setTellWrong] = useState(false)
+  const [tell, setTell] = useState<Tell | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [signInOpen, setSignInOpen] = useState(false)
   const rowButton = useRef<HTMLButtonElement>(null)
   const refocusRow = useRef(false)
-  const wrongLabelId = useId()
+  const tellLabelId = useId()
+
+  // Signed in is any status but signed out. While the session is still being restored the
+  // status reads signed out, so that moment is told apart.
+  const { status, isRestoring } = useAuth()
+  const signedIn = status !== 'signedOut'
 
   // Read from the list on every render, so the row shows what the list says now. With the
   // list failed (or still loading) there is no gym, and nothing is sent.
   const gym = gymId ? (gymsState.gyms.find((g: Gym) => g.id === gymId) ?? null) : null
   const draft: SetupDraft = { layoutId: board.layoutId, angle, holdSets: selected, holdSetsChanged }
   const listed = gym !== null && hasBoards(gym)
-  // The gym lists boards and this one is not among them as it is set up here.
-  const differs = gym !== null && listed && setupsMatch(gym, draft).listed !== 'same'
+  const match = gym !== null && listed ? setupsMatch(gym, draft) : null
+  const gymCase: GymCase | null = !gym
+    ? null
+    : !match
+      ? 'first'
+      : match.listed === 'same'
+        ? 'same'
+        : match.listed === 'differs'
+          ? match.differs === 'angle'
+            ? 'angle'
+            : 'hold-sets'
+          : signedIn
+            ? 'add'
+            : isRestoring
+              ? 'waiting'
+              : 'sign-in'
+  // A choice belongs to the row it was ticked on. When the case changes (another angle,
+  // other hold sets, a sign-in) it is dropped, and it does not come back with the case.
+  const [caseSeen, setCaseSeen] = useState(gymCase)
+  if (caseSeen !== gymCase) {
+    setCaseSeen(gymCase)
+    setTell(null)
+  }
+  const told = gymCase && tell && TELLS[gymCase].includes(tell) ? tell : null
 
   const chooseGym = (id: string | null) => {
     setGymId(id)
-    setTellWrong(false)
+    setTell(null)
   }
 
   // The clear control is gone once it is used: hand focus to the row's button.
@@ -113,10 +179,27 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
     void navigate({ ...catalogNavTarget(board), replace: true })
     // After the local add, and not waited for: the board is added whatever becomes of this.
     // The message for the answer is raised by gymReports, over the catalog.
-    if (!gym) return
+    if (!gym || !gymCase) return
     const ref = { id: gym.id, name: gym.name }
-    if (!listed) void sendReportWithMessages(ref, draft)
-    else if (differs && tellWrong) void sendFlagOrReportWithMessages(ref, draft)
+    switch (gymCase) {
+      case 'first':
+      case 'add':
+        void sendReportWithMessages(ref, draft)
+        break
+      // Pressed before the session was restored: what to send is decided once it is.
+      case 'waiting':
+        void sendReportOnceSignedIn(ref, draft)
+        break
+      default: {
+        if (!told) break
+        // A flag about a listed board names it: the entry this board was compared with.
+        const entry = match && match.listed !== 'no' ? match.entry : null
+        void sendFlagOrReportWithMessages(ref, draft, {
+          about: entry && { layoutId: entry.layoutId, angle: entry.angle },
+          addition: told === 'both-angles' || told === 'also-has',
+        })
+      }
+    }
   }
 
   return (
@@ -188,17 +271,29 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
                   a climber.
                 </p>
               )}
-              {differs && (
-                <label className="flex items-start gap-2 text-sm">
-                  <Checkbox
-                    checked={tellWrong}
-                    onCheckedChange={(v) => setTellWrong(v === true)}
-                    aria-labelledby={wrongLabelId}
-                    className="mt-0.5"
-                  />
-                  <span id={wrongLabelId}>Tell Boardhang this gym’s listed setup is wrong</span>
-                </label>
+              {gymCase === 'add' && (
+                <p role="status" className="text-sm">
+                  Your board will be added to this gym, shown as reported by a climber.
+                </p>
               )}
+              {gymCase === 'sign-in' && (
+                <Button variant="outline" size="sm" onClick={() => setSignInOpen(true)}>
+                  Sign in to add yours
+                </Button>
+              )}
+              {/* Each is off by default, and of two only one can be on. */}
+              {gymCase &&
+                TELLS[gymCase].map((choice) => (
+                  <label key={choice} className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      checked={told === choice}
+                      onCheckedChange={(v) => setTell(v === true ? choice : null)}
+                      aria-labelledby={`${tellLabelId}-${choice}`}
+                      className="mt-0.5"
+                    />
+                    <span id={`${tellLabelId}-${choice}`}>{TELL_LABEL[choice]}</span>
+                  </label>
+                ))}
             </div>
           ) : (
             <Button
@@ -220,6 +315,9 @@ export function AddBoardSetup({ board, gymId: linkedGymId }: AddBoardSetupProps)
             onPick={(picked) => chooseGym(picked.id)}
             returnFocusTo={rowButton}
           />
+          {/* Over the step, which stays mounted with its draft. The dialog closes itself
+              when the session lands, and the row then reads "Your board will be added". */}
+          <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} title="Sign in to add your board" />
         </div>
       )}
       {/* Docked in the shell's slot above the bottom bar: it never scrolls away and

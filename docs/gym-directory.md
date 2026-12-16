@@ -758,7 +758,8 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   local build sends nothing, because previews talk to the production database. A developer
   switches it on for one browser with `localStorage.setItem('gymReportsDev', '1')`.
 - **What a request carries.** The gym id, the device id, a board, an angle, hold sets and,
-  for a flag, a note. The account id is taken from the session by the database when the
+  for a flag, a note and the listed board the flag is about (its type and angle, as the
+  device's list has it). The account id is taken from the session by the database when the
   caller is signed in. A request never carries a position, and no step asks for one.
 - **Hold sets** are sent only when the climber changed the hold-set selection on the setup
   page: the board's filterable hold-set ids in the selection, sorted. An untouched
@@ -773,23 +774,43 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
   optional row, "Is this board at a gym?", that opens a search over the gym list, as a list
   or on a map of every gym (a tapped pin shows a card with "Choose"; no position is asked
   for, and the map loads only when that view is opened). Only a gym on the list can be
-  chosen. The row is hidden when the list cannot be loaded. On "Add
-  board" the board is added on the device first, exactly as with no gym chosen, and then,
-  without being waited for:
-  - a gym that lists no board gets a report of the climber's setup;
-  - a gym that lists the climber's board gets nothing;
-  - any other gym, whose boards the row names one by one, gets nothing, unless the climber
-    ticked "Tell Boardhang this gym's listed setup is wrong" (off by default). Then a flag
-    is sent with the climber's setup as the suggestion. If the server answers `no_setup`,
-    because the device's list was old, the same setup is sent as a report instead.
+  chosen. The row is hidden when the list cannot be loaded. Under the chosen gym the row
+  names the boards it lists, one line each. On "Add board" the board is added on the device
+  first, exactly as with no gym chosen, and then something is sent, or nothing, without
+  being waited for. What the row offers and what is sent follow from where the climber's
+  board is among the gym's boards:
+
+  | The chosen gym | Signed in | The row shows | "Add board" sends |
+  | --- | --- | --- | --- |
+  | lists no board | either | "No board is listed for this gym yet" | a report |
+  | lists this type at this angle, hold sets agree or are not known | either | nothing more | nothing |
+  | lists this type at this angle with other hold sets | either | a box, "the listed hold sets are wrong" | a flag about that board, when ticked |
+  | lists this type at another angle | either | two boxes, "the listed angle is wrong" and "this gym has it at both angles", of which one can be ticked | a flag about that board, when one is ticked; the second marks it as an addition |
+  | lists boards, none of this type | yes | "Your board will be added to this gym" | a report |
+  | lists boards, none of this type | no | a "Sign in to add yours" button and a box, "this gym also has this board" | a flag marked as an addition, when ticked |
+
+  Every box is off by default, and a box ticked in one case does not count in another. A
+  flag carries the climber's setup as the suggestion. A flag marked as an addition has a
+  note that starts "This gym also has this board." (`ADDITION_NOTE`, the same sentence as
+  `ADDITION_PREFIX` in `scripts/gym_admin.py`, which is how the owner's `flags` command
+  tells additions from corrections; the two are kept in step by hand). If the server
+  answers `no_setup` to a flag, because the device's list was old, the same setup is sent
+  as a report instead.
+- **Signing in from the gym step.** "Sign in to add yours" opens the sign-in dialog over
+  step 2, which stays mounted with its angle, hold sets and gym. When the session lands the
+  dialog closes and the row reads "Your board will be added to this gym". Signed in is any
+  status but signed out. While the session is still being restored at launch the row shows
+  the gym's boards and neither the sign-in button nor the promise; "Add board" pressed in
+  that moment adds the board at once, and the report is sent once the session is there, or
+  not at all when there is none (`sendReportOnceSignedIn`).
 - **"I climb here"** on the sheet of a gym with no board opens the add flow with that gym
   chosen. The tap sends nothing. A board the climber has already added opens its edit page,
   and nothing is reported from there.
 - **"Something not right? Tell us"** on the sheet of a gym that lists a board opens the
   flag sheet (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three
-  answers, and each answer shows only what it needs, with "Back" to the question:
+  answers, and each answer shows only what it needs, with "Back" one step at a time:
   - **The board or the angle is wrong:** the boards as pictures to tap, the listed ones
-    marked, and the angle under them. A gym's one listed board starts chosen when it has
+    marked, and the angle under them. The board the flag is about starts chosen when it has
     more than one angle. A chosen board needs an angle before "Send" is enabled; a board
     with one angle takes it. A board at an angle the gym lists cannot be sent.
   - **The board is gone or the gym is closed:** a note that starts "Board gone or gym
@@ -797,23 +818,38 @@ client, an unexpected answer and `unknown_gym` all end as "unavailable".
     apart; the climber can edit it.
   - **Something else:** a note.
 
+  When the gym lists more than one board, the first two answers ask **"Which board?"**
+  before their form: the gym's boards, one row each, and for "gone" one more row, "The
+  whole gym". The chosen board is sent as what the flag is about. "The whole gym" and
+  "Something else" name no board. With one board listed nothing is asked: "The board or the
+  angle is wrong" is about that board, and "gone" names none, as it can mean the gym.
+
   A note is at most 280 characters and optional beside a board. A flag with neither a board
   nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
   "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
   keeps it open.
-- **The server's answer is the truth.** `applied` and `already_known` carry the gym's
-  state and its whole list of boards, and the gym's boards in the loaded list and in the
-  saved copy are replaced with them, so the map is right without a reload. An answer
-  without a list leaves the device's copy alone. A live read that was already under way
-  when the answer came does not undo it: the store lays such boards over every list it
-  shows until a read that started later completes.
-- **Messages after adding a board.** Applied: a thank-you that other climbers can now find
-  the board at the gym. Already known: the board of that type the gym lists, and its
-  angle. Both carry a "See it" button that opens the gym on the map (the app shell hands
-  `gymReports.ts` the way in with `setOpenGymOnMap`). A stored flag: "Thanks. We'll check {gym}." Anything that was not
-  sent (the limit, no connection, sending off, already sent, invalid) says nothing: the
-  board was added, and a message offers no retry. They are raised from `gymReports.ts`,
-  because the add flow has moved on to the catalog by then.
+- **The server's answer is the truth.** Every answer the database gives after it has read
+  the gym (`applied`, `already_known`, `sign_in_needed` and the limit on further boards)
+  carries the gym's state and its whole list of boards, and the gym's boards in the loaded
+  list and in the saved copy are replaced with them, so the map is right without a reload.
+  An answer without a list leaves the device's copy alone. A live read that was already
+  under way when the answer came does not undo it: the store lays such boards over every
+  list it shows until a read that started later completes. A `limit` answer with a list is
+  the limit on further boards; one without is the device's or the day's.
+- **Messages after adding a board.** Applied, for a first board and a further one alike: a
+  thank-you that other climbers can now find the board at the gym. Already known: the
+  board of that type the gym lists, and its angle. Both carry a "See it" button that opens
+  the gym on the map (the app shell hands `gymReports.ts` the way in with
+  `setOpenGymOnMap`). `sign_in_needed` to a signed-out climber, whose list was old: the gym
+  lists other boards, sign in to add yours, with "See it". The same answer to a signed-in
+  climber means the database does not accept the account (its email is not confirmed, or
+  it is closed): the board was not added and this account cannot add boards to gyms, with
+  no button. The message asks the client for the session (`hasSession`) to tell the two
+  apart. The limit on further boards: the board was not added today, try again tomorrow.
+  A stored flag: "Thanks. We'll check {gym}." Anything else that was not sent (the device's
+  limit, no connection, sending off, already sent, invalid) says nothing: the board was
+  added, and a message offers no retry. They are raised from `gymReports.ts`, because the
+  add flow has moved on to the catalog by then.
 
 ## The import (already run)
 

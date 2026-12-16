@@ -72,6 +72,25 @@ const MINI: Gym = {
   boards: [{ layoutId: 7, angle: 40, boardName: 'Mini MoonBoard 2025' }],
 }
 const NO_BOARD: Gym = { id: 'gym-0009', name: 'Väggen', city: 'Lund', country: 'Sweden', lat: 55.7, lng: 13.19 }
+// Two boards, the first a climber's report. And a gym whose second board is a Mini.
+const TWO: Gym = {
+  ...KARBIN,
+  id: 'gym-0334',
+  name: 'Blocschokolade',
+  boards: [
+    { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017', state: 'reported' },
+    { layoutId: 5, angle: 40, boardName: 'MoonBoard Masters 2019' },
+  ],
+}
+const WITH_MINI: Gym = {
+  ...KARBIN,
+  id: 'gym-0400',
+  name: 'Kletterhalle',
+  boards: [
+    { layoutId: 3, angle: 40, boardName: 'MoonBoard 2024' },
+    { layoutId: 7, angle: 40, boardName: 'Mini MoonBoard 2025' },
+  ],
+}
 
 /** The flag sheet behind its action, as the gym sheet mounts it. */
 function Harness({ gym = KARBIN, onSent = () => {} }: { gym?: Gym; onSent?: () => void }) {
@@ -154,6 +173,13 @@ const send = () => screen.getByRole('button', { name: /^Send/ })
 const sentArgs = () => h.rpc.at(-1)!.args
 
 const READY_NOTE = 'The lights are out'
+/** The step that asks which of a gym's boards a flag is about. */
+const WHICH = 'Which board?'
+const M17 = 'MoonBoard Masters 2017 at 25°'
+const M19 = 'MoonBoard Masters 2019 at 40°'
+const WHOLE_GYM = 'The whole gym'
+/** What the call says the flag is about: a board's type and angle, or nothing. */
+const sentAbout = () => [sentArgs().p_about_layout_id, sentArgs().p_about_angle]
 const NEEDS_ANGLE = 'Choose the angle to send.'
 const NEEDS_BOARD_OR_NOTE = 'Choose a board or write a note to send.'
 const NEEDS_NOTE = 'Write a note to send.'
@@ -544,6 +570,224 @@ describe('something else', () => {
     await openReady()
     expect(note().className).toMatch(/\btext-base\b/)
     expect(note().className).toMatch(/\bmd:text-sm\b/)
+  })
+})
+
+describe('a gym with one board', () => {
+  it('asks nothing more: "the board or the angle is wrong" is about that board', async () => {
+    await openStep('setup')
+    expect(screen.queryByRole('dialog', { name: WHICH })).toBeNull()
+    fireEvent.click(angle('40°'))
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_gym_id: 'gym-0002', p_layout_id: 3, p_angle: 40 })
+    expect(sentAbout()).toEqual([3, 25])
+  })
+
+  it.each(['gone', 'other'] as const)('"%s" names no board', async (step) => {
+    await openStep(step)
+    fireEvent.change(note(), { target: { value: READY_NOTE } })
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentAbout()).toEqual([null, null])
+  })
+
+  it('a gym with no board names none either', async () => {
+    await openStep('setup', { gym: NO_BOARD })
+    fireEvent.click(board('MoonBoard 2016'))
+    fireEvent.click(angle('40°'))
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentAbout()).toEqual([null, null])
+  })
+})
+
+describe('a gym with several boards', () => {
+  const whichRows = () =>
+    within(screen.getByRole('dialog', { name: WHICH }))
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((text) => text !== 'Back')
+  /** Open the sheet on TWO, answer the question, and land on "Which board?". */
+  async function openWhich(step: 'setup' | 'gone', gym: Gym = TWO) {
+    await openSheet({ gym })
+    fireEvent.click(row(step))
+    return within(await screen.findByRole('dialog', { name: WHICH }))
+  }
+  /** Answer "Which board?" and land on the step's form. */
+  async function choose(step: 'setup' | 'gone', name: string) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    return within(await screen.findByRole('dialog', { name: STEPS[step].title }))
+  }
+
+  it('the question names every board listed', async () => {
+    await openSheet({ gym: TWO })
+    expect(screen.getByRole('dialog')).toHaveTextContent(`Listed now: ${M17}, ${M19}`)
+  })
+
+  it('"the board or the angle is wrong" asks which board, with nothing to send yet', async () => {
+    const sheet = await openWhich('setup')
+    await waitFor(() => expect(screen.getByRole('heading', { name: WHICH })).toHaveFocus())
+    expect(whichRows()).toEqual([M17, M19])
+    expect(sheet.queryByRole('button', { name: WHOLE_GYM })).toBeNull()
+    expect(sheet.queryByRole('button', { name: /^Send/ })).toBeNull()
+    expect(sheet.queryByRole('textbox')).toBeNull()
+    expect(sheet.queryByRole('group')).toBeNull()
+    expect(back()).toBeInTheDocument()
+    // Each row is the board's picture and its name.
+    for (const name of [M17, M19]) expect(sheet.getByRole('button', { name }).querySelector('img')).not.toBeNull()
+    expect(h.rpc).toHaveLength(0)
+  })
+
+  it('the call carries the chosen board as what the flag is about', async () => {
+    await openWhich('setup')
+    await choose('setup', M19)
+    await waitFor(() => expect(screen.getByRole('heading', { name: STEPS.setup.title })).toHaveFocus())
+    expect(screen.getByRole('dialog')).toHaveTextContent(`About ${M19}`)
+    // "Only the angle is wrong": the board in question starts chosen, its angle does not.
+    expect(pressedBoards()).toEqual(['MoonBoard Masters 2019, listed now'])
+    expect(pressedAngles()).toEqual([])
+    expect(send()).toHaveAccessibleDescription(NEEDS_ANGLE)
+    fireEvent.click(angle('25°'))
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_gym_id: 'gym-0334', p_layout_id: 5, p_angle: 25, p_note: null })
+    expect(sentAbout()).toEqual([5, 40])
+  })
+
+  it('the other board can be the one, with another board as the right one', async () => {
+    await openWhich('setup')
+    await choose('setup', M17)
+    expect(pressedBoards()).toEqual(['MoonBoard Masters 2017, listed now'])
+    // Both of the gym's boards are marked as listed, whichever the flag is about.
+    expect(board('MoonBoard Masters 2019, listed now')).toBeInTheDocument()
+    fireEvent.click(board('MoonBoard 2016'))
+    fireEvent.click(angle('40°'))
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_layout_id: 2, p_angle: 40 })
+    expect(sentAbout()).toEqual([4, 25])
+  })
+
+  it('does not send a board and angle the gym lists, whichever board the flag is about', async () => {
+    await openWhich('setup')
+    const sheet = await choose('setup', M17)
+    fireEvent.click(board('MoonBoard Masters 2019, listed now'))
+    fireEvent.click(angle('40°, listed now'))
+    expect(send()).toBeDisabled()
+    expect(sheet.getByText(SAME_AS_LISTED)).toBeInTheDocument()
+  })
+
+  it('a board with one angle does not start chosen', async () => {
+    await openWhich('setup', WITH_MINI)
+    await choose('setup', 'Mini MoonBoard 2025 at 40°')
+    expect(pressedBoards()).toEqual([])
+    fireEvent.change(note(), { target: { value: 'It is the 2020 Mini' } })
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_layout_id: null, p_angle: null, p_note: 'It is the 2020 Mini' })
+    expect(sentAbout()).toEqual([7, 40])
+  })
+
+  it('"the board is gone or the gym is closed" asks the same, with "the whole gym" as one more choice', async () => {
+    const sheet = await openWhich('gone')
+    expect(whichRows()).toEqual([M17, M19, WHOLE_GYM])
+    expect(sheet.queryByRole('textbox')).toBeNull()
+    await choose('gone', M17)
+    expect(screen.getByRole('dialog')).toHaveTextContent(`About ${M17}`)
+    expect(note()).toHaveValue('Board gone or gym closed. ')
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({
+      p_gym_id: 'gym-0334',
+      p_layout_id: null,
+      p_angle: null,
+      p_note: 'Board gone or gym closed.',
+    })
+    expect(sentAbout()).toEqual([4, 25])
+  })
+
+  it('"the whole gym" sends no board', async () => {
+    await openWhich('gone')
+    await choose('gone', WHOLE_GYM)
+    expect(screen.getByRole('dialog')).toHaveTextContent('About the whole gym')
+    expect(note()).toHaveValue('Board gone or gym closed. ')
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentArgs()).toMatchObject({ p_layout_id: null, p_angle: null, p_note: 'Board gone or gym closed.' })
+    expect(sentAbout()).toEqual([null, null])
+  })
+
+  it('"something else" asks nothing more and names no board', async () => {
+    await openSheet({ gym: TWO })
+    await answer('other')
+    expect(screen.queryByRole('dialog', { name: WHICH })).toBeNull()
+    // What is listed stays in sight.
+    expect(screen.getByRole('dialog')).toHaveTextContent(`Listed now: ${M17}, ${M19}`)
+    fireEvent.change(note(), { target: { value: READY_NOTE } })
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentAbout()).toEqual([null, null])
+  })
+
+  it('"Back" goes one step at a time: to "Which board?", then to the question', async () => {
+    await openWhich('setup')
+    await choose('setup', M19)
+    fireEvent.click(angle('25°'))
+    fireEvent.change(note(), { target: { value: 'Tilted last week' } })
+    fireEvent.click(back())
+    await screen.findByRole('dialog', { name: WHICH })
+    await waitFor(() => expect(screen.getByRole('heading', { name: WHICH })).toHaveFocus())
+
+    // Another board: nothing of the first one's board and angle is left; the note is.
+    await choose('setup', M17)
+    expect(pressedBoards()).toEqual(['MoonBoard Masters 2017, listed now'])
+    expect(pressedAngles()).toEqual([])
+    expect(note()).toHaveValue('Tilted last week')
+
+    fireEvent.click(back())
+    await screen.findByRole('dialog', { name: WHICH })
+    fireEvent.click(back())
+    await screen.findByRole('dialog', { name: QUESTION })
+    // From the question everything starts over, the board asked about too.
+    await answer('other')
+    expect(note()).toHaveValue('')
+    fireEvent.change(note(), { target: { value: READY_NOTE } })
+    fireEvent.click(send())
+    await waitFor(() => expect(h.rpc).toHaveLength(1))
+    expect(sentAbout()).toEqual([null, null])
+  })
+
+  it('a not-sent line stays on the form, and does not follow "Back" to "Which board?"', async () => {
+    h.answer = { result: 'limit' }
+    await openWhich('gone')
+    const sheet = await choose('gone', M19)
+    fireEvent.click(send())
+    expect(await sheet.findByRole('alert')).toHaveTextContent('Not sent.')
+    expect(screen.getByRole('dialog', { name: STEPS.gone.title })).toHaveTextContent(`About ${M19}`)
+    fireEvent.click(back())
+    await screen.findByRole('dialog', { name: WHICH })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await choose('gone', WHOLE_GYM)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('the next visit asks again', async () => {
+    await openWhich('setup')
+    await choose('setup', M19)
+    await reopen()
+    fireEvent.click(row('setup'))
+    await screen.findByRole('dialog', { name: WHICH })
+    expect(whichRows()).toEqual([M17, M19])
+  })
+
+  it('takes no history entry of its own', async () => {
+    await openSheet({ gym: TWO })
+    const entries = window.history.length
+    fireEvent.click(row('gone'))
+    await screen.findByRole('dialog', { name: WHICH })
+    await choose('gone', M17)
+    expect(window.history.length).toBe(entries)
   })
 })
 
