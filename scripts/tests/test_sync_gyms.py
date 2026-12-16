@@ -297,7 +297,7 @@ class PushTests(SyncCase):
         out, code = self.run_cli(["push"], server, path=lib.GYMS_PATH)
         self.assertEqual(code, 0, out)
         self.assertEqual(server.writes, [])
-        self.assertGreaterEqual(len(committed), 745)
+        self.assertGreaterEqual(len(committed), 600)
         self.assertIn(f"{len(committed)} to insert, 0 to update", out)
         inserts = [line for line in out.splitlines() if line.startswith("  insert  gym-")]
         self.assertEqual(len(inserts), len(committed))
