@@ -16,6 +16,7 @@ escaping of printed names and notes) · `scripts/gym_cli.py` (what the table scr
 same way) ·
 `scripts/sync_gyms.py` (file to table and back) · `scripts/gym_admin.py` (the owner's tool) ·
 `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
+`scripts/find_gym_addresses.py` (finds and checks addresses, takes a reviewed sheet of them) ·
 `scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
 (the one-off import) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
 (the two switches and the indexing rule) · `site/app/gyms/**` (the four page kinds) ·
@@ -24,7 +25,8 @@ same way) ·
 flags) · `web/src/boards/AddBoardSetup.tsx`, `GymPicker.tsx` (the gym step of the add flow).
 Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
 `scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
-`test_confirm_gyms.py`, `test_publish_gym_data.py`, `site/lib/*.test.ts(x)`,
+`test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_publish_gym_data.py`,
+`site/lib/*.test.ts(x)`,
 `web/src/gyms/*.test.ts(x)`, `web/src/boards/*.test.tsx`.
 
 ## Who is master of what
@@ -235,6 +237,36 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, 
 A push inserts a missing gym with the file's state and setup, and for a gym the table has
 updates only the file-owned fields that differ. A gym whose state or setup differs between
 the file and the table is listed as "not pushed, use gym_admin.py".
+
+### Fill in addresses
+
+The public list had no addresses. `scripts/find_gym_addresses.py` proposes them, and the
+owner decides:
+
+```bash
+python3 scripts/find_gym_addresses.py find --cache DIR --sheet SHEET.csv   # about 40 minutes
+# go through SHEET.csv: clear or add a yes in IMPORT?
+python3 scripts/find_gym_addresses.py take SHEET.csv            # what would change
+python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # writes gym-data/gyms.json
+```
+
+`find` writes nothing in the repository. For every gym with no address it looks for a place
+of the gym's name in OpenStreetMap within 15 km of the pin, reads that place's address and
+website, and then reads the gym's own website. The sheet's `confidence` column says what
+agreed:
+
+| `confidence` | What it means | IMPORT? |
+| --- | --- | --- |
+| `verified` | A sports place of the gym's name is within 300 m of the pin, and the gym's own site shows that street and house number. | yes |
+| `verified, pin far` | The same, but the pin is further away, and it is the only place of that name within 15 km. The address is right for the named gym; the pin is not on it. `place lat` and `place lng` are where the place is. | empty |
+| `osm only` | The place has an address and something is short: no website, a site that did not answer, the address is not on the pages read, the site shows the street and number but another postcode or none, the house number wants tidying, or the place is not a sports place. The `note` column says which. | empty |
+| `ambiguous` | Several places of the name, or several nearby addresses on the site. | empty |
+| `no address in osm`, `not found in osm` | Nothing to propose. | empty |
+
+`take` puts the address and website of every yes row on a gym that has none, and stops
+without writing when a yes row names a gym that already has another address. Afterwards push
+and publish as above. The addresses and websites are OpenStreetMap data, credited in
+`gym-data/README.md`.
 
 ### Add photos of a gym
 
