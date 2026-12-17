@@ -540,8 +540,12 @@ class Cache:
         lib.write_text_atomic(os.path.join(self.folder, f"{name}.json"),
                               json.dumps(self.data[name], ensure_ascii=False))
 
+    def page_path(self, url):
+        """The file a page's answer is kept in."""
+        return os.path.join(self.folder, "pages", hashlib.sha1(url.encode()).hexdigest() + ".json")
+
     def page(self, url):
-        path = os.path.join(self.folder, "pages", hashlib.sha1(url.encode()).hexdigest() + ".json")
+        path = self.page_path(url)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 return tuple(json.load(f))

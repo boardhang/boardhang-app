@@ -381,6 +381,70 @@ without writing when a yes row names a gym that already has another address. Aft
 and publish as above. The addresses and websites are OpenStreetMap data, credited in
 `gym-data/README.md`.
 
+### Fill in Instagram handles
+
+`scripts/find_gym_instagram.py` proposes a handle for every gym that is not closed and has a
+`website` and no `instagram`. It reads the gym's own site, never the old `gym-data/address-review.csv`. Give it a
+cache folder of its own, outside the repository. It refuses the address run's cache, which
+holds many pages kept empty from that run:
+
+    python3 scripts/find_gym_instagram.py find --cache ~/gym-ig-cache --sheet ig-review.csv
+
+Add `--limit 20` for a trial run on the first twenty gyms.
+
+#### How the sheet reads
+
+One row per gym looked at: id, IMPORT?, name, city, country, website, the proposed handle,
+every profile found with the page or pages it is on, and a note. Yes rows come first, then
+rows where one handle was found but did not earn a yes, then the rest.
+
+A yes means all of these held: the website is the gym's own site, not a social network or a
+link hub; the listed page answered from the listed host (with or without `www.`); that page
+itself links the profile, and no other profile is on it or on the contact pages read with it;
+and the handle resembles the gym's name once words like "climbing", "boulder" and "gym" are
+set aside. The site's domain may stand in for the name only when the domain resembles the
+name. The note then says "handle resembles the domain, and the domain the name".
+
+Every other row says why it has no yes:
+
+- "website is not the gym's own site": the website is on Facebook, Instagram, Linktree or the like.
+- "site did not answer": the listed page came back empty.
+- "website redirects to another site (host)": the page ended up on another host.
+- "no Instagram profile linked": no profile link in the page text read.
+- "N profiles on the pages read": several accounts, all listed in "found".
+- "found on another page, not the listed one": often another location's page of a chain.
+- "handle does not resemble the name": often the web designer's or a host institution's account.
+
+Check each yes row's gym, city and the page the handle was found on. For an unmarked row you
+agree with, put the handle in the handle column (lower case, no @, no link) and type yes. To
+refuse a yes, clear it.
+
+#### What "no profile linked" can hide
+
+It means only that the page text that was fetched held no profile link. A footer built in
+JavaScript after the page loads, a cookie wall or a bot check can hide one. Open the site in a
+browser before ruling a gym out.
+
+A page that came back empty (a timeout, a refusal, a site that was down) is kept in the cache
+as empty and fetched again on the next `find`. Running again with the same cache fetches only
+those pages again. Pages that answered are read from the cache.
+
+#### Taking the sheet
+
+Take the reviewed sheet dry first. It prints every handle it would write and writes nothing:
+
+    python3 scripts/find_gym_instagram.py take ig-review.csv
+
+It stops without writing anything when a yes row names a gym that is not in the list, has an
+empty handle or one that is not a plain handle, is marked yes twice, or names a gym that
+already has another handle. A handle set by hand is never overwritten: change it by hand or
+clear the yes. When the dry run is clean:
+
+    python3 scripts/find_gym_instagram.py take ig-review.csv --apply
+
+Then push and publish as after any edit of the list: `scripts/sync_gyms.py push --apply`,
+then `scripts/publish_gym_data.py`.
+
 ### Add photos of a gym
 
 Photos are kept by hand and shown by the content site only. They are not in
