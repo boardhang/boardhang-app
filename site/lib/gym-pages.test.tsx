@@ -18,6 +18,7 @@ vi.mock('./gyms', async (importOriginal) => {
     lng: 18,
     address: null,
     website: null,
+    instagram: null,
     led: null,
     boards: [],
   }
@@ -37,7 +38,15 @@ vi.mock('./gyms', async (importOriginal) => {
   const m2016 = { layoutId: 2, boardName: 'MoonBoard 2016' }
   const goteborg = { citySlug: 'goteborg', city: 'Göteborg' }
   const fixture: Gym[] = [
-    { ...base, id: 'gym-0001', slug: 'unconfirmed-gym', name: 'Unconfirmed Gym', state: 'unconfirmed' },
+    // A handle and neither an address nor a website.
+    {
+      ...base,
+      id: 'gym-0001',
+      slug: 'unconfirmed-gym',
+      name: 'Unconfirmed Gym',
+      state: 'unconfirmed',
+      instagram: 'unconfirmed.gym',
+    },
     {
       ...base,
       id: 'gym-0002',
@@ -52,6 +61,8 @@ vi.mock('./gyms', async (importOriginal) => {
       slug: 'confirmed-gym',
       name: 'Confirmed Gym',
       state: 'confirmed',
+      website: 'https://www.confirmed.example/',
+      instagram: 'confirmed_gym',
       boards: [board('confirmed', sets)],
     },
     { ...base, id: 'gym-0004', slug: 'closed-gym', name: 'Closed Gym', state: 'closed' },
@@ -63,6 +74,8 @@ vi.mock('./gyms', async (importOriginal) => {
       name: 'Bare Confirmed Gym',
       state: 'confirmed',
       led: true,
+      // A handle no check would let into the list: no row is built from it.
+      instagram: 'x/../evil',
       boards: [board('confirmed')],
     },
     {
@@ -340,6 +353,36 @@ describe('a gym page with several boards', () => {
     expect(text(own)).not.toContain('LED lights')
     expect(page.meta.robots).toEqual(NOINDEX)
     expect(gymSitemapPaths(directory, true)).not.toContain('/gyms/sweden/goteborg/tilting-gym')
+  })
+})
+
+describe('a gym page’s details', () => {
+  it('links the Instagram profile in a row after the website', async () => {
+    const { html, text: words } = await gym('confirmed-gym')
+    expect(html).toContain('<a href="https://www.instagram.com/confirmed_gym/" rel="nofollow noopener">@confirmed_gym</a>')
+    expect(words).toMatch(/Website confirmed\.example Instagram @confirmed_gym/)
+  })
+
+  it('shows the list for a handle alone, with that one row', async () => {
+    const { html, text: words } = await gym('unconfirmed-gym')
+    expect(count(html, '<dl')).toBe(1)
+    expect(count(html, '<dt')).toBe(1)
+    expect(words).toContain('Instagram @unconfirmed.gym')
+    expect(html).toContain('href="https://www.instagram.com/unconfirmed.gym/"')
+  })
+
+  it('shows no Instagram row, and no list, for a gym with nothing to list', async () => {
+    const { html } = await gym('bare-reported-gym')
+    expect(html).not.toContain('<dl')
+    expect(html).not.toContain('instagram.com')
+  })
+
+  it('shows no Instagram row for a handle that is not a plain handle', async () => {
+    const { html, text: words } = await gym('bare-confirmed-gym')
+    expect(html).not.toContain('instagram.com')
+    expect(words).not.toContain('evil')
+    // It was the only detail, so there is no list at all.
+    expect(html).not.toContain('<dl')
   })
 })
 

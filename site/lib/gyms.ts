@@ -36,6 +36,9 @@ export interface Gym {
   lng: number
   address: string | null
   website: string | null
+  /** The gym's Instagram account, the bare handle. Pages link it only through
+   *  `instagramUrl`. */
+  instagram: string | null
   /** Whether the board has LED lights, as the public list had it. Not checked by us. */
   led: boolean | null
   state: GymState
@@ -223,6 +226,18 @@ export const DEFAULT_BOARD_ANGLE = 40
 export function boardUrl(board: GymBoard): string {
   const query = board.angle === DEFAULT_BOARD_ANGLE ? '' : `?angle=${board.angle}`
   return `${APP_URL}/board/${board.layoutId}/catalog${query}`
+}
+
+// The shape of a gym's handle, as gym-data's check and the table's have it: Instagram's
+// characters in lower case, 1 to 30, no dot at either end. Without the `m` flag `$` is the
+// end of the text, so a line break after the handle is refused too.
+const INSTAGRAM_HANDLE = /^[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?$/
+
+/** The gym's Instagram profile, or null when it has no handle or one of another shape, so
+ *  a bad record can never become a link to somewhere else. */
+export function instagramUrl(handle: string | null): string | null {
+  if (typeof handle !== 'string' || !INSTAGRAM_HANDLE.test(handle)) return null
+  return `https://www.instagram.com/${handle}/`
 }
 
 /** The app's map, plain. Null until the map page has shipped. */

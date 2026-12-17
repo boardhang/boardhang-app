@@ -14,6 +14,7 @@ import {
   directionsUrls,
   directory,
   holdSetLine,
+  instagramUrl,
   shownBoards,
   tellUsHref,
   tellUsLabel,
@@ -199,6 +200,7 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
   const city = directory.city(gym.countrySlug, gym.citySlug)
   const others = (city?.listed ?? []).filter((other) => other.id !== gym.id)
   const closed = gym.state === 'closed'
+  const profile = instagramUrl(gym.instagram)
   // A wall that tilts is one MoonBoard, whatever the number of angles it is listed at.
   const boardCount = boardTypeCount(shownBoards(gym))
   return (
@@ -223,7 +225,7 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
       <BoardBlock gym={gym} />
       {!closed && <GymGallery className="mt-8" photos={photosFor(gym.id)} />}
 
-      {(gym.address || gym.website) && (
+      {(gym.address || gym.website || profile) && (
         <dl className="mt-8 grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
           {gym.address && (
             <>
@@ -237,6 +239,16 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
               <dd>
                 <a href={gym.website} rel="nofollow noopener">
                   {gym.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}
+                </a>
+              </dd>
+            </>
+          )}
+          {profile && (
+            <>
+              <dt className="text-[var(--muted)]">Instagram</dt>
+              <dd>
+                <a href={profile} rel="nofollow noopener">
+                  @{gym.instagram}
                 </a>
               </dd>
             </>

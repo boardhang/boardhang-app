@@ -13,6 +13,7 @@ import {
   createDirectory,
   directory,
   holdSetLine,
+  instagramUrl,
   inWords,
   regionView,
   shownBoards,
@@ -35,6 +36,7 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     lng: 18,
     address: null,
     website: null,
+    instagram: null,
     led: null,
     state: 'unconfirmed',
     boards: [],
@@ -124,6 +126,12 @@ describe('the committed list', () => {
   it('holds no board a climber reported for a confirmed gym', () => {
     for (const g of directory.gyms) {
       if (g.state === 'confirmed') expect(g.boards.map((b) => b.state), g.id).not.toContain('reported')
+    }
+  })
+
+  it('holds no Instagram handle the site would not link', () => {
+    for (const g of directory.gyms) {
+      if (g.instagram !== null) expect(instagramUrl(g.instagram), g.id).not.toBeNull()
     }
   })
 })
@@ -267,6 +275,47 @@ describe('boardUrl', () => {
       'https://www.boardhang.app/board/4/catalog?angle=25',
       'https://www.boardhang.app/board/5/catalog',
     ])
+  })
+})
+
+describe('instagramUrl', () => {
+  const thirty = 'a'.repeat(30)
+
+  it('is the profile of a plain handle', () => {
+    expect(instagramUrl('blocschmiede')).toBe('https://www.instagram.com/blocschmiede/')
+    expect(instagramUrl('a')).toBe('https://www.instagram.com/a/')
+    expect(instagramUrl('_boulder.halle_9')).toBe('https://www.instagram.com/_boulder.halle_9/')
+    expect(instagramUrl(thirty)).toBe(`https://www.instagram.com/${thirty}/`)
+  })
+
+  it('is nothing for a gym with no handle', () => {
+    expect(instagramUrl(null)).toBeNull()
+    expect(instagramUrl('')).toBeNull()
+  })
+
+  it('refuses anything that is not a plain handle, so a bad record cannot become another link', () => {
+    for (const bad of [
+      `${thirty}a`,
+      'Name',
+      '.name',
+      'name.',
+      'na/me',
+      'x/../evil',
+      'na me',
+      ' name',
+      '@name',
+      'name?x=1',
+      'name#x',
+      'https://www.instagram.com/name/',
+    ]) {
+      expect(instagramUrl(bad), JSON.stringify(bad)).toBeNull()
+    }
+  })
+
+  it('refuses a handle with a line break after it', () => {
+    expect(instagramUrl('name\n')).toBeNull()
+    expect(instagramUrl('name\r\n')).toBeNull()
+    expect(instagramUrl('name\nother')).toBeNull()
   })
 })
 

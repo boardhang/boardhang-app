@@ -871,6 +871,10 @@ of the last pull, publish and deploy.
 - The "Tell us" link is a `mailto:` to the contact address with the gym's id and name as
   the subject. The address is also shown as text, for a device with no mail app. The site
   has no report or flag form: those are in the app.
+- A gym page lists the gym's details when it has any: "Address", "Website" and
+  "Instagram", each row only when known. The Instagram row links "@handle" to the profile
+  with `rel="nofollow noopener"`, built only by `instagramUrl` (`site/lib/gyms.ts`), which
+  gives nothing for a handle of another shape.
 - Every page credits OpenStreetMap for place names.
 
 ### The map
