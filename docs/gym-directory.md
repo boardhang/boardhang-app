@@ -9,6 +9,13 @@ gym it is at, and the first such report becomes that gym's listed setup at once,
 flags, confirms or undoes reports, and can pause intake. No account is needed for any of it,
 and nobody but the app admin can add a gym.
 
+**What is on `main` so far:** the list, the database, the owner's scripts and the two
+published copies of the list. The site's `/gyms` pages and the app's gym map, gym step,
+reporting and flagging are not on `main` yet, so nothing a climber sees reads any of this.
+Where this doc says what a page or the app shows or sends, it describes what the data and
+the two functions are built for. The sections on the pages, the indexing switches and the
+app's screens return with the code they describe.
+
 **Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
 `supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
 `scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer, the
@@ -18,16 +25,12 @@ same way) ·
 `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
 `scripts/find_gym_addresses.py` (finds and checks addresses, takes a reviewed sheet of them) ·
 `scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
-(the one-off import) · `site/lib/gyms.ts` (look-ups and links) · `site/lib/gym-indexing.ts`
-(the two switches and the indexing rule) · `site/app/gyms/**` (the four page kinds) ·
-`site/components/gym-parts.tsx`, `gym-map.tsx`, `gym-map-canvas.ts` (shared pieces, the map)
-· `web/src/gyms/**` (the app's map page, `gymsStore.ts` the list, `gymReports.ts` reports and
-flags) · `web/src/boards/AddBoardSetup.tsx`, `GymPicker.tsx` (the gym step of the add flow).
+(the one-off import) · `site/lib/gyms.generated.json` and `web/public/gyms.json` (the two
+published copies, written but not yet read by any page or screen).
 Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
 `scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
-`test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_publish_gym_data.py`,
-`site/lib/*.test.ts(x)`,
-`web/src/gyms/*.test.ts(x)`, `web/src/boards/*.test.tsx`.
+`test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_find_gym_instagram.py`,
+`test_publish_gym_data.py`.
 
 ## Who is master of what
 
@@ -75,7 +78,10 @@ app admin edits identity, place, pin ─► gym-data/gyms.json ◄────�
 
 The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
-script automatically; a script test fails when a committed copy is stale.
+script automatically; a script test fails when a committed copy is stale. Both copies are
+written and committed now, and the pages and the map page that read them are not on `main`
+yet: until they are, the site copy is unused and the app copy is a static file at
+`www.boardhang.app/gyms.json` that no screen loads.
 
 The app copy holds every board of a gym in `boards`, each entry with `layoutId`, `angle`
 and `boardName`. It drops what says nothing: `null` fields, `boards` for a gym with no
@@ -93,8 +99,9 @@ copies are published again. The app copy holds it meanwhile.
 The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
 Screw-on Feet, is left out). The publish script also writes it to
-`gym-data/boards.generated.json`, which nothing ships: `web/src/gyms/gymData.test.ts` reads
-it and fails when the table and `web/src/board/boards.ts` differ. The database has its own
+`gym-data/boards.generated.json`, which nothing ships: it is there for an app test that
+fails when the table and `web/src/board/boards.ts` differ, and that test lands with the
+app's gym code. The database has its own
 copy of the boards and angles, written into the SQL function `gym_setup_is_valid`:
 `scripts/tests/test_gym_lib.py` reads the newest migration that defines the function and
 fails when its pairs and `BOARDS` differ, or when it can no longer read them.
@@ -334,7 +341,6 @@ python3 scripts/sync_gyms.py push            # what the file would add or change
 python3 scripts/sync_gyms.py push --apply
 python3 scripts/publish_gym_data.py          # writes the two copies
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, copies fresh
-(cd web && npm run test -- src/gyms)                               # board exists in the app
 ```
 
 - **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address`, `website` or
@@ -445,25 +451,6 @@ clear the yes. When the dry run is clean:
 Then push and publish as after any edit of the list: `scripts/sync_gyms.py push --apply`,
 then `scripts/publish_gym_data.py`.
 
-### Add photos of a gym
-
-Photos are kept by hand and shown by the content site only. They are not in
-`gym-data/gyms.json`, the database or the app, so no script or deploy other than the site's
-is involved.
-
-1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
-   take one from a gym's website, a map service or social media. Leave out photos in which
-   a person can be recognised unless they have agreed.
-2. Save it at `site/public/gym-photos/{gym id}/{name}.jpg` (`.jpeg`, `.png`, `.webp` and
-   `.avif` also work), about 2000 pixels on its long side at most.
-3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
-   photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
-   `credit`. The first photo leads the strip.
-4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
-   file or an empty `alt`), commit and deploy the site.
-
-To take a photo down, remove its entry and its file, and deploy.
-
 ### Change a gym's state or boards
 
 ```bash
@@ -533,21 +520,20 @@ was lost and which was sent a second time.
 
 ### Refresh the file and the site
 
-The app shows a change in the table on its next load of the list. The site and the app's
-static fallback show it only after this, at whatever rhythm suits:
+The two published copies take a change in the table only after this, at whatever rhythm
+suits:
 
 ```bash
 python3 scripts/sync_gyms.py pull            # which states and setups the table would overwrite in the file
 python3 scripts/sync_gyms.py pull --apply
 python3 scripts/publish_gym_data.py
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-(cd web && npm run test -- src/gyms)
 ```
 
 Commit the list and the copies together and open a PR. **Merging ships the app's static
-copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the
-manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep
-the old data.
+copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** once the gym
+pages are on `main`, run the manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md)
+afterwards, or they keep the old data.
 
 A pull stops and writes nothing when the table has a gym the file lacks, or a row the app
 could not show (an unknown layout id, an angle the board lacks). A gym in the file that the
@@ -684,16 +670,19 @@ A refusal writes nothing, so the report list stays empty. If the call answers `a
 the bar is not holding: take the board off again (`gym_admin.py undo $GYM --board "Mini
 2025" --angle 40 --apply`), pause intake (`gym_admin.py pause --apply`) and stop the rollout.
 
-The signed-in half is checked by hand, from the owner's own account on a preview build of
-the PR branch with the developer flag on (`localStorage.setItem('gymReportsDev', '1')`): on
+The signed-in half needs the app's gym screens, which are not on `main` yet, so it waits
+for them. It is checked by hand, from the owner's own account on a preview build of
+that branch with the developer flag on (`localStorage.setItem('gymReportsDev', '1')`): on
 the sheet of one gym that lists a board, "Another board here? Add it" adds a board of
 another type, the sheet shows it as reported by a climber, and `gym_admin.py reports` shows
 the report as signed in and as a further board. Then undo it with the `undo` command above.
 
 ### Rollout
 
-Merging ships the app at once, and the database and the site are changed by hand, so steps
-1 to 5 come before step 6.
+The database is changed by hand. Steps 1 to 3 are the whole rollout of what is on `main`
+now: no page or screen reads the table yet, so they can run at any time after the merge.
+Steps 4 to 7 belong to the site pages and the app's gym screens and wait for them; their
+order matters then, because merging the app's gym code ships it at once.
 
 1. Before applying anything, check the hosted project. In the SQL Editor:
 
@@ -731,7 +720,7 @@ Merging ships the app at once, and the database and the site are changed by hand
    reason, removes that bar. Anonymous sign-ins are expected to be off; the function
    refuses such accounts either way.
 2. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`), from
-   the PR branch or a later one. The file of that name on `feat/gym-setup-reports` holds
+   `main`. The file of that name on `feat/gym-setup-reports` holds
    one board for a gym and is never applied. This version is safe to run twice on top of
    itself. Then check what it made:
 
@@ -814,11 +803,11 @@ Merging ships the app at once, and the database and the site are changed by hand
    curl -s -G "${S[@]}" "$SUPABASE_URL/rest/v1/gyms" --data-urlencode "select=id" \
      --data-urlencode "id=eq.gym-0001" --data-urlencode "updated_at=eq.$AT"; echo   # [{"id":"gym-0001"}]
    ```
-4. Deploy the site from the PR branch, so the privacy page that describes reports and
+4. Deploy the site from the branch with the gym pages, so the privacy page that describes reports and
    flags is live before the app can send one.
-5. On a preview build of the PR branch, run the signed-in half of the smoke test.
-6. Merge the PR, after the PRs it is stacked on, in their order. The production app starts
-   reading the table and sending reports.
+5. On a preview build of the branch with the app's gym screens, run the signed-in half of
+   the smoke test.
+6. Merge that branch. The production app starts reading the table and sending reports.
 7. From then on, the refresh above (pull, publish, commit, deploy the site).
 
 Merging before steps 1 to 4 breaks nothing in the app: with no table or an empty one the
@@ -842,350 +831,10 @@ drop function if exists public.gym_setup_is_valid(int, int, int[]);
 `public.set_updated_at()` stays: other tables use it. With the tables gone the app shows
 the static file and a report ends as "not sent", as it does before step 2.
 
-Before the PR leaves draft, check `main` for another migration numbered `0019`. If one has
-landed, rename this migration, its test file (`tests/0019_gyms_rls.sql`) and its
-`run_case` line in `run_rls_test.sh` to the next free number.
-
 ### Mail
 
 Messages arrive at the site's contact address from the "Tell us" link on every gym page
 and gym sheet. The subject starts with the gym's id, which is what the scripts take.
-
-## Indexing and the two switches
-
-`site/lib/gym-indexing.ts` holds one rule and two constants. Every directory page takes
-its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries from
-`gymSitemapPaths`, so a page and the sitemap cannot disagree.
-
-- **The rule.** The front page, and a country or city page that lists at least one gym, may
-  be indexed. A gym's own page may be indexed only once it is confirmed, that is, once at
-  least one of its boards is: a reported gym's page stays out until the owner promotes a
-  board. Everything else is `noindex, follow` and absent from the sitemap. An indexed gym
-  page never shows a climber's word about that gym: the site copy leaves a reported board
-  out of a confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a
-  gym's boards through, leaves it out again. A list of gyms is another matter: a city or
-  country page, and the list of other gyms on a gym page, name a reported gym's boards with
-  "Reported by a climber", and those pages are indexed.
-- **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
-  directory page, the front page included, becomes noindex and leaves the sitemap in that
-  one deploy. Set it back to `true` and deploy to undo it.
-- **`APP_MAP_LIVE`** is `true`: every directory page links to the map in the app, opened on
-  that gym (`?gym={id}`), city or country (`?ll={lat},{lng}&z={zoom}`, worked out from the
-  gyms' positions), or plain from the front page. A closed gym's page has no such link. Set
-  it to `false` and deploy the site to take the links away. `site/next.config.ts` redirects
-  `/boards/:path*` from the apex to www, so a link typed on the wrong host still lands.
-
-## The pages
-
-`/gyms`, `/gyms/{country}`, `/gyms/{country}/{city}` and `/gyms/{country}/{city}/{gym}` are
-statically generated from the site copy (`generateStaticParams`, `dynamicParams = false`),
-so an address that is not in the file is a 404. They show the table's states and setups as
-of the last pull, publish and deploy.
-
-- A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
-  under its board box, as a strip to swipe through, each photo a link to the full file,
-  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
-  and a closed gym, shows none. A list of gyms shows no photos.
-- Under its map, a gym that is not closed has one "Get directions" button
-  (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
-  the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with
-  scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
-  Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
-  no directions of its own: it links to the gym's page.
-- A gym page has four renderings, one per state. A confirmed gym lists the boards the site
-  holds for it, a row each in one bordered list: a small picture of the board with every
-  hold set on, the board, its angle, its hold sets when known, and a quiet "Open ›". The
-  whole row is the link into the app, named for a screen reader after the board it opens
-  ("Open this board in Boardhang: MoonBoard Masters 2017 at 25°"). A reported gym shows the
-  same with "Reported by a climber. We have not checked it ourselves yet." in each row. An
-  unconfirmed gym says nothing about which board it has. What is about the gym is said once,
-  under the list: one line on what opening a board does, and the "Tell us" link. The one
-  board fact shown without our checking or a climber's word, "LED lights: yes, according to
-  the public list", is shown only on an unconfirmed gym whose `led` is `true`; a gym with a
-  known board shows the board instead. A list row does not show it. The pictures are
-  `site/public/board-thumbs/{layoutId}.webp`, made from the app's board art by
-  `site/scripts/generate-board-thumbs.mjs` (run it again when that art changes); they are
-  not under `/boards/`, which `next.config.ts` redirects to the app. With several board
-  types the line under the gym's name
-  says how many ("2 MoonBoards in Trier, Germany"); a wall that tilts, one type at two
-  angles, is one MoonBoard there. The page's description names each board type with its
-  angles.
-  No page suggests that a gym or Moon Climbing endorses Boardhang.
-- Lists and counts treat reported and confirmed alike as "board known": a
-  filled pin, each board and its angle in the list row (with "Reported by a climber" once
-  on a reported gym) and "board known for N" counts. A gym with several boards has one pin and
-  counts once. A list puts the gyms with a known board
-  first. On a city's own page the rest follow a panel that asks for their boards ("Help
-  finish the map of Berlin": they are on a public list but nobody has told us the board;
-  adding it takes a minute and no account) with a bar of the city's progress ("Board known
-  for 1 of 3 gyms"); the city's intro then only says how many are known. Under a gym's
-  page, the other gyms of its city follow the plain label "Board not known yet (N)". The site keeps every gym, unlike the
-  app's map: a city or country page is indexable only when it lists a gym, and most have
-  none with a known board yet.
-- A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
-  whole card is the link to the gym's page, where its boards open and its directions are.
-  Under the name and address each board is a small chip with its angle ("Masters 2017 ·
-  25°"; only "MoonBoard Masters" is shortened, a bare "2024" would not say which board).
-  A gym whose board is not known says "Board not known yet" inside a dashed border, and has
-  the card's one link of its own, "Add its board" (the add-board flow with the gym
-  chosen).
-- The front page lists every country as a plain link with its number of gyms, grouped by
-  continent and largest first, so the page stays short and every country page is one link
-  from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
-  not name is shown under "Elsewhere", and `continents.test.ts` fails until it is added.
-- A country page lists its towns and cities A to Z, each with its number of gyms and their
-  names. Not largest first: few cities have more than one gym, so that order looked random,
-  and a visitor looks for their own town; the map above the list shows where gyms cluster.
-- Links into the app follow what the app shows. A gym with a known board links to itself
-  on the app's map, and a city or country to the region of its gyms with a known board
-  (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
-  gym chosen (`/boards/add?gym={id}`), under "Do you climb here?" on its page and as "Add
-  its board" in its list row. All of them wait for `APP_MAP_LIVE`.
-- "Open this board" on a board of a reported or confirmed gym is the app's canonical board link,
-  `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
-  [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). 40° is the
-  default of every board in the app's registry; `web/src/gyms/gymData.test.ts` fails if
-  that changes, because `DEFAULT_BOARD_ANGLE` in `site/lib/gyms.ts` would then be wrong.
-- The "Tell us" link is a `mailto:` to the contact address with the gym's id and name as
-  the subject. The address is also shown as text, for a device with no mail app. The site
-  has no report or flag form: those are in the app.
-- A gym page lists the gym's details when it has any: "Address", "Website" and
-  "Instagram", each row only when known. The Instagram row links "@handle" to the profile
-  with `rel="nofollow noopener"`, built only by `instagramUrl` (`site/lib/gyms.ts`), which
-  gives nothing for a handle of another shape.
-- Every page credits OpenStreetMap for place names.
-
-### The map
-
-Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for a
-gym whose board is known, hollow for not confirmed. The map has no legend, and a list row
-has no dot: the row says the board in words, and has a dashed border when it is not known.
-The map is an enhancement: the list beside
-it carries the same facts, and with scripting off or the tile host unreachable the page
-reads the same.
-
-- MapLibre GL, a pinned dependency, with OpenFreeMap vector tiles (no key, no service
-  guarantee). The style URLs are two constants in `site/components/gym-map-canvas.ts`.
-- The library and its stylesheet are a separate chunk, imported when the map's box scrolls
-  into view. The box has a fixed height, so nothing shifts.
-- Pins are one clustered GeoJSON source with circle layers, not DOM markers. A tap on a pin
-  goes to the gym's page; a tap on a cluster zooms in. Some gyms share a pin (the list
-  placed several at their city's centre): a tap on such a stack goes to the city's page.
-- Cooperative gestures: one finger scrolls the page, two move the map.
-- The style follows the visitor's colour scheme.
-- MapLibre's worker ships as a separate file; `setWorkerUrl` points at the bundled copy.
-
-## The app: "Find a gym"
-
-`/boards/find` in the PWA (`web/src/gyms/`), opened from the "Find a gym" row in the boards
-drawer and from a link on the first-run page. It works with no board added and signed out.
-How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
-[navigation-and-ui-flows.md](navigation-and-ui-flows.md#web-pwa-routing).
-
-- **The list is read in three steps** (`gymsStore.ts`): live from the `gyms` table, else
-  the last good live list kept on the device (localStorage `gymsLastGood`), else the static
-  file `/gyms.json`. The saved copy, or the static file when there is none, is shown at
-  once, and the live list replaces it when it arrives. So a climber's report shows on the
-  next load of the list, with no app update and no deploy. The live read is paged, 1,000
-  rows at a time in id order, because the API caps a response at 1,000 rows.
-- **The saved copy has a version** (`{ v, gyms }`), and a copy of another version is
-  dropped, not shown. The version goes up when the shape of a gym changes in a way the
-  shape check cannot see: a copy from when a gym held one board in fields of its own would
-  read as a list of gyms with no board. The static file is checked for that old shape too,
-  because the service worker can hand out its old copy once after an update; such a file
-  counts as a failed load.
-- **Time limits.** The live read gives up after 15 seconds and the static file after 10. The
-  store does not retry a failed read itself: the Supabase client already retries a read
-  three times. A report or flag call gives up after 15 seconds and counts as not sent.
-- **The half-count rule.** A live read is good only when it returns at least one gym and at
-  least half as many gyms as the list on show. Anything less is a failed read: it is neither
-  shown nor saved. A missing table, an empty or half-seeded one, no Supabase configuration
-  and no connection all end at a working map.
-- **The static file** is served stale-while-revalidate by the service worker
-  (`web/vite.config.ts`), so the page works offline after one visit. The app host answers an
-  unknown path with the app's HTML, so a response that is not a JSON list of gyms counts as
-  a failed load. With no list from any of the three steps the page shows a retry button.
-- **A gym holds a list of boards** (`boards`, absent for a gym with none), in the table's
-  order. A board this version of the app lacks is left out and the gym keeps its other
-  boards; with none left it is shown as a gym with no known board. A hold-set id the board
-  lacks is left out.
-- **Only gyms that list a board are on the page.** A gym with no board has no pin and no
-  card, and search and "Near me" do not find it. It stays in the list for the add-board
-  flow's gym picker, and a link with its id (`?gym=`) still opens its sheet.
-- **The cards** are the gyms on the part of the map in view, nearest first: from the
-  user's position after "Near me", else from the middle of the map. They follow every move
-  of the map. With no gym in view the strip says so and offers "Go to the nearest". A
-  search matches gym name, city and country without case or accents; it shows every match,
-  wherever the map is, narrows the pins and fits the map to them. With no map the cards
-  are every gym, as a plain list. The cards are the keyboard and screen-reader route to
-  the gyms, because the pins are canvas. A card names every board of its gym, each on a
-  line of its own, with "Reported by a climber" under a board that is one. The gym picker
-  of the add flow lists a gym's boards the same way.
-- **Scrolling the cards marks a pin.** When the user scrolls the strip and it comes to
-  rest, the card in the middle is marked, with its pin. The map moves only if it must: to
-  a gym outside the view, or closer in, just far enough, when the pin is inside a cluster.
-  Such a move does not change the cards. A pin the user picks stays marked after its sheet
-  closes.
-- **Filters** sit under the search box: one per board that at least one gym has
-  ("MoonBoard 2019", without "Masters"). Each shows how many gyms in view (or in the
-  search) have that board, 0 included, and keeps its place. They narrow the pins and the
-  cards and combine with each other and with the search. A gym passes a filter when any of
-  its boards is that board, and counts once under each board type it has, also when it has
-  the type at two angles.
-- **The map** (`GymMap.tsx`) is MapLibre GL with OpenFreeMap tiles, as on the site: one
-  clustered GeoJSON source, a filled circle for a gym that lists a board (the hollow layer
-  for one without is unused on this page), a ring on the selected gym. The user's position is an orange dot in a halo. The style follows the app theme. `mapLibre.ts` is the
-  only import of the library and it is dynamic. The build names its chunk, stylesheet and
-  worker `maplibre-gl-*`; those are kept out of the service worker's precache
-  (`globIgnores`) and nothing caches them at runtime. Tiles are never cached either: the
-  tile host's terms forbid it.
-- **No connection, or the map cannot load:** the page says "The map needs a connection",
-  the map area goes away and the cards become a plain list. Search still works.
-- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, the website when there
-  is one, and under it "@handle" linking to the gym's Instagram profile when it has a
-  handle. The link is built only by `instagramUrl` (`gymLinks.ts`), which gives nothing for a
-  handle of any other shape, so a bad value from the table, the file or a saved list shows
-  no link and the rest of the sheet as usual. A gym that lists boards shows, for each board, a box with the board's
-  picture, name, angle, known hold sets and "Reported by a climber" when it is one, and
-  under the box its own "Open this board", which opens that board at that angle (it
-  behaves like any board link, `gymLinks.ts`). Two things are the gym's and show once: the
-  badge for the list's `led` flag ("LED lights" for `true`, "No LED lights listed" for
-  `false`, nothing for unknown), in the box of a gym's one board and above the boxes of a
-  gym with several, and the link "Something not right? Tell us", which opens the flag
-  sheet. A gym with no board, reachable only by a link, shows the "Not confirmed" note,
-  "I climb here" and the "Tell us" mail link with the address as text.
-- **"Another board here? Add it"** is on the sheet of a gym that lists a board and lacks at
-  least one board type, between the boards and "Tell us". It opens a second sheet
-  (`GymAddBoardSheet.tsx`) with the board types the gym does not list as pictures to tap
-  and, for the one picked, its angles (a Mini has one, 40°, and takes it). "Add to this
-  gym" sends the same report as the add-board flow, with hold sets not known, and waits
-  for the answer. Nothing is added on the device: the action is for a board the climber
-  already has in the app, or does not want there. It takes an account, because the
-  database adds a further board only for a signed-in climber. Signed out, the tap opens
-  the sign-in dialog first and the sheet opens when the session lands; a sign-in that is
-  dismissed opens nothing. A tap while the session is still being restored waits for it.
-  The answers: added closes the sheet with a thank-you, and the gym's sheet shows the new
-  board, as reported by a climber, without a reload; anything else shows a line and keeps
-  the sheet open ("This gym already lists a …", "Not added today. Try again tomorrow.",
-  "This account cannot add boards to gyms.", "You have already sent this board for this
-  gym.", "Not sent. Check your connection and try again."). A sheet closed while the call
-  runs opens again ready to send; the answer of the earlier visit still shows its
-  thank-you and updates the gym, and changes nothing else in the sheet. A board type the
-  gym lists at another angle, or with other hold sets, is not on offer here: that is what
-  "Tell us" is for.
-- **"Near me"** (`useNearMe.ts`) asks for the location only when tapped, never on load. On
-  success it centres the map, shows a dot and puts distances on the cards; when the nearest
-  gym is more than about 200 km away it shows the user and that gym together. Denied,
-  unavailable, timed out and unsupported each get one plain message on the page. The
-  position is not stored and not sent anywhere.
-
-## Reporting and flagging from the app
-
-`web/src/gyms/gymReports.ts` owns the device id, the two calls, the rule for whether a
-climber's board is among the boards a gym lists and the messages. Its functions never throw: a network error, a missing
-client, an unexpected answer and `unknown_gym` all end as "unavailable".
-
-- **Where sending is on.** Only on the production host, `www.boardhang.app`. A preview or a
-  local build sends nothing, because previews talk to the production database. A developer
-  switches it on for one browser with `localStorage.setItem('gymReportsDev', '1')`.
-- **What a request carries.** The gym id, the device id, a board, an angle, hold sets and,
-  for a flag, a note and the listed board the flag is about (its type and angle, as the
-  device's list has it). The account id is taken from the session by the database when the
-  caller is signed in. A request never carries a position, and no step asks for one.
-- **Hold sets** are sent only when the climber changed the hold-set selection on the setup
-  page: the board's filterable hold-set ids in the selection, sorted. An untouched
-  selection is sent as not known.
-- **Whether the climber's board is listed** (`setupsMatch`). The climber's board is
-  compared with one entry of the gym's list: the one of its board type at its angle, or
-  failing that the one of its board type. No such entry: the type is not listed. An entry
-  at another angle differs, and so does one whose hold sets contradict the climber's; hold
-  sets are compared as sets, and only when both sides know them. A gym that has the type
-  at both angles matches either.
-- **The gym step of the add flow** (`AddBoardSetup.tsx`, `GymPicker.tsx`). Step 2 has an
-  optional row, "Is this board at a gym?", that opens a search over the gym list, as a list
-  or on a map of every gym (a tapped pin shows a card with "Choose"; no position is asked
-  for, and the map loads only when that view is opened). Only a gym on the list can be
-  chosen. The row is hidden when the list cannot be loaded. Under the chosen gym the row
-  names the boards it lists, one line each. On "Add board" the board is added on the device
-  first, exactly as with no gym chosen, and then something is sent, or nothing, without
-  being waited for. What the row offers and what is sent follow from where the climber's
-  board is among the gym's boards:
-
-  | The chosen gym | Signed in | The row shows | "Add board" sends |
-  | --- | --- | --- | --- |
-  | lists no board | either | "No board is listed for this gym yet" | a report |
-  | lists this type at this angle, hold sets agree or are not known | either | nothing more | nothing |
-  | lists this type at this angle with other hold sets | either | a box, "the listed hold sets are wrong" | a flag about that board, when ticked |
-  | lists this type at another angle | either | two boxes, "the listed angle is wrong" and "this gym has it at both angles", of which one can be ticked | a flag about that board, when one is ticked; the second marks it as an addition |
-  | lists boards, none of this type | yes | "Your board will be added to this gym" | a report |
-  | lists boards, none of this type | no | a "Sign in to add yours" button and a box, "this gym also has this board" | a flag marked as an addition, when ticked |
-
-  Every box is off by default, and a box ticked in one case does not count in another. A
-  flag carries the climber's setup as the suggestion. A flag marked as an addition has a
-  note that starts "This gym also has this board." (`ADDITION_NOTE`, the same sentence as
-  `ADDITION_PREFIX` in `scripts/gym_admin.py`, which is how the owner's `flags` command
-  tells additions from corrections; the two are kept in step by hand). If the server
-  answers `no_setup` to a flag, because the device's list was old, the same setup is sent
-  as a report instead.
-- **Signing in from the gym step.** "Sign in to add yours" opens the sign-in dialog over
-  step 2, which stays mounted with its angle, hold sets and gym. When the session lands the
-  dialog closes and the row reads "Your board will be added to this gym". Signed in is any
-  status but signed out. While the session is still being restored at launch the row shows
-  the gym's boards and neither the sign-in button nor the promise; "Add board" pressed in
-  that moment adds the board at once, and the report is sent once the session is there, or
-  not at all when there is none (`sendReportOnceSignedIn`).
-- **"I climb here"** on the sheet of a gym with no board opens the add flow with that gym
-  chosen. The tap sends nothing. A board the climber has already added opens its edit page,
-  and nothing is reported from there.
-- **"Another board here? Add it"** on the sheet of a gym that lists a board sends a report
-  without adding a board on the device; see
-  [The app: "Find a gym"](#the-app-find-a-gym). It is the way to report a board the
-  climber already has in the app.
-- **"Something not right? Tell us"** on the sheet of a gym that lists a board opens the
-  flag sheet (`GymFlagSheet.tsx`). It opens on one question, "What is wrong?", with three
-  answers, and each answer shows only what it needs, with "Back" one step at a time:
-  - **The board or the angle is wrong:** the boards as pictures to tap, the listed ones
-    marked, and the angle under them. The board the flag is about starts chosen when it has
-    more than one angle. A chosen board needs an angle before "Send" is enabled; a board
-    with one angle takes it. A board at an angle the gym lists cannot be sent.
-  - **The board is gone or the gym is closed:** a note that starts "Board gone or gym
-    closed. ". A flag has no reason field, so this text is how the owner tells such a flag
-    apart; the climber can edit it.
-  - **Something else:** a note.
-
-  When the gym lists more than one board, the first two answers ask **"Which board?"**
-  before their form: the gym's boards, one row each, and for "gone" one more row, "The
-  whole gym". The chosen board is sent as what the flag is about. "The whole gym" and
-  "Something else" name no board. With one board listed nothing is asked: "The board or the
-  angle is wrong" is about that board, and "gone" names none, as it can mean the gym.
-
-  A note is at most 280 characters and optional beside a board. A flag with neither a board
-  nor a note cannot be sent. After a flag is sent, or found already sent, the action reads
-  "Thanks, sent" until the next page load. Any other answer shows a line in the sheet and
-  keeps it open. A sheet closed while the call runs opens again on the question, ready to
-  send; the answer of the earlier visit is still thanked for and remembered.
-- **The server's answer is the truth.** Every answer the database gives after it has read
-  the gym (`applied`, `already_known`, `sign_in_needed` and the limit on further boards)
-  carries the gym's state and its whole list of boards, and the gym's boards in the loaded
-  list and in the saved copy are replaced with them, so the map is right without a reload.
-  An answer without a list leaves the device's copy alone. A live read that was already
-  under way when the answer came does not undo it: the store lays such boards over every
-  list it shows until a read that started later completes. A `limit` answer with a list is
-  the limit on further boards; one without is the device's or the day's.
-- **Messages after adding a board.** Applied, for a first board and a further one alike: a
-  thank-you that other climbers can now find the board at the gym. Already known: the
-  board of that type the gym lists, and its angle. Both carry a "See it" button that opens
-  the gym on the map (the app shell hands `gymReports.ts` the way in with
-  `setOpenGymOnMap`). `sign_in_needed` to a signed-out climber, whose list was old: the gym
-  lists other boards, sign in to add yours, with "See it". The same answer to a signed-in
-  climber means the database does not accept the account (its email is not confirmed, or
-  it is closed): the board was not added and this account cannot add boards to gyms, with
-  no button. The message asks the client for the session (`hasSession`) to tell the two
-  apart. The limit on further boards: the board was not added today, try again tomorrow.
-  A stored flag: "Thanks. We'll check {gym}." Anything else that was not sent (the device's
-  limit, no connection, sending off, already sent, invalid) says nothing: the board was
-  added, and a message offers no retry. They are raised from `gymReports.ts`, because the
-  add flow has moved on to the catalog by then.
 
 ## The import (already run)
 
