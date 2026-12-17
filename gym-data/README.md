@@ -5,9 +5,9 @@ sorted by id. How it is used, and the runbook for correcting, confirming and clo
 are in [`docs/gym-directory.md`](../docs/gym-directory.md).
 
 - **Identity, place and pin are edited here by hand.** `id`, the slugs, `name`, `country`,
-  `city`, `lat`, `lng`, `address`, `website` and `led` have this file as their master, and
-  git is the record of every change. `python3 scripts/sync_gyms.py push` carries them to the
-  database. The list was imported once (`scripts/import_gyms.py`, which refuses to run
+  `city`, `lat`, `lng`, `address`, `website`, `instagram` and `led` have this file as their
+  master, and git is the record of every change. `python3 scripts/sync_gyms.py push` carries
+  them to the database. The list was imported once (`scripts/import_gyms.py`, which refuses to run
   again).
 - **State and boards are mastered in the database.** `state` and `boards` in this file are
   a copy, refreshed by `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push
@@ -47,3 +47,9 @@ Names corrected by hand afterwards are part of the same file.
 Most `address` and `website` values were read from OpenStreetMap in December 2026 with
 `scripts/find_gym_addresses.py`, each one checked against the gym's own website before it
 was taken, and are under the same credit and licence. The rest were written by hand.
+
+The `instagram` handles were found in December 2026 with `scripts/find_gym_instagram.py`,
+which takes a handle only from the gym's own website, when that page links exactly one
+Instagram account and its name resembles the gym's. Every one was looked over before it was
+written. A few were added by hand from the gym's own site. The handles in the address run's
+sheet were not used.
