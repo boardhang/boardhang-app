@@ -1,8 +1,7 @@
 'use client'
 
-// Directions to a gym: one button on its page ("Get directions"), one text link in its row
-// in a list of gyms ("Directions"). Either is a plain link to Google Maps, so it works with
-// scripting off and on any device. On an Apple device, which also has Apple Maps, a tap
+// Directions to a gym: one button on its page ("Get directions"). It is a plain link to
+// Google Maps, so it works with scripting off and on any device. On an Apple device, which also has Apple Maps, a tap
 // opens a small chooser between the two instead.
 
 import { useRef, type MouseEvent } from 'react'
@@ -30,14 +29,11 @@ export function GymDirections({
   gymName,
   google,
   apple,
-  variant = 'button',
   className = '',
 }: {
   gymName: string
   google: string
   apple: string
-  /** `button` on the gym's page; `link`, plain text, in a row of a list. */
-  variant?: 'button' | 'link'
   className?: string
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -53,22 +49,15 @@ export function GymDirections({
 
   return (
     <div className={className}>
-      {variant === 'button' ? (
-        <a href={google} rel="noopener" onClick={open} className={button}>
-          <Arrow />
-          Get directions
-        </a>
-      ) : (
-        <a href={google} rel="noopener" onClick={open}>
-          Directions
-        </a>
-      )}
+      <a href={google} rel="noopener" onClick={open} className={button}>
+        <Arrow />
+        Get directions
+      </a>
       <dialog
         ref={dialog}
         aria-label={`Directions to ${gymName}`}
         // A tap outside the box lands on the dialog itself, which is the backdrop.
         onClick={(event) => event.target === event.currentTarget && close()}
-        // Its own text size and weight: in a list row it sits inside smaller, heavier text.
         className="m-auto mb-0 w-full max-w-none rounded-t-2xl border border-[var(--border)] bg-[var(--background)] p-0 text-base font-normal text-[var(--foreground)] backdrop:bg-black/60 sm:mb-auto sm:max-w-sm sm:rounded-2xl"
       >
         <div className="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">

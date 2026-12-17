@@ -1,14 +1,12 @@
 // Shared pieces of the gym directory pages (app/gyms/**). Server components: every fact
-// and every link is in the HTML. The map beside them (gym-map.tsx) and the chooser of map
-// apps behind a "Directions" link (gym-directions.tsx) are enhancements.
+// and every link is in the HTML. The map beside them (gym-map.tsx) is an enhancement.
 
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { robotsFor, type DirectoryPage } from '@/lib/gym-indexing'
-import { appAddBoardUrl, boardKnown, boardLine, boardUrl, directionsUrls, directory, shownBoards, type Gym, type GymBoard } from '@/lib/gyms'
+import { appAddBoardUrl, boardKnown, boardLine, directory, shownBoards, type Gym, type GymBoard } from '@/lib/gyms'
 import { og } from '@/lib/og'
-import { GymDirections } from './gym-directions'
 import type { MapPin } from './gym-map'
 
 /** Metadata every directory page shares: canonical, Open Graph and the robots value. */
@@ -69,17 +67,16 @@ function GymRows({ gyms, className = 'mt-6' }: { gyms: Gym[]; className?: string
   )
 }
 
-/** A gym in a list: a card that is one link to the gym's page, with what a climber does
- *  next as links inside it. The name's link is stretched over the whole card
- *  (`after:inset-0`); the links under it sit above that (`relative z-10`). Each board the
- *  gym lists has a line of its own, and with several each "Open" link names its board. A gym
- *  whose board is not known has a dashed border and asks for the board. */
+/** A gym in a list: a card that is one link to the gym's page, where its boards open and
+ *  its directions are. The name's link is stretched over the whole card (`after:inset-0`).
+ *  Each board the gym lists is a small chip; a gym whose board is not known has a dashed
+ *  border and one link of its own, "Add its board", which sits above the card's link
+ *  (`relative z-10`). */
 function GymRow({ gym }: { gym: Gym }) {
   const boards = shownBoards(gym)
   const known = boards.length > 0
-  const lines = known
-    ? boards.map((board) => `${boardLine(board)}${board.state === 'reported' ? ' · Reported by a climber' : ''}`)
-    : ['Board not known yet']
+  // Shown boards are all confirmed or all reported (`shownBoards`), so the label is said once.
+  const reported = known && boards.every((board) => board.state === 'reported')
   const addBoard = appAddBoardUrl(gym)
   return (
     <li
@@ -88,29 +85,33 @@ function GymRow({ gym }: { gym: Gym }) {
       <div className="min-w-0 flex-1">
         <Link
           href={directory.gymPath(gym)}
-          className="text-lg leading-snug font-semibold !text-[var(--foreground)] no-underline after:absolute after:inset-0 hover:no-underline"
+          className="text-lg leading-snug font-semibold !text-[var(--foreground)] no-underline after:absolute after:inset-0 hover:!no-underline"
         >
           {gym.name}
         </Link>
         {gym.address && <p className="mt-0.5 text-sm text-[var(--muted)]">{gym.address}</p>}
-        <div className="mt-1 grid gap-y-0.5 text-sm text-[var(--muted)]">
-          {lines.map((line, i) => (
-            <p key={line} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {line}
-              {/* The LED flag is about the gym, so it is said once, after its last board. */}
-              {i === lines.length - 1 && <LedBadge gym={gym} />}
-            </p>
-          ))}
-        </div>
-        <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-medium">
-          {boards.map((board) => (
-            <a key={boardLine(board)} href={boardUrl(board)}>
-              {boards.length === 1 ? 'Open board' : `Open ${shortBoardLine(board)}`}
-            </a>
-          ))}
-          {addBoard && <a href={addBoard}>Add its board</a>}
-          <GymDirections variant="link" gymName={gym.name} {...directionsUrls(gym)} />
-        </div>
+        {known ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {boards.map((board) => (
+              <span
+                key={`${board.layoutId}-${board.angle}`}
+                className="rounded-md bg-[var(--border)]/50 px-2 py-0.5 text-xs font-medium"
+              >
+                {shortBoardLine(board)}
+              </span>
+            ))}
+            {reported && <span className="text-xs text-[var(--muted)]">Reported by a climber</span>}
+          </div>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-[var(--muted)]">Board not known yet</p>
+            {addBoard && (
+              <p className="relative z-10 mt-2 text-sm font-medium">
+                <a href={addBoard}>Add its board</a>
+              </p>
+            )}
+          </>
+        )}
       </div>
       <span aria-hidden className="shrink-0 self-center text-xl text-[var(--muted)]">
         ›
@@ -119,22 +120,10 @@ function GymRow({ gym }: { gym: Gym }) {
   )
 }
 
-/** A board as a link among several names it: "Masters 2017 · 25°". Every board is a
- *  MoonBoard, and the line above the links says so in full. */
+/** A board in a chip: "Masters 2017 · 25°". Only "MoonBoard Masters" is shortened: a bare
+ *  "2024" would not say which board it is. */
 function shortBoardLine(board: GymBoard): string {
-  return boardLine(board).replace(/^MoonBoard /, '')
-}
-
-/** "LED" on a gym the public list says has LED lights. It is the list's word, not ours,
- *  and shown only when it says yes: the gym's page says where it comes from. */
-function LedBadge({ gym }: { gym: Gym }) {
-  if (gym.led !== true) return null
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">
-      <span aria-hidden className="size-1.5 rounded-full bg-[var(--color-led)]" />
-      LED
-    </span>
-  )
+  return boardLine(board).replace(/^MoonBoard (?=Masters )/, '')
 }
 
 /** A link to the map in the app. Renders nothing while the map page has not shipped

@@ -891,7 +891,7 @@ of the last pull, publish and deploy.
   the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with
   scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
   Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
-  the same thing as a text link, "Directions".
+  no directions of its own: it links to the gym's page.
 - A gym page has four renderings, one per state. A confirmed gym lists the boards the site
   holds for it, a row each in one bordered list: a small picture of the board with every
   hold set on, the board, its angle, its hold sets when known, and a quiet "Open ›". The
@@ -902,7 +902,7 @@ of the last pull, publish and deploy.
   under the list: one line on what opening a board does, and the "Tell us" link. The one
   board fact shown without our checking or a climber's word, "LED lights: yes, according to
   the public list", is shown only on an unconfirmed gym whose `led` is `true`; a gym with a
-  known board shows the board instead. A list row shows it as an "LED" badge, without the source. The pictures are
+  known board shows the board instead. A list row does not show it. The pictures are
   `site/public/board-thumbs/{layoutId}.webp`, made from the app's board art by
   `site/scripts/generate-board-thumbs.mjs` (run it again when that art changes); they are
   not under `/boards/`, which `next.config.ts` redirects to the app. With several board
@@ -912,18 +912,19 @@ of the last pull, publish and deploy.
   angles.
   No page suggests that a gym or Moon Climbing endorses Boardhang.
 - Lists and counts treat reported and confirmed alike as "board known": a
-  filled pin, each board and its angle in the list row (with "Reported by a climber" on a
-  reported one) and "board known for N" counts. A gym with several boards has one pin and
+  filled pin, each board and its angle in the list row (with "Reported by a climber" once
+  on a reported gym) and "board known for N" counts. A gym with several boards has one pin and
   counts once. A list puts the gyms with a known board
   first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
   app's map: a city or country page is indexable only when it lists a gym, and most have
   none with a known board yet.
 - A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
-  whole card is the link to the gym's page. Under the name it says the board and angle, one
-  line per board, or "Board not known yet" inside a dashed border, and has links of its
-  own: "Open board" (the gym page's "Open this board") or, for an unconfirmed gym, "Add its
-  board" (the add-board flow with the gym chosen), and "Directions". A gym with several
-  boards has one "Open" link per board, named after it ("Open Masters 2017 · 25°").
+  whole card is the link to the gym's page, where its boards open and its directions are.
+  Under the name and address each board is a small chip with its angle ("Masters 2017 ·
+  25°"; only "MoonBoard Masters" is shortened, a bare "2024" would not say which board).
+  A gym whose board is not known says "Board not known yet" inside a dashed border, and has
+  the card's one link of its own, "Add its board" (the add-board flow with the gym
+  chosen).
 - The front page lists every country as a plain link with its number of gyms, grouped by
   continent and largest first, so the page stays short and every country page is one link
   from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does

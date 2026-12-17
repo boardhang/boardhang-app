@@ -213,7 +213,7 @@ for the site as a whole:
   it is confirmed), and `sitemap.ts` reads its entries from it.
 - **Two client components.** `site/components/gym-map.tsx` is a map that mounts when
   it scrolls into view, and `site/components/gym-directions.tsx` is the "Get directions"
-  button of a gym page and the "Directions" link of a gym's row in a list: a plain link
+  button of a gym page: a plain link
   that opens a chooser of map apps on an Apple device. Both are
   enhancements only: the page's facts and links are server-rendered, so the "readable in
   raw HTML" rule below still holds.

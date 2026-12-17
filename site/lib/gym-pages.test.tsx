@@ -414,7 +414,7 @@ describe('the list pages', () => {
     const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
     expect(out).toContain('5 gyms in Stockholm, Sweden have a MoonBoard. Board known for 4 so far.')
-    expect(out).toContain('MoonBoard 2024 · 25° · Reported by a climber')
+    expect(out).toContain('MoonBoard 2024 · 25° Reported by a climber')
     // No legend above the map.
     expect(out).not.toContain('Board known: confirmed by us')
     expect(out).not.toContain('Closed Gym')
@@ -514,43 +514,37 @@ describe('a gym in a list', () => {
     expect(await row('Unconfirmed Gym')).toContain('href="/gyms/sweden/stockholm/unconfirmed-gym"')
   })
 
-  it('with a known board says which, and opens it in the app', async () => {
+  it('with a known board says which in a chip, and leaves opening it to the gym page', async () => {
     for (const name of ['Confirmed Gym', 'Reported Gym']) {
       const html = await row(name)
-      expect(text(html)).toContain('MoonBoard 2024 · 25°')
-      expect(text(html)).toContain('Open board')
-      expect(html).toContain('href="https://www.boardhang.app/board/3/catalog?angle=25"')
+      // "MoonBoard 2024" stays whole: only "MoonBoard Masters" is shortened.
+      expect(html).toMatch(/<span[^>]*>MoonBoard 2024 · 25°<\/span>/)
+      // The card is one link to the gym's page: no board, add-board or directions link in it.
+      expect(html).not.toContain('/catalog')
       expect(html).not.toContain('/boards/add?gym=')
+      expect(text(html)).not.toContain('Directions')
     }
   })
 
-  it('with two boards names both, each on its own line, and opens each by name', async () => {
-    const html = await row('Two Boards Gym', 'goteborg')
-    const words = text(html)
-    expect(words).toContain('MoonBoard Masters 2017 · 25°')
-    expect(words).toContain('MoonBoard Masters 2019 · 40°')
-    expect(html).toMatch(/<p[^>]*>MoonBoard Masters 2017 · 25°<\/p>/)
-    expect(html).toContain('<a href="https://www.boardhang.app/board/4/catalog?angle=25">Open Masters 2017 · 25°</a>')
-    expect(html).toContain('<a href="https://www.boardhang.app/board/5/catalog">Open Masters 2019 · 40°</a>')
-    expect(words).not.toContain('Open board')
-    // The LED badge is the gym's: once, after the last board.
-    expect(count(words, 'LED')).toBe(1)
-    expect(words.indexOf('LED')).toBeGreaterThan(words.indexOf('MoonBoard Masters 2019 · 40°'))
+  it('with two boards names both, a chip each, in order', async () => {
+    const words = text(await row('Two Boards Gym', 'goteborg'))
+    expect(words).toContain('Masters 2017 · 25°')
+    expect(words).toContain('Masters 2019 · 40°')
+    expect(words.indexOf('Masters 2017')).toBeLessThan(words.indexOf('Masters 2019'))
   })
 
   it('with a confirmed and a reported board names the confirmed one only', async () => {
-    const html = await row('Mixed Gym', 'goteborg')
-    expect(text(html)).toContain('MoonBoard Masters 2019 · 40°')
-    expect(text(html)).not.toContain('Masters 2017')
-    expect(text(html)).not.toContain('Reported by a climber')
-    expect(text(html)).toContain('Open board')
-    expect(html).not.toContain('/board/4/catalog')
+    const words = text(await row('Mixed Gym', 'goteborg'))
+    expect(words).toContain('Masters 2019 · 40°')
+    expect(words).not.toContain('Masters 2017')
+    expect(words).not.toContain('Reported by a climber')
   })
 
-  it('with two reported boards carries the label on each', async () => {
+  it('with two reported boards says once that a climber reported them', async () => {
     const words = text(await row('Tilting Gym', 'goteborg'))
-    expect(words).toContain('MoonBoard 2016 · 40° · Reported by a climber')
-    expect(words).toContain('MoonBoard 2016 · 25° · Reported by a climber')
+    expect(words).toContain('MoonBoard 2016 · 40°')
+    expect(words).toContain('MoonBoard 2016 · 25°')
+    expect(count(words, 'Reported by a climber')).toBe(1)
   })
 
   it('with no known board says so, and links to the add-board flow with it chosen', async () => {
@@ -561,19 +555,8 @@ describe('a gym in a list', () => {
     expect(html).not.toContain('/catalog')
   })
 
-  it('has directions to its pin, with the chooser of the gym page', async () => {
-    for (const name of ['Confirmed Gym', 'Unconfirmed Gym']) {
-      const html = await row(name)
-      expect(text(html)).toContain('Directions')
-      expect(html).toContain('href="https://www.google.com/maps/dir/?api=1&amp;destination=59.3,18"')
-      expect(html).toContain('href="https://maps.apple.com/?daddr=59.3,18&amp;dirflg=d"')
-      expect(html).toMatch(new RegExp(`<dialog(?![^>]*\\sopen)[^>]*aria-label="Directions to ${name}"`))
-    }
-  })
-
-  it('says LED only where the public list says yes', async () => {
-    expect(text(await row('Bare Confirmed Gym'))).toContain('LED')
-    expect(text(await row('Confirmed Gym'))).not.toContain('LED')
+  it('says nothing about LED lights', async () => {
+    expect(text(await row('Bare Confirmed Gym'))).not.toContain('LED')
   })
 })
 
