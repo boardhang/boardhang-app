@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapRegionUrl, boardKnownCount, directory, plural } from '@/lib/gyms'
+import { appMapRegionUrl, directory, plural } from '@/lib/gyms'
 
 type Params = { country: string }
 
@@ -33,7 +33,6 @@ export default async function CountryPage({ params }: { params: Promise<Params> 
     .filter((city) => city.listed.length > 0)
     .sort((a, b) => b.listed.length - a.listed.length || a.name.localeCompare(b.name, 'en'))
   const n = country.listed.length
-  const known = boardKnownCount(country.listed)
   return (
     <>
       <Crumbs items={[{ label: 'Gyms', path: '/gyms' }, { label: country.name }]} />
@@ -44,8 +43,7 @@ export default async function CountryPage({ params }: { params: Promise<Params> 
         <>
           <p className="mt-4 text-[var(--muted)]">
             {plural(n, 'gym', 'gyms')} in {country.name} {n === 1 ? 'has' : 'have'} a MoonBoard, in{' '}
-            {plural(cities.length, 'town', 'towns and cities')}.{' '}
-            {known === 0 ? 'No board is known yet.' : `Board known for ${known} so far.`}
+            {plural(cities.length, 'town', 'towns and cities')}.
           </p>
           <GymMap className="mt-6 h-80" pins={pinsFor(country.listed)} />
           <ul className="mt-6 divide-y divide-[var(--border)] border-y border-[var(--border)]">

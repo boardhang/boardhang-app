@@ -205,7 +205,7 @@ describe('the list pages', () => {
   it('a city lists a reported gym with its board and the label, and counts it as known', async () => {
     const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
-    expect(out).toContain('5 gyms in Stockholm, Sweden have a MoonBoard. Board known for 4 so far.')
+    expect(out).toContain('5 gyms in Stockholm, Sweden have a MoonBoard.')
     expect(out).toContain('MoonBoard 2024 · 25° · Reported by a climber')
     // No legend above the map.
     expect(out).not.toContain('Board known: confirmed by us')
@@ -215,7 +215,7 @@ describe('the list pages', () => {
   it('a city whose only gym is reported is indexable and in the sitemap; the gym is not', async () => {
     const params = Promise.resolve({ country: 'sweden', city: 'umea' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
-    expect(out).toContain('1 gym in Umeå, Sweden has a MoonBoard. Board known for 1 so far.')
+    expect(out).toContain('1 gym in Umeå, Sweden has a MoonBoard.')
     expect((await cityPage.generateMetadata({ params })).robots).toBeUndefined()
     const paths = gymSitemapPaths(directory, true)
     expect(paths).toContain('/gyms/sweden/umea')
@@ -226,7 +226,7 @@ describe('the list pages', () => {
   it('a country counts reported and confirmed gyms together; the front page lists it under its continent', async () => {
     const params = Promise.resolve({ country: 'sweden' })
     const country = text(renderToStaticMarkup(await countryPage.default({ params })))
-    expect(country).toContain('Board known for 5 so far.')
+    expect(country).toContain('6 gyms in Sweden have a MoonBoard')
     const front = text(renderToStaticMarkup(frontPage.default()))
     // The front page lists each country under its continent, with its number of gyms.
     expect(front).toContain('Europe 6 gyms Sweden 6')

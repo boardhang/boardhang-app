@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapRegionUrl, boardKnownCount, directory, plural } from '@/lib/gyms'
+import { appMapRegionUrl, directory, plural } from '@/lib/gyms'
 
 type Params = { country: string; city: string }
 
@@ -33,7 +33,6 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
   const city = directory.city(p.country, p.city)
   if (!city) notFound()
   const n = city.listed.length
-  const known = boardKnownCount(city.listed)
   return (
     <>
       <Crumbs
@@ -51,10 +50,7 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
       ) : (
         <>
           <p className="mt-4 text-[var(--muted)]">
-            {plural(n, 'gym', 'gyms')} in {city.name}, {city.country} {n === 1 ? 'has' : 'have'} a MoonBoard.{' '}
-            {known === 0
-              ? `${n === 1 ? 'Its board is not' : 'No board is'} known yet: if you climb here, tell us which board it is.`
-              : `Board known for ${known} so far.`}
+            {plural(n, 'gym', 'gyms')} in {city.name}, {city.country} {n === 1 ? 'has' : 'have'} a MoonBoard.
           </p>
           <GymMap className="mt-6 h-72" pins={pinsFor(city.listed)} />
           <GymList gyms={city.listed} />
