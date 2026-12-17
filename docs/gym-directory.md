@@ -111,7 +111,7 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `lat`, `lng` | The pin. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `instagram` | Optional, `null` when unknown. The gym's Instagram account as the bare name in lower case, with no "@" and no URL: `blocschmiede`, not `@blocschmiede` or a link to the profile. Letters, digits, `_` and `.`, at most 30 characters, no dot at either end. |
-| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true`, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true` and the gym has no known board, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
 | `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
 | `boards` | Every board the gym has, as a list. Empty for a gym without one. |
 
@@ -892,18 +892,24 @@ of the last pull, publish and deploy.
   scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
   Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
   the same thing as a text link, "Directions".
-- A gym page has four renderings, one per state. A confirmed gym shows each board the site
-  holds for it in a box of its own: the board, its angle, its hold sets when known, and its
-  own "Open this board in Boardhang". A reported gym shows the same with "Reported by a
-  climber. We have not checked it ourselves yet." in each box. An unconfirmed gym says
-  nothing about which board it has. What is about the gym is said once: in the box of a
-  gym's one board, and under the boxes of a gym with several. That is the "Tell us" link
-  and the one board fact shown without our checking or a climber's word, "LED lights: yes,
-  according to the public list", on gyms whose `led` is `true`; a list row shows it as an
-  "LED" badge, without the source. With several board types the line under the gym's name
+- A gym page has four renderings, one per state. A confirmed gym lists the boards the site
+  holds for it, a row each in one bordered list: a small picture of the board with every
+  hold set on, the board, its angle, its hold sets when known, and a quiet "Open ›". The
+  whole row is the link into the app, named for a screen reader after the board it opens
+  ("Open this board in Boardhang: MoonBoard Masters 2017 at 25°"). A reported gym shows the
+  same with "Reported by a climber. We have not checked it ourselves yet." in each row. An
+  unconfirmed gym says nothing about which board it has. What is about the gym is said once,
+  under the list: one line on what opening a board does, and the "Tell us" link. The one
+  board fact shown without our checking or a climber's word, "LED lights: yes, according to
+  the public list", is shown only on an unconfirmed gym whose `led` is `true`; a gym with a
+  known board shows the board instead. A list row shows it as an "LED" badge, without the source. The pictures are
+  `site/public/board-thumbs/{layoutId}.webp`, made from the app's board art by
+  `site/scripts/generate-board-thumbs.mjs` (run it again when that art changes); they are
+  not under `/boards/`, which `next.config.ts` redirects to the app. With several board
+  types the line under the gym's name
   says how many ("2 MoonBoards in Trier, Germany"); a wall that tilts, one type at two
   angles, is one MoonBoard there. The page's description names each board type with its
-  angles, and with several boxes each button says which board it opens to a screen reader.
+  angles.
   No page suggests that a gym or Moon Climbing endorses Boardhang.
 - Lists and counts treat reported and confirmed alike as "board known": a
   filled pin, each board and its angle in the list row (with "Reported by a climber" on a

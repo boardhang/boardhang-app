@@ -178,10 +178,14 @@ function ownBlock(html: string): string {
   return html.slice(html.indexOf('<section'), html.indexOf('</section>'))
 }
 
-/** A gym page down to its list of other gyms, which is the page's first list. */
+/** A gym page down to its list of other gyms, the first list after its own board block. */
 function aboveTheList(html: string): string {
-  return html.slice(0, html.indexOf('<ul'))
+  const end = html.indexOf('<ul', Math.max(0, html.indexOf('</section>')))
+  return end === -1 ? html : html.slice(0, end)
 }
+
+/** How a board's row link is named, for a screen reader: which board it opens. */
+const OPEN = 'aria-label="Open this board in Boardhang: '
 
 /** How many times `part` is in `whole`. */
 function count(whole: string, part: string): number {
@@ -222,7 +226,7 @@ describe('a reported gym page', () => {
   it('opens the board in the app and keeps the "Tell us" link', async () => {
     const page = await gym('reported-gym')
     expect(page.html).toContain('href="https://www.boardhang.app/board/3/catalog?angle=25"')
-    expect(page.text).toContain('Open this board in Boardhang')
+    expect(page.html).toContain(`${OPEN}MoonBoard 2024 at 25°"`)
     expect(page.text).toContain('Something wrong? Tell us')
     expect(page.html).toMatch(/href="mailto:hello@boardhang\.app\?subject=gym-0002/)
   })
@@ -245,7 +249,7 @@ describe('a confirmed gym page', () => {
   it('shows the hold-set names when they are known, and is indexable', async () => {
     const page = await gym('confirmed-gym')
     expect(page.text).toContain('Hold sets: Hold Set D, Wooden Holds')
-    expect(page.text).toContain('Open this board in Boardhang')
+    expect(count(page.html, OPEN)).toBe(1)
     expect(page.meta.robots).toBeUndefined()
     expect(gymSitemapPaths(directory, true)).toContain('/gyms/sweden/stockholm/confirmed-gym')
   })
@@ -264,16 +268,18 @@ describe('a confirmed gym page', () => {
     expect(block).not.toContain('We have not checked')
   })
 
-  it('with one board keeps everything in the one box, and its link needs no name', async () => {
+  it('with one board: a row with its picture, linked and named, and the notes under it', async () => {
     const page = await gym('bare-confirmed-gym')
     const own = aboveTheList(page.html)
     expect(count(own, '<section')).toBe(1)
+    expect(count(own, OPEN)).toBe(1)
+    expect(own).toContain('src="/board-thumbs/3.webp"')
     const block = text(ownBlock(page.html))
-    expect(block).toContain('Open this board in Boardhang')
-    expect(block).toContain('Browse the problems for this board and angle')
-    expect(block).toContain('LED lights: yes, according to the public list.')
+    expect(block).toContain('Open the board to browse its problems')
     expect(block).toContain('Something wrong? Tell us')
-    expect(own).not.toContain('aria-label="Open this board')
+    // The LED line is the list's word about the board; a gym with a known board shows the
+    // board instead.
+    expect(block).not.toContain('LED lights')
     expect(page.text).toContain('MoonBoard in Stockholm, Sweden')
     expect(page.meta.description).toBe(
       'Bare Confirmed Gym in Stockholm, Sweden has a MoonBoard 2024 set at 25°. Open the board in Boardhang to browse its problems and light them.',
@@ -282,16 +288,17 @@ describe('a confirmed gym page', () => {
 })
 
 describe('a gym page with several boards', () => {
-  it('two confirmed boards: a box and a link each, with the right board and angle', async () => {
+  it('two confirmed boards: a row and a link each, with the right board and angle', async () => {
     const page = await gym('two-boards-gym', 'goteborg')
     const own = aboveTheList(page.html)
-    expect(count(own, '<section')).toBe(2)
-    expect(count(own, 'Open this board in Boardhang</a>')).toBe(2)
+    expect(count(own, OPEN)).toBe(2)
+    expect(own).toContain('src="/board-thumbs/4.webp"')
+    expect(own).toContain('src="/board-thumbs/5.webp"')
     expect(own).toContain('href="https://www.boardhang.app/board/4/catalog?angle=25"')
     expect(own).toContain('href="https://www.boardhang.app/board/5/catalog"')
     // Each link says which board it opens.
-    expect(own).toContain('aria-label="Open this board in Boardhang: MoonBoard Masters 2017 at 25°"')
-    expect(own).toContain('aria-label="Open this board in Boardhang: MoonBoard Masters 2019 at 40°"')
+    expect(own).toContain(`${OPEN}MoonBoard Masters 2017 at 25°"`)
+    expect(own).toContain(`${OPEN}MoonBoard Masters 2019 at 40°"`)
     const words = text(own)
     expect(words.indexOf('MoonBoard Masters 2017')).toBeLessThan(words.indexOf('MoonBoard Masters 2019'))
     expect(words).toContain('Set at 25°')
@@ -302,11 +309,11 @@ describe('a gym page with several boards', () => {
     expect(words).toContain('2 MoonBoards in Göteborg, Sweden')
   })
 
-  it('says what is about the gym once: the LED line and "Tell us"', async () => {
+  it('says what is about the gym once, under the boards: "Tell us", and no LED line', async () => {
     const own = text(aboveTheList((await gym('two-boards-gym', 'goteborg')).html))
-    expect(count(own, 'LED lights: yes, according to the public list.')).toBe(1)
+    expect(own).not.toContain('LED lights')
     expect(count(own, 'Something wrong? Tell us')).toBe(1)
-    expect(count(own, 'Browse the problems for each board and angle')).toBe(1)
+    expect(count(own, 'Open a board to browse its problems')).toBe(1)
   })
 
   it('names both boards in its description, and is indexable and in the sitemap', async () => {
@@ -321,8 +328,7 @@ describe('a gym page with several boards', () => {
   it('AE10: a confirmed gym shows its confirmed board only, and is indexable', async () => {
     const page = await gym('mixed-gym', 'goteborg')
     const own = aboveTheList(page.html)
-    expect(count(own, '<section')).toBe(1)
-    expect(count(own, 'Open this board in Boardhang</a>')).toBe(1)
+    expect(count(own, OPEN)).toBe(1)
     expect(own).toContain('href="https://www.boardhang.app/board/5/catalog"')
     expect(own).not.toContain('/board/4/catalog')
     expect(text(own)).not.toContain('Masters 2017')
@@ -335,10 +341,10 @@ describe('a gym page with several boards', () => {
     expect(gymSitemapPaths(directory, true)).toContain('/gyms/sweden/goteborg/mixed-gym')
   })
 
-  it('two reported boards: a box and the label each, noindex and absent from the sitemap', async () => {
+  it('two reported boards: a row and the label each, noindex and absent from the sitemap', async () => {
     const page = await gym('tilting-gym', 'goteborg')
     const own = aboveTheList(page.html)
-    expect(count(own, '<section')).toBe(2)
+    expect(count(own, OPEN)).toBe(2)
     expect(count(own, 'Reported by a climber.')).toBe(2)
     expect(own).toContain('href="https://www.boardhang.app/board/2/catalog"')
     expect(own).toContain('href="https://www.boardhang.app/board/2/catalog?angle=25"')

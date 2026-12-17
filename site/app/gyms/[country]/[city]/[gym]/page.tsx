@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import type { ReactNode } from 'react'
+import Image from 'next/image'
 import { notFound } from 'next/navigation'
 import { GymDirections } from '@/components/gym-directions'
 import { GymGallery } from '@/components/gym-gallery'
@@ -79,41 +79,61 @@ function LedLine({ gym }: { gym: Gym }) {
   return <p className="mt-3 text-sm text-[var(--muted)]">LED lights: yes, according to the public list.</p>
 }
 
-/** One board of the gym: what it is, whose word that is, and its own link into the app.
- *  `openLabel` says which board the link opens, for a gym that lists several. */
-function BoardBox({ board, openLabel, children }: { board: GymBoard; openLabel?: string; children?: ReactNode }) {
-  const holdSets = holdSetLine(board)
+/** The gym's boards, a row each: the board's picture, what it is, whose word that is, and
+ *  the whole row is its link into the app. A link's name says which board it opens. */
+function BoardList({ boards }: { boards: GymBoard[] }) {
   return (
-    <section className="rounded-xl border border-[var(--border)] p-5">
-      <p className="text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">Board</p>
-      <p className="mt-1 text-xl font-semibold">{board.boardName}</p>
-      <p className="text-[var(--muted)]">Set at {board.angle}°</p>
-      {holdSets && <p className="text-[var(--muted)]">Hold sets: {holdSets}</p>}
-      {board.state === 'reported' && (
-        <p className="mt-3 text-sm">
-          <span className="font-medium">Reported by a climber.</span>{' '}
-          <span className="text-[var(--muted)]">We have not checked it ourselves yet.</span>
-        </p>
-      )}
-      <p className="mt-4">
-        <a href={boardUrl(board)} className={primary} aria-label={openLabel}>
-          Open this board in Boardhang
-        </a>
-      </p>
-      {children}
-    </section>
+    <ul className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)]">
+      {boards.map((board) => {
+        const holdSets = holdSetLine(board)
+        return (
+          <li key={`${board.layoutId}-${board.angle}`}>
+            <a
+              href={boardUrl(board)}
+              aria-label={`Open this board in Boardhang: ${board.boardName} at ${board.angle}°`}
+              className="group flex items-center gap-4 p-3 !text-inherit hover:!no-underline hover:bg-[var(--border)]/30"
+            >
+              {/* The board's art with every hold set on, already small and WebP
+                  (scripts/generate-board-thumbs.mjs), so it is served as it is. */}
+              <Image
+                src={`/board-thumbs/${board.layoutId}.webp`}
+                alt=""
+                width={56}
+                height={86}
+                unoptimized
+                className="w-14 shrink-0 rounded-md bg-black"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{board.boardName}</span>
+                <span className="block text-sm text-[var(--muted)]">Set at {board.angle}°</span>
+                {holdSets && <span className="block text-sm text-[var(--muted)]">Hold sets: {holdSets}</span>}
+                {board.state === 'reported' && (
+                  <span className="mt-1 block text-xs text-[var(--muted)]">
+                    Reported by a climber. We have not checked it ourselves yet.
+                  </span>
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-sm font-medium text-[var(--color-brand)] group-hover:underline"
+              >
+                Open ›
+              </span>
+            </a>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
-/** What is said once for the gym, whatever the number of its boards. */
+/** What is said once for the gym, under its boards, whatever their number. */
 function BoardNotes({ gym, several = false }: { gym: Gym; several?: boolean }) {
   return (
     <>
       <p className="mt-3 text-sm text-[var(--muted)]">
-        Browse the problems for {several ? 'each' : 'this'} board and angle, and light them over Bluetooth
-        when you are at the wall.
+        Open {several ? 'a' : 'the'} board to browse its problems and light them over Bluetooth at the wall.
       </p>
-      <LedLine gym={gym} />
       <TellUs gym={gym} />
     </>
   )
@@ -122,30 +142,12 @@ function BoardNotes({ gym, several = false }: { gym: Gym; several?: boolean }) {
 function BoardBlock({ gym }: { gym: Gym }) {
   const boards = shownBoards(gym)
   const addBoard = appAddBoardUrl(gym)
-  // One board: its box holds the notes too. Several: a box each, and the notes once under them.
-  if (boards.length === 1) {
+  if (boards.length > 0) {
     return (
-      <div className="mt-6">
-        <BoardBox board={boards[0]}>
-          <BoardNotes gym={gym} />
-        </BoardBox>
-      </div>
-    )
-  }
-  if (boards.length > 1) {
-    return (
-      <div className="mt-6 grid gap-3">
-        {boards.map((board) => (
-          <BoardBox
-            key={`${board.layoutId}-${board.angle}`}
-            board={board}
-            openLabel={`Open this board in Boardhang: ${board.boardName} at ${board.angle}°`}
-          />
-        ))}
-        <div>
-          <BoardNotes gym={gym} several />
-        </div>
-      </div>
+      <section aria-label={boards.length > 1 ? 'Boards' : 'Board'} className="mt-6">
+        <BoardList boards={boards} />
+        <BoardNotes gym={gym} several={boards.length > 1} />
+      </section>
     )
   }
   if (gym.state === 'closed') {
