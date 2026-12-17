@@ -24,8 +24,9 @@ are in [`docs/gym-directory.md`](../docs/gym-directory.md).
 - **After every edit or pull**, run `python3 scripts/publish_gym_data.py` and commit the
   two copies it writes (`site/lib/gyms.generated.json`, `web/public/gyms.json`).
 - **`boards.generated.json`** is the scripts' board table (`BOARDS` in
-  `scripts/gym_lib.py`) as JSON, written by the publish script. Nothing ships it: a web test
-  reads it to check that table against the app's board registry.
+  `scripts/gym_lib.py`) as JSON, written by the publish script. Nothing ships it: a web test,
+  which lands with the app's gym code, reads it to check that table against the app's
+  board registry.
 
 ## Where the data comes from
 

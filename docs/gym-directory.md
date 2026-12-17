@@ -681,8 +681,9 @@ the report as signed in and as a further board. Then undo it with the `undo` com
 
 The database is changed by hand. Steps 1 to 3 are the whole rollout of what is on `main`
 now: no page or screen reads the table yet, so they can run at any time after the merge.
-Steps 4 to 7 belong to the site pages and the app's gym screens and wait for them; their
-order matters then, because merging the app's gym code ships it at once.
+Step 3b closes intake until the app can send a report. Steps 4 to 7 belong to the site
+pages and the app's gym screens and wait for them; their order matters then, because
+merging the app's gym code ships it at once.
 
 1. Before applying anything, check the hosted project. In the SQL Editor:
 
@@ -725,7 +726,7 @@ order matters then, because merging the app's gym code ships it at once.
    itself. Then check what it made:
 
    ```sql
-   -- Fifteen columns, id first and state, boards, updated_at last. A gym's boards are in
+   -- Sixteen columns, id first and state, boards, updated_at last. A gym's boards are in
    -- boards and in no other column.
    select column_name from information_schema.columns
     where table_schema = 'public' and table_name = 'gyms' order by ordinal_position;
@@ -803,20 +804,30 @@ order matters then, because merging the app's gym code ships it at once.
    curl -s -G "${S[@]}" "$SUPABASE_URL/rest/v1/gyms" --data-urlencode "select=id" \
      --data-urlencode "id=eq.gym-0001" --data-urlencode "updated_at=eq.$AT"; echo   # [{"id":"gym-0001"}]
    ```
+3b. Pause intake: `python3 scripts/gym_admin.py pause --apply`. From step 2 on, the two
+   functions answer anyone who has the public key, and no screen sends a report until the
+   app's gym code ships. Left open, a stranger could give up to 200 unconfirmed gyms a day
+   a board of their choosing, and nothing would show it before the next pull. Pause only
+   after the smoke test: while paused its steps 4 and 5 answer `limit`. Intake stays
+   paused until step 5.
 4. Deploy the site from the branch with the gym pages, so the privacy page that describes reports and
    flags is live before the app can send one.
-5. On a preview build of the branch with the app's gym screens, run the signed-in half of
-   the smoke test.
+5. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
+   reports` prints "No reports yet."), then open intake again: `python3
+   scripts/gym_admin.py resume --apply`. On a preview build of the branch with the app's
+   gym screens, run the signed-in half of the smoke test.
 6. Merge that branch. The production app starts reading the table and sending reports.
 7. From then on, the refresh above (pull, publish, commit, deploy the site).
 
-Merging before steps 1 to 4 breaks nothing in the app: with no table or an empty one the
-map shows the static file, and a report ends as "not sent". It would put the app ahead of
-the privacy page, which is why the order is fixed.
+Merging the app's gym code before steps 1 to 4 breaks nothing in the app: with no table or
+an empty one its map shows the static file, and a report ends as "not sent". It would put
+the app ahead of the privacy page, which is why the order is fixed.
 
 **To undo the migration**, pause intake first (`gym_admin.py pause --apply`), so no call
 is running. Once a report or a flag has come in, save the two logs before anything else:
-dropping them loses who reported what. Then, in the SQL Editor, in this order, because the
+dropping them loses who reported what. Save the gyms' states and boards too, which the
+table is master of: run `python3 scripts/sync_gyms.py pull --apply` and commit the file, or
+every board reported or confirmed since the last pull is lost with the table. Then, in the SQL Editor, in this order, because the
 tables' checks use the helpers:
 
 ```sql
@@ -828,13 +839,18 @@ drop function if exists public.gym_boards_are_valid(jsonb);
 drop function if exists public.gym_setup_is_valid(int, int, int[]);
 ```
 
-`public.set_updated_at()` stays: other tables use it. With the tables gone the app shows
-the static file and a report ends as "not sent", as it does before step 2.
+`public.set_updated_at()` stays: other tables use it. With the tables gone the app's gym
+map, once it is on `main`, shows the static file and a report ends as "not sent", as it
+does before step 2.
+
+`0019` is the next free number on `main`. A branch that carries another migration numbered
+`0019` (open PR #134 has `0019_user_problems_public.sql`) takes the next free number
+before it merges.
 
 ### Mail
 
-Messages arrive at the site's contact address from the "Tell us" link on every gym page
-and gym sheet. The subject starts with the gym's id, which is what the scripts take.
+Once the gym pages and the app's gym sheet are on `main`, messages arrive at the site's
+contact address from their "Tell us" link. The subject starts with the gym's id, which is what the scripts take.
 
 ## The import (already run)
 
@@ -844,5 +860,5 @@ position, looked up each pin's city and country against Photon (English names, a
 request per second, every answer cached in a local file), applied a local file of reviewed
 corrections, minted ids in list order and made the slugs from the corrected names. The
 source file, the cache and the corrections are not in the repository. The looked-up names
-are OpenStreetMap data under the ODbL; the credit is in `gym-data/README.md` and on every
-directory page.
+are OpenStreetMap data under the ODbL; the credit is in `gym-data/README.md`, and goes on every
+directory page when the pages land.
