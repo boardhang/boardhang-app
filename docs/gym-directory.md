@@ -915,7 +915,11 @@ of the last pull, publish and deploy.
   filled pin, each board and its angle in the list row (with "Reported by a climber" once
   on a reported gym) and "board known for N" counts. A gym with several boards has one pin and
   counts once. A list puts the gyms with a known board
-  first and the rest under "Board not known yet (N)". The site keeps every gym, unlike the
+  first. On a city's own page the rest follow a panel that asks for their boards ("Help
+  finish the map of Berlin": they are on a public list but nobody has told us the board;
+  adding it takes a minute and no account) with a bar of the city's progress ("Board known
+  for 1 of 3 gyms"); the city's intro then only says how many are known. Under a gym's
+  page, the other gyms of its city follow the plain label "Board not known yet (N)". The site keeps every gym, unlike the
   app's map: a city or country page is indexable only when it lists a gym, and most have
   none with a known board yet.
 - A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the

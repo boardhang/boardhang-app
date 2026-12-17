@@ -490,21 +490,31 @@ describe('links into the app, by what the app shows', () => {
 })
 
 describe('a list of gyms', () => {
-  it('puts the gyms with a known board first and the rest under their own label', async () => {
+  it('on a city page puts the known boards first, then asks for the rest, with real numbers', async () => {
     const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
-    const label = out.indexOf('Board not known yet (1)')
-    expect(label).toBeGreaterThan(-1)
+    const panel = out.indexOf('Help finish the map of Stockholm')
+    expect(panel).toBeGreaterThan(-1)
     for (const name of ['Reported Gym', 'Confirmed Gym', 'Bare Confirmed Gym', 'Bare Reported Gym']) {
-      expect(out.lastIndexOf(name)).toBeLessThan(label)
+      expect(out.lastIndexOf(name)).toBeLessThan(panel)
     }
-    expect(out.lastIndexOf('Unconfirmed Gym')).toBeGreaterThan(label)
+    expect(out.lastIndexOf('Unconfirmed Gym')).toBeGreaterThan(panel)
+    expect(out).toContain('This gym is on a public list of MoonBoards, but nobody has told us which board it has.')
+    expect(out).toContain('Board known for 4 of 5 gyms')
+    expect(out).not.toContain('Board not known yet (1)')
   })
 
-  it('has no label when every gym has a board', async () => {
+  it('on a city page with every board known asks for nothing', async () => {
     const params = Promise.resolve({ country: 'sweden', city: 'umea' })
     const out = text(renderToStaticMarkup(await cityPage.default({ params })))
     expect(out).not.toContain('Board not known yet')
+    expect(out).not.toContain('Help finish the map')
+  })
+
+  it('under a gym page keeps the plain label: the panel belongs to the city page', async () => {
+    const out = text((await gym('confirmed-gym')).html)
+    expect(out).toContain('Board not known yet (1)')
+    expect(out).not.toContain('Help finish the map')
   })
 })
 

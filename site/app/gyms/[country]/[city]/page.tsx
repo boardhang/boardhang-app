@@ -53,11 +53,11 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
           <p className="mt-4 text-[var(--muted)]">
             {plural(n, 'gym', 'gyms')} in {city.name}, {city.country} {n === 1 ? 'has' : 'have'} a MoonBoard.{' '}
             {known === 0
-              ? `${n === 1 ? 'Its board is not' : 'No board is'} known yet: if you climb here, tell us which board it is.`
+              ? `${n === 1 ? 'Its board is not' : 'No board is'} known yet.`
               : `Board known for ${known} so far.`}
           </p>
           <GymMap className="mt-6 h-72" pins={pinsFor(city.listed)} />
-          <GymList gyms={city.listed} />
+          <GymList gyms={city.listed} ask />
           <p className="mt-6 empty:hidden">
             <MapLink href={appMapRegionUrl(city.listed)}>See {city.name} on the map in Boardhang</MapLink>
           </p>

@@ -38,10 +38,20 @@ export function Crumbs({ items }: { items: { label: string; path?: string }[] })
 }
 
 /** The gyms whose board is known come first; the rest follow under their own label, so a
- *  page leads with what a climber can rely on. */
-export function GymList({ gyms }: { gyms: Gym[] }) {
+ *  page leads with what a climber can rely on. With `ask` (a city's own page), the rest
+ *  follow a panel that asks climbers for their boards instead, with the city's progress. */
+export function GymList({ gyms, ask = false }: { gyms: Gym[]; ask?: boolean }) {
   const known = gyms.filter(boardKnown)
   const unknown = gyms.filter((gym) => !boardKnown(gym))
+  if (ask && unknown.length > 0) {
+    return (
+      <>
+        {known.length > 0 && <GymRows gyms={known} />}
+        <AskPanel unknown={unknown.length} known={known.length} city={unknown[0].city} />
+        <GymRows gyms={unknown} className="mt-3" />
+      </>
+    )
+  }
   if (known.length === 0 || unknown.length === 0) return <GymRows gyms={gyms} />
   return (
     <>
@@ -54,6 +64,40 @@ export function GymList({ gyms }: { gyms: Gym[] }) {
       </p>
       <GymRows gyms={unknown} className="mt-3" />
     </>
+  )
+}
+
+/** Asks the climbers of a city for the boards nobody has told us yet: why it helps, what it
+ *  takes, and how far the city's list is. Every number is the city's own. */
+function AskPanel({ unknown, known, city }: { unknown: number; known: number; city: string }) {
+  const total = unknown + known
+  const one = unknown === 1
+  return (
+    <section aria-label={`Help finish the map of ${city}`} className="mt-10 rounded-xl bg-[var(--border)]/30 p-5">
+      <h2 className="text-lg font-semibold">Help finish the map of {city}</h2>
+      <p className="mt-1 text-sm text-[var(--muted)]">
+        {one ? 'This gym is' : `These ${unknown} gyms are`} on a public list of MoonBoards, but nobody has told
+        us which board {one ? 'it has' : 'they have'}. If you climb at one, add its board: it takes a minute,
+        needs no account, and the next climber knows what to expect.
+      </p>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={known}
+        aria-label="Gyms with a known board"
+        className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--border)]"
+      >
+        {/* A sliver even at none, so the bar reads as a bar. */}
+        <div
+          className="h-full rounded-full bg-[var(--color-brand)]"
+          style={{ width: `${Math.max(Math.round((known / total) * 100), 3)}%` }}
+        />
+      </div>
+      <p className="mt-1.5 text-xs text-[var(--muted)]">
+        Board known for {known} of {total} {total === 1 ? 'gym' : 'gyms'}
+      </p>
+    </section>
   )
 }
 
