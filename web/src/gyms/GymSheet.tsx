@@ -1,7 +1,7 @@
 // The sheet over the map for one gym: its name and place, every board it lists with its own
 // "Open this board", "I climb here" for a gym with no known board, "Another board here? Add
-// it" and "Something not right? Tell us" for a gym with one, the "Tell us" link and its
-// website. Which gym is open lives in the URL (`?gym=`), so this component only renders it;
+// it" and "Something not right? Tell us" for a gym with one, the "Tell us" link, its
+// website and its Instagram profile. Which gym is open lives in the URL (`?gym=`), so this component only renders it;
 // FindGym owns opening and closing.
 
 import { useEffect, useRef, useState } from 'react'
@@ -17,7 +17,7 @@ import { boardByLayoutId } from '../board/boards'
 import { BoardPicture } from '../boards/BoardPicture'
 import { GymAddBoardSheet } from './GymAddBoardSheet'
 import { GymFlagSheet } from './GymFlagSheet'
-import { CONTACT_EMAIL, displayUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
+import { CONTACT_EMAIL, displayUrl, instagramUrl, openBoardTarget, tellUsHref, tellUsLabel } from './gymLinks'
 import { hasFlaggedGym } from './gymReports'
 import {
   boardHoldSetNames,
@@ -47,6 +47,7 @@ export function GymSheet({ gym, onClose }: { gym: Gym | null; onClose: () => voi
 function GymSheetBody({ gym }: { gym: Gym }) {
   const navigate = useNavigate()
   const boards = gymBoards(gym)
+  const profile = instagramUrl(gym.instagram)
   const [flagOpen, setFlagOpen] = useState(false)
   // Read from the module's memory on every render, so a gym flagged earlier in this
   // page load still says "Sent"; the state only makes this sheet render again.
@@ -199,6 +200,17 @@ function GymSheetBody({ gym }: { gym: Gym }) {
         >
           <ExternalLink className="size-3.5" />
           {displayUrl(gym.website)}
+        </a>
+      )}
+
+      {profile && (
+        <a
+          href={profile}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1.5 text-sm text-muted-foreground"
+        >
+          <ExternalLink className="size-3.5" />@{gym.instagram}
         </a>
       )}
     </div>

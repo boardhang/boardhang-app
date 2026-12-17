@@ -42,6 +42,9 @@ export interface Gym {
   lat: number
   lng: number
   website?: string
+  /** The gym's Instagram account, the bare handle. Not checked here: the sheet builds the
+   *  link only through `instagramUrl`, which refuses any other shape. */
+  instagram?: string
   /** Whether the gym's boards have LED lights, as the public list had it. Not checked by us. */
   led?: boolean
   /** Only ever "reported": every board the gym lists is a climber's word. A gym with a
@@ -123,7 +126,7 @@ export const GYMS_SAVED_KEY = 'gymsLastGood'
 const SAVED_VERSION = 2
 
 const TABLE = 'gyms'
-const COLUMNS = 'id,name,city,country,lat,lng,website,led,state,boards'
+const COLUMNS = 'id,name,city,country,lat,lng,website,instagram,led,state,boards'
 // PostgREST caps a response at 1,000 rows whatever the range asks for, so the table is read
 // page by page in id order until a page comes back empty.
 const PAGE_SIZE = 1000
@@ -262,6 +265,7 @@ function toGym(row: Record<string, unknown>): Gym | null {
   if (!isGym(base)) return null
   const gym: Gym = base
   if (typeof row.website === 'string' && row.website !== '') gym.website = row.website
+  if (typeof row.instagram === 'string' && row.instagram !== '') gym.instagram = row.instagram
   if (typeof row.led === 'boolean') gym.led = row.led
   // A row whose boards cannot be read is shown as a gym with no known board.
   return { ...gym, ...listingFromTable(row.state, row.boards) }

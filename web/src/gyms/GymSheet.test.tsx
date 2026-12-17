@@ -267,6 +267,39 @@ describe('GymSheet', () => {
     expect(sheet).not.toHaveTextContent('or write to')
   })
 
+  it('links the gym’s Instagram profile under its website', async () => {
+    render(<GymSheet gym={{ ...AT_25, instagram: 'blocschmiede' }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'Karbin' })
+    const profile = screen.getByRole('link', { name: '@blocschmiede' })
+    expect(profile).toHaveAttribute('href', 'https://www.instagram.com/blocschmiede/')
+    expect(profile).toHaveAttribute('target', '_blank')
+    expect(profile).toHaveAttribute('rel', 'noreferrer')
+    // Under the website link.
+    const links = screen.getAllByRole('link')
+    expect(links.map((l) => l.textContent)).toEqual(['example.com/karbin', '@blocschmiede'])
+  })
+
+  it('links the profile of a gym with a handle and no website', async () => {
+    render(<GymSheet gym={{ ...AT_40, instagram: 'school_room' }} onClose={() => {}} />)
+    await screen.findByRole('dialog', { name: 'The School Room' })
+    expect(screen.getByRole('link', { name: '@school_room' })).toHaveAttribute(
+      'href',
+      'https://www.instagram.com/school_room/',
+    )
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it.each(['x/../evil', '@name', 'Name', 'name\n', '..', ''])(
+    'shows no Instagram link for a handle of %j, and the rest of the sheet',
+    async (handle) => {
+      render(<GymSheet gym={{ ...AT_25, instagram: handle }} onClose={() => {}} />)
+      const sheet = await screen.findByRole('dialog', { name: 'Karbin' })
+      expect(sheet).toHaveTextContent('MoonBoard 2024')
+      expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual(['example.com/karbin'])
+      expect(sheet).not.toHaveTextContent('@')
+    },
+  )
+
   it('shows a reported gym with its board, "Reported by a climber" and the correction action', async () => {
     render(<GymSheet gym={REPORTED} onClose={() => {}} />)
     const sheet = await screen.findByRole('dialog', { name: 'Klatreverket' })

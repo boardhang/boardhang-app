@@ -53,6 +53,19 @@ export function openBoardTarget(listed: GymBoard) {
   }
 }
 
+// The shape of a gym's handle, as the list's check and the table's have it: Instagram's
+// characters in lower case, 1 to 30, no dot at either end. JavaScript's `$` without the `m`
+// flag is the end of the text, so a line break after the handle is refused too.
+const INSTAGRAM_HANDLE = /^[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?$/
+
+/** The gym's Instagram profile, or null when it has no handle or one of another shape. The
+ *  app does not check the field where it reads it, so this is where a bad value from the
+ *  table, the published file or a saved list is kept from becoming a link. */
+export function instagramUrl(handle: string | undefined): string | null {
+  if (typeof handle !== 'string' || !INSTAGRAM_HANDLE.test(handle)) return null
+  return `https://www.instagram.com/${handle}/`
+}
+
 /** A web address without its scheme, for display. */
 export function displayUrl(url: string): string {
   return url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')

@@ -21,6 +21,7 @@ import {
   type GymBoard,
   type GymListing,
 } from './gymsStore'
+import { instagramUrl } from './gymLinks'
 
 // ── The fake Supabase client ───────────────────────────────────────────────────────────
 // One chainable stand-in for `supabase.from('gyms').select(…).order('id').range(from, to)`,
@@ -87,6 +88,7 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
   lat: 10 + n / 1000,
   lng: 20,
   website: null,
+  instagram: null,
   led: null,
   state: 'unconfirmed',
   boards: [],
@@ -188,13 +190,13 @@ describe('the live read', () => {
   it('asks only for the columns the app shows', async () => {
     h.pages = [rows(3)]
     await load('loaded', 3)
-    expect(h.calls.select[0]).toBe('id,name,city,country,lat,lng,website,led,state,boards')
+    expect(h.calls.select[0]).toBe('id,name,city,country,lat,lng,website,instagram,led,state,boards')
   })
 
   it('maps each state to the shape the static file has', async () => {
     h.pages = [
       [
-        row(1, { website: 'https://example.com', led: true }),
+        row(1, { website: 'https://example.com', instagram: 'blocschmiede', led: true }),
         row(2, { state: 'confirmed', boards: [entry(3, 25)], led: false }),
         row(3, { state: 'reported', boards: [entry(5, 40, [19, 17, 17], 'reported')] }),
         row(4, { state: 'closed', boards: [] }),
@@ -206,7 +208,7 @@ describe('the live read', () => {
     const hook = await load('loaded', 5)
     await waitFor(() => expect(saved()).not.toBeNull())
     const [plain, confirmed, reported, unknownBoard, noSets] = hook.result.current.gyms
-    expect(plain).toEqual({ ...gym(1), website: 'https://example.com', led: true })
+    expect(plain).toEqual({ ...gym(1), website: 'https://example.com', instagram: 'blocschmiede', led: true })
     expect(confirmed).toEqual({ ...gym(2), led: false, boards: [board(3, 25)] })
     expect(reported).toEqual({
       ...gym(3),
@@ -229,6 +231,7 @@ describe('the live read', () => {
     const published: Gym = {
       ...gym(1),
       website: 'https://example.com',
+      instagram: 'blocschmiede',
       led: true,
       boards: [
         { layoutId: 4, angle: 25, boardName: 'MoonBoard Masters 2017', holdSets: [11, 12], state: 'reported' },
@@ -239,6 +242,7 @@ describe('the live read', () => {
       [
         row(1, {
           website: 'https://example.com',
+          instagram: 'blocschmiede',
           led: true,
           state: 'confirmed',
           boards: [entry(4, 25, [12, 11], 'reported'), entry(5, 40)],
@@ -251,6 +255,7 @@ describe('the live read', () => {
     await waitFor(() => expect(saved()).not.toBeNull())
     const [mixed, tilting] = hook.result.current.gyms
     expect(JSON.stringify(mixed)).toBe(JSON.stringify(published))
+    expect(Object.keys(mixed)).toEqual(['id', 'name', 'city', 'country', 'lat', 'lng', 'website', 'instagram', 'led', 'boards'])
     // Every board of a reported gym is a climber's word, and so is the gym.
     expect(tilting).toEqual({
       ...gym(2),
@@ -259,6 +264,35 @@ describe('the live read', () => {
     })
     expect(gymLayoutIds(tilting)).toEqual([3])
     expect(gymLayoutIds(mixed)).toEqual([4, 5])
+  })
+
+  it('gives a gym its Instagram handle, and none for a row without one', async () => {
+    h.pages = [
+      [
+        row(1, { instagram: 'blocschmiede' }),
+        row(2, { instagram: null }),
+        row(3, { instagram: '' }),
+        row(4, { instagram: 123 }),
+        // A table from before the column: the key is not there at all.
+        (({ instagram: _instagram, ...rest }) => rest)(row(5)),
+      ],
+    ]
+    const hook = await load('loaded', 5)
+    const [withHandle, ...without] = hook.result.current.gyms
+    // The file's key order: a gym with a handle and no website has it right after `lng`.
+    expect(JSON.stringify(withHandle)).toBe(JSON.stringify({ ...gym(1), instagram: 'blocschmiede' }))
+    expect(without).toEqual([gym(2), gym(3), gym(4), gym(5)])
+    for (const g of without) expect('instagram' in g).toBe(false)
+  })
+
+  // The table refuses such a handle, so this is a row it should never hold. The gym is kept
+  // as it is, like one with an odd website: the sheet is where no link is built from it.
+  it.each(['x/../evil', '@name', 'Name', 'name\n', '..'])('keeps the whole list when a row’s handle is %j', async (handle) => {
+    h.pages = [[row(1, { instagram: handle, led: true }), row(2), row(3)]]
+    const hook = await load('loaded', 3)
+    expect(hook.result.current.gyms[0]).toEqual({ ...gym(1), instagram: handle, led: true })
+    expect(instagramUrl(hook.result.current.gyms[0].instagram)).toBeNull()
+    await waitFor(() => expect(saved()).toHaveLength(3))
   })
 
   it('drops a board the app does not have and keeps the rest of the list', async () => {
@@ -320,6 +354,24 @@ describe('a failed live read', () => {
     expect(fetchMock).toHaveBeenCalledWith('/gyms.json', { signal: expect.any(AbortSignal) })
     expect(saved()).toBeNull()
   })
+
+  it('shows a static file that has a handle on some gyms and none on others', async () => {
+    h.error = MISSING_TABLE
+    staticFile([gym(1, { instagram: 'blocschmiede' }), gym(2), gym(3, { website: 'https://example.com' })])
+    const hook = await load('loaded', 3)
+    expect(hook.result.current.gyms.map((g) => g.instagram)).toEqual(['blocschmiede', undefined, undefined])
+  })
+
+  it.each(['x/../evil', '@name', 'Name', 'name\n', '..', ''])(
+    'shows the whole static file when one gym’s handle is %j',
+    async (handle) => {
+      h.error = MISSING_TABLE
+      staticFile([gym(1, { instagram: handle }), gym(2), gym(3)])
+      const hook = await load('loaded', 3)
+      expect(hook.result.current.gyms[0].name).toBe('Gym 1')
+      expect(instagramUrl(hook.result.current.gyms[0].instagram)).toBeNull()
+    },
+  )
 
   it('ends in the failed state with neither, and a retry can recover', async () => {
     h.error = MISSING_TABLE
@@ -505,6 +557,35 @@ describe('the saved copy', () => {
     resetGymsStore()
     await load('loaded', 2)
   })
+
+  it('from before gyms had an Instagram handle still loads, and the live list gives it the handles', async () => {
+    // The same version, with no `instagram` on any gym: the field is optional, so the copy
+    // is good and the static file is never asked for.
+    save(gyms(4, { website: 'https://example.com', led: true }))
+    let release = () => {}
+    h.hold = new Promise<void>((resolve) => (release = resolve))
+    h.pages = [[row(1, { instagram: 'blocschmiede' }), ...rows(3, 2)]]
+    const hook = await load('loaded', 4)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(hook.result.current.gyms[0]).toEqual(gym(1, { website: 'https://example.com', led: true }))
+    await act(async () => release())
+    await waitFor(() => expect(hook.result.current.gyms[0]).toEqual(gym(1, { instagram: 'blocschmiede' })))
+    expect(saved()?.[0]).toEqual(gym(1, { instagram: 'blocschmiede' }))
+    expect(JSON.parse(localStorage.getItem(GYMS_SAVED_KEY) ?? '{}').v).toBe(2)
+  })
+
+  it.each(['x/../evil', '@name', 'Name', 'name\n', '..', '', null, 123])(
+    'is kept whole when one gym’s handle is %j',
+    async (handle) => {
+      save([{ ...gym(1), instagram: handle } as unknown as Gym, gym(2), gym(3)])
+      h.error = MISSING_TABLE
+      staticFile(gyms(7))
+      const hook = await load('loaded', 3)
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(hook.result.current.gyms[0].name).toBe('Gym 1')
+      expect(instagramUrl(hook.result.current.gyms[0].instagram)).toBeNull()
+    },
+  )
 
   it('of the version that held one board per gym is dropped, and the static file is used', async () => {
     // Version 1: the board sat in fields on the gym. Read as it is, every gym would look

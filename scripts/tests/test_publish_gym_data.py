@@ -80,6 +80,23 @@ class BuildTests(unittest.TestCase):
                          [["id", "name", "city", "country", "lat", "lng", "led"],
                           ["id", "name", "city", "country", "lat", "lng", "website", "led", "boards"]])
 
+    def test_app_copy_has_instagram_only_on_a_gym_that_has_one(self):
+        """After `website`, where the app's own mapping of a live row puts it; a closed gym is
+        left out with or without one."""
+        gyms = [gym(1), gym(2, instagram="blocschmiede"),
+                gym(3, lib.CONFIRMED, website="https://example.com/", instagram="karbin.sthlm", led=True),
+                gym(4, lib.CLOSED, instagram="gone_gym")]
+        web = json.loads(pub.web_text(gyms))
+        self.assertEqual([g["id"] for g in web], ["gym-0001", "gym-0002", "gym-0003"])
+        self.assertEqual([g.get("instagram", "absent") for g in web], ["absent", "blocschmiede", "karbin.sthlm"])
+        self.assertEqual([list(g) for g in web],
+                         [["id", "name", "city", "country", "lat", "lng"],
+                          ["id", "name", "city", "country", "lat", "lng", "instagram"],
+                          ["id", "name", "city", "country", "lat", "lng", "website", "instagram", "led", "boards"]])
+        # The site copy holds every key of every gym, the closed one's too.
+        site = json.loads(pub.site_text(gyms))
+        self.assertEqual([g["instagram"] for g in site], [None, "blocschmiede", "karbin.sthlm", "gone_gym"])
+
     def test_app_copy_keeps_every_board_and_marks_only_the_reported_ones(self):
         """A confirmed gym's reported board is in the app copy with its mark; its confirmed
         board carries none, and neither does the gym."""

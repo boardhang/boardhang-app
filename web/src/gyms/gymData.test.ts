@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BOARDS, boardByLayoutId, defaultAngle } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
+import { instagramUrl } from './gymLinks'
 
 // Guards the published gym list (public/gyms.json, written by scripts/publish_gym_data.py
 // from gym-data/gyms.json) against the board registry. A gym's boards are typed in by hand,
@@ -20,6 +21,7 @@ interface PublishedGym {
   lat: number
   lng: number
   website?: string
+  instagram?: string
   led?: boolean
   /** Only ever "reported": every board is a climber's word. A gym with a confirmed board
    *  has no state. */
@@ -64,6 +66,12 @@ function filterableHoldSets(layoutId: number): { id: number; name: string }[] {
 }
 
 describe('published gym list', () => {
+  it('holds only Instagram handles the sheet would link', () => {
+    for (const g of gyms) {
+      if ('instagram' in g) expect(instagramUrl(g.instagram), g.id).not.toBeNull()
+    }
+  })
+
   it('holds gyms, with a name, a place and a position for every one', () => {
     // Closed gyms are left out of this copy, so the count only ever needs to be above zero.
     expect(gyms.length).toBeGreaterThan(0)

@@ -39,7 +39,7 @@ BOARDS_COPY = os.path.join("gym-data", "boards.generated.json")
 # The app copy's keys, in order. A gym with `boards` has a board. A board with a `state` is
 # one a climber reported and a board without is confirmed; a gym with a `state` has reported
 # boards only.
-WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "led", "state", "boards")
+WEB_KEYS = ("id", "name", "city", "country", "lat", "lng", "website", "instagram", "led", "state", "boards")
 
 
 def _in_order(gyms):

@@ -959,8 +959,11 @@ How it sits in the app's navigation (the sheets, the URL, Back, links in) is in
   tile host's terms forbid it.
 - **No connection, or the map cannot load:** the page says "The map needs a connection",
   the map area goes away and the cards become a plain list. Search still works.
-- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, and the website when
-  there is one. A gym that lists boards shows, for each board, a box with the board's
+- **The sheet** (`GymSheet.tsx`) shows the gym's name and place, the website when there
+  is one, and under it "@handle" linking to the gym's Instagram profile when it has a
+  handle. The link is built only by `instagramUrl` (`gymLinks.ts`), which gives nothing for a
+  handle of any other shape, so a bad value from the table, the file or a saved list shows
+  no link and the rest of the sheet as usual. A gym that lists boards shows, for each board, a box with the board's
   picture, name, angle, known hold sets and "Reported by a climber" when it is one, and
   under the box its own "Open this board", which opens that board at that angle (it
   behaves like any board link, `gymLinks.ts`). Two things are the gym's and show once: the
