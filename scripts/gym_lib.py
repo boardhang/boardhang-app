@@ -16,6 +16,11 @@ import unicodedata
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 
+# The decimals a `lat` or `lng` may have: about a centimetre on the ground. The hosted database
+# prints a number with 15 significant digits (its `extra_float_digits` is 0), so a longer one
+# reads back changed and sync_gyms.py would list the gym as to update on every push.
+COORD_DECIMALS = 7
+
 # Key order of every record in gyms.json. `boards` is the list of every board the gym has,
 # empty for a gym with none.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
@@ -438,6 +443,8 @@ def validate(gyms):
             errors.append(f"{who}: coordinates out of range ({lat}, {lng})")
         elif lat == 0 and lng == 0:
             errors.append(f"{who}: coordinates are 0, 0 (no real position)")
+        elif round(lat, COORD_DECIMALS) != lat or round(lng, COORD_DECIMALS) != lng:
+            errors.append(f"{who}: a coordinate has more than {COORD_DECIMALS} decimals ({lat}, {lng})")
 
         for key in ("address", "website"):
             value = g[key]

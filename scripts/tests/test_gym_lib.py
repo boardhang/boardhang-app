@@ -238,6 +238,14 @@ class ValidationTests(unittest.TestCase):
     def test_coordinates_out_of_range(self):
         self.assertRejects([gym(1, lat=91)], "coordinates out of range")
         self.assertRejects([gym(1, lng=-181)], "coordinates out of range")
+
+    def test_a_coordinate_has_at_most_seven_decimals(self):
+        # The hosted database prints a number with 15 significant digits, so a longer one
+        # reads back changed and every push would list the gym as to update.
+        self.assertRejects([gym(1, lat=52.73845739999999)], "more than 7 decimals")
+        self.assertRejects([gym(1, lng=-47.87392579999999)], "more than 7 decimals")
+        self.assertEqual(lib.validate([gym(1, lat=52.7384574, lng=-47.8739258)]), [])
+        self.assertEqual(lib.validate([gym(1, lat=53, lng=-1.5)]), [])
         self.assertRejects([gym(1, lat=0, lng=0)], "0, 0")
 
     def test_empty_or_non_ascii_slug(self):

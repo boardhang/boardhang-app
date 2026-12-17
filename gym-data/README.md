@@ -7,7 +7,9 @@ are in [`docs/gym-directory.md`](../docs/gym-directory.md).
 - **Identity, place and pin are edited here by hand.** `id`, the slugs, `name`, `country`,
   `city`, `lat`, `lng`, `address`, `website`, `instagram` and `led` have this file as their
   master, and git is the record of every change. `python3 scripts/sync_gyms.py push` carries
-  them to the database. The list was imported once (`scripts/import_gyms.py`, which refuses to run
+  them to the database. `lat` and `lng` have at most seven decimals, about a centimetre: the
+  database reads a longer number back changed, and every push would then list the gym as
+  to update. The list was imported once (`scripts/import_gyms.py`, which refuses to run
   again).
 - **State and boards are mastered in the database.** `state` and `boards` in this file are
   a copy, refreshed by `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push
