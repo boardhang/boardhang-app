@@ -29,9 +29,10 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 export default async function CountryPage({ params }: { params: Promise<Params> }) {
   const country = directory.country((await params).country)
   if (!country) notFound()
+  // A to Z: a visitor looks for their own town, and the map above shows where gyms cluster.
   const cities = country.cities
     .filter((city) => city.listed.length > 0)
-    .sort((a, b) => b.listed.length - a.listed.length || a.name.localeCompare(b.name, 'en'))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'))
   const n = country.listed.length
   const known = boardKnownCount(country.listed)
   return (

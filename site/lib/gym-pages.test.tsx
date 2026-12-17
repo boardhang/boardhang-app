@@ -435,6 +435,11 @@ describe('the list pages', () => {
     const params = Promise.resolve({ country: 'sweden' })
     const country = text(renderToStaticMarkup(await countryPage.default({ params })))
     expect(country).toContain('Board known for 8 so far.')
+    // Its cities are A to Z, not largest first: Stockholm has the most gyms.
+    const at = (name: string) => country.indexOf(name)
+    expect(at('Göteborg')).toBeGreaterThan(-1)
+    expect(at('Göteborg')).toBeLessThan(at('Stockholm'))
+    expect(at('Stockholm')).toBeLessThan(at('Umeå'))
     const front = text(renderToStaticMarkup(frontPage.default()))
     // The front page lists each country under its continent, with its number of gyms.
     expect(front).toContain('Europe 9 gyms Sweden 9')

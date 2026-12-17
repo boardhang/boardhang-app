@@ -933,6 +933,9 @@ of the last pull, publish and deploy.
   continent and largest first, so the page stays short and every country page is one link
   from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
   not name is shown under "Elsewhere", and `continents.test.ts` fails until it is added.
+- A country page lists its towns and cities A to Z, each with its number of gyms and their
+  names. Not largest first: few cities have more than one gym, so that order looked random,
+  and a visitor looks for their own town; the map above the list shows where gyms cluster.
 - Links into the app follow what the app shows. A gym with a known board links to itself
   on the app's map, and a city or country to the region of its gyms with a known board
   (no link when it has none). An unconfirmed gym links to the app's add-board flow with the
