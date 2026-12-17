@@ -6,6 +6,10 @@
 # case's cross-user assertions on its own fresh database (so cases can't collide on the
 # fixed user UUIDs they seed).
 #
+# One exception to "grant after the migrations": a case whose migration REVOKEs privileges
+# (0019) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
+# at the head of its chain, and its tables are left out of the grant block. See that file.
+#
 # Usage:  supabase/migrations/tests/run_rls_test.sh
 # Exit 0 = every case passed.
 set -euo pipefail
@@ -20,8 +24,13 @@ run_case() {
   local migrations=("$@")
   local container="mb-rls-test-$$-$(basename "$assertions" .sql)"
 
-  cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+  # -v: the image declares its data directory as a volume, so every container gets an anonymous
+  # one (about 50 MB). Without -v it outlives the container, and the runs add up on the disk.
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
+  # RETURN does not run when the script ends inside this function (an `exit`, or a command
+  # that fails under `set -e`); EXIT does. The name is put into the trap now, while it is set.
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
 
   echo "── case: $(basename "$assertions")"
   echo "→ starting throwaway postgres ($IMAGE)…"
@@ -88,6 +97,11 @@ begin
     execute 'grant select, insert, update, delete on public.notification_interests to anon, authenticated';
     execute 'grant select, insert, update, delete on public.push_subscriptions to anon, authenticated';
   end if;
+  -- 0019 chain: gyms, gym_reports, gym_flags and gym_report_settings are deliberately NOT
+  -- granted here. 0019 REVOKEs table privileges from anon/authenticated, and a grant issued
+  -- after the migration would undo that revoke and leave nothing to test. The 0019 chain loads
+  -- stub_default_privileges.sql before the migration instead, so the tables are created with
+  -- Supabase's default grants and the migration's own REVOKEs are what the assertions exercise.
 end $$;
 SQL
 
@@ -97,7 +111,7 @@ SQL
   echo "✅ $(basename "$assertions") passed"
   echo
   cleanup
-  trap - RETURN
+  trap - RETURN EXIT
 }
 
 # 0008: logbook-imports bucket (applied alone — its delete_user() sweeps only logbook).
@@ -181,5 +195,123 @@ run_case "$HERE/0018_benchmark_notifications_rls.sql" \
   "$HERE/../0002_logbook_sync.sql" \
   "$HERE/../0006_catalog_problems.sql" \
   "$HERE/../0018_benchmark_notifications.sql"
+
+# 0019: the gym directory tables and climber reports — public read of gyms that are not closed,
+# no client privilege on the two logs or the settings row, the row checks that keep a gym's list
+# of boards valid and its state in agreement with it, and the two SECURITY DEFINER functions a
+# signed-out caller may execute (report_gym_setup, flag_gym_setup) with their limits. Needs 0002
+# for set_updated_at. stub_default_privileges.sql comes FIRST so the four tables are created with
+# Supabase's default grants and the migration's REVOKEs are what is tested (see that file, and
+# the note in the grant block above: those tables are not granted after the migration).
+# The migration is in the chain TWICE: it says it is safe to run on top of itself, and the
+# assertions then run on what two applications leave.
+run_case "$HERE/0019_gyms_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0019_gyms.sql" \
+  "$HERE/../0019_gyms.sql"
+
+# 0019's guard. An earlier version of 0019 gave a gym one board, in columns on the gym's own
+# row. This version must not run on top of that: `create table if not exists` would keep the old
+# shape and `create or replace` would leave the old flag_gym_setup() next to the new one. So the
+# file opens with a guard that raises when `gyms` exists without a `boards` column. Here such a
+# table is in place first, and the migration is EXPECTED TO FAIL, at the guard and nowhere else,
+# leaving nothing behind and the table as it was.
+run_0019_guard_case() {
+  local container="mb-rls-test-$$-0019_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  # RETURN does not run when the script ends inside this function (an `exit`, or a command
+  # that fails under `set -e`); EXIT does. The name is put into the trap now, while it is set.
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0019 guard (a gyms table in the one-board shape is already there)"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs and 0002…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+
+  echo "→ creating public.gyms in the one-board shape, with one gym in it…"
+  "${psql_in[@]}" <<'SQL'
+create table public.gyms (
+    id           text             primary key,
+    slug         text             not null,
+    country_slug text             not null,
+    city_slug    text             not null,
+    name         text             not null,
+    country      text             not null,
+    city         text             not null,
+    lat          double precision not null,
+    lng          double precision not null,
+    address      text,
+    website      text,
+    led          boolean,
+    state        text             not null default 'unconfirmed',
+    layout_id    int,
+    angle        int,
+    hold_sets    int[],
+    updated_at   timestamptz      not null default now()
+);
+insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, state, layout_id, angle)
+values ('gym-0001', 'old-gym', 'sweden', 'umea', 'Old gym', 'Sweden', 'Umeå', 63.82, 20.26, 'confirmed', 5, 40);
+SQL
+
+  echo "→ applying 0019_gyms.sql, which must stop at its guard…"
+  local out
+  if out="$("${psql_in[@]}" < "$HERE/../0019_gyms.sql" 2>&1)"; then
+    echo "❌ FAIL: 0019_gyms.sql ran on top of a gyms table in the one-board shape"
+    exit 1
+  fi
+  if ! grep -q 'public.gyms exists without a "boards" column' <<<"$out"; then
+    echo "❌ FAIL: 0019_gyms.sql stopped, but not at its guard:"
+    echo "$out"
+    exit 1
+  fi
+
+  echo "→ checking that nothing was created or changed…"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert to_regclass('public.gym_reports') is null
+       and to_regclass('public.gym_flags') is null
+       and to_regclass('public.gym_report_settings') is null,
+        'FAIL: the stopped migration left one of gym_reports, gym_flags, gym_report_settings behind';
+    assert not exists (select 1 from pg_proc
+                       where pronamespace = 'public'::regnamespace
+                         and proname ~ '^(report_gym|flag_gym|gym_)'),
+        'FAIL: the stopped migration left a function behind';
+    assert (select array_agg(attname::text order by attnum) from pg_attribute
+            where attrelid = 'public.gyms'::regclass and attnum > 0 and not attisdropped)
+           = array['id', 'slug', 'country_slug', 'city_slug', 'name', 'country', 'city', 'lat', 'lng',
+                   'address', 'website', 'led', 'state', 'layout_id', 'angle', 'hold_sets', 'updated_at'],
+        'FAIL: the stopped migration changed the columns of gyms';
+    assert not exists (select 1 from pg_trigger where tgrelid = 'public.gyms'::regclass and not tgisinternal)
+       and not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'gyms')
+       and not (select relrowsecurity from pg_class where oid = 'public.gyms'::regclass),
+        'FAIL: the stopped migration put a trigger, a policy or row level security on gyms';
+    assert (select state = 'confirmed' and layout_id = 5 and angle = 40 from public.gyms where id = 'gym-0001'),
+        'FAIL: the stopped migration changed the gym that was there';
+    raise notice 'PASS: on a gyms table without a boards column the migration stops at its guard, creates nothing and changes nothing';
+end $$;
+SQL
+
+  echo "✅ 0019 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0019_guard_case
 
 echo "✅ ALL RLS CASES PASSED"

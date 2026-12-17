@@ -1,0 +1,8 @@
+[
+{"layoutId": 2, "name": "MoonBoard 2016", "angles": [40, 25], "holdSets": [{"id": 2, "name": "Hold Set A"}, {"id": 3, "name": "Hold Set B"}, {"id": 4, "name": "Original School Holds"}]},
+{"layoutId": 4, "name": "MoonBoard Masters 2017", "angles": [40, 25], "holdSets": [{"id": 11, "name": "Hold Set A"}, {"id": 12, "name": "Hold Set B"}, {"id": 13, "name": "Hold Set C"}, {"id": 14, "name": "Original School Holds"}, {"id": 16, "name": "Wooden Holds"}]},
+{"layoutId": 5, "name": "MoonBoard Masters 2019", "angles": [40, 25], "holdSets": [{"id": 17, "name": "Hold Set A"}, {"id": 18, "name": "Hold Set B"}, {"id": 19, "name": "Original School Holds"}, {"id": 21, "name": "Wooden Holds"}, {"id": 22, "name": "Wooden Holds B"}, {"id": 23, "name": "Wooden Holds C"}]},
+{"layoutId": 3, "name": "MoonBoard 2024", "angles": [40, 25], "holdSets": [{"id": 5, "name": "Hold Set D"}, {"id": 6, "name": "Hold Set E"}, {"id": 7, "name": "Hold Set F"}, {"id": 8, "name": "Wooden Holds"}, {"id": 9, "name": "Wooden Holds B"}, {"id": 10, "name": "Wooden Holds C"}]},
+{"layoutId": 6, "name": "Mini MoonBoard 2020", "angles": [40], "holdSets": [{"id": 24, "name": "Original School Holds"}, {"id": 25, "name": "Wooden Holds"}, {"id": 26, "name": "Wooden Holds B"}, {"id": 27, "name": "Wooden Holds C"}]},
+{"layoutId": 7, "name": "Mini MoonBoard 2025", "angles": [40], "holdSets": [{"id": 28, "name": "Hold Set F"}, {"id": 29, "name": "Original School Holds"}, {"id": 30, "name": "Wooden Holds B"}, {"id": 31, "name": "Wooden Holds C"}]}
+]

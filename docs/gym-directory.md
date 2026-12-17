@@ -1,0 +1,864 @@
+# Gym Directory
+
+A directory of climbing gyms with a MoonBoard, shown as pages on the content site
+(`https://boardhang.app/gyms`) and as a map page in the app
+(`https://www.boardhang.app/boards/find`). The list of gyms is kept by hand in git. Which
+board each gym has is kept in the database: a climber adding a board in the app can say which
+gym it is at, and the first such report becomes that gym's listed setup at once, labelled
+"Reported by a climber". Anyone can flag a listed setup as wrong. The app admin reviews
+flags, confirms or undoes reports, and can pause intake. No account is needed for any of it,
+and nobody but the app admin can add a gym.
+
+**What is on `main` so far:** the list, the database, the owner's scripts and the two
+published copies of the list. The site's `/gyms` pages and the app's gym map, gym step,
+reporting and flagging are not on `main` yet, so nothing a climber sees reads any of this.
+Where this doc says what a page or the app shows or sends, it describes what the data and
+the two functions are built for. The sections on the pages, the indexing switches and the
+app's screens return with the code they describe.
+
+**Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
+`supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
+`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer, the
+escaping of printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the
+same way) ·
+`scripts/sync_gyms.py` (file to table and back) · `scripts/gym_admin.py` (the owner's tool) ·
+`scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
+`scripts/find_gym_addresses.py` (finds and checks addresses, takes a reviewed sheet of them) ·
+`scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
+(the one-off import) · `site/lib/gyms.generated.json` and `web/public/gyms.json` (the two
+published copies, written but not yet read by any page or screen).
+Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
+`scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
+`test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_find_gym_instagram.py`,
+`test_publish_gym_data.py`.
+
+## Who is master of what
+
+Each field has one master, so neither side can undo the other.
+
+| Master | Fields | Changed by |
+| --- | --- | --- |
+| The file, `gym-data/gyms.json` | `id`, `slug`, `countrySlug`, `citySlug`, `name`, `country`, `city`, `lat`, `lng`, `address`, `website`, `instagram`, `led` | An edit in git, then `sync_gyms.py push` |
+| The database, table `gyms` | `state`, `boards` | A climber's report, and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`) |
+
+The file also holds `state` and `boards`, as a copy that `sync_gyms.py pull` refreshes from
+the table. Editing them in the file changes nothing: a push never sends state or boards for
+a gym the table already has, and the next pull overwrites the edit. A board's `boardName`
+and hold-set names are not in the database; the scripts and the app derive them from their
+board tables.
+
+## Data flow
+
+```
+public list (local file, not committed) ──► scripts/import_gyms.py   run once, refuses to run again
+Photon place lookup (cached locally) ─────►        │
+                                                   ▼
+app admin edits identity, place, pin ─► gym-data/gyms.json ◄──────────────────────────────┐
+                                           │            │                                  │
+                  sync_gyms.py push        │            │  publish_gym_data.py             │ sync_gyms.py pull
+                  (new gyms, file-owned    │            │                                  │ (state and boards)
+                   fields only)            ▼            │                                  │
+ add-board flow ── report_gym_setup ──► gyms table ─────┼──────────────────────────────────┘
+ gym sheet, add flow ── flag_gym_setup ─► gym_flags     │
+ gym_admin.py, confirm_gyms.py ───────► gyms, the two logs, gym_report_settings
+ (service-role key)                        │            │
+                                           │     ┌──────┴───────────────────────┐
+                                           │     ▼                              ▼
+                                           │   site/lib/gyms.generated.json   web/public/gyms.json
+                                           │   every gym, closed included,    not closed, every board,
+                                           │   plus holdSetNames              empty fields dropped
+                                           │     │                              │
+                                           │     ▼                              ▼
+                                           │   site pages, sitemap, robots    www.boardhang.app/gyms.json
+                                           │   (manual deploy)                (the app's last fallback)
+                                           │     │ links with a gym id          │
+                                           ▼     ▼                              ▼
+                         live read ──► app map page /boards/find ◄── last good copy, then /gyms.json
+```
+
+The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
+`gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
+script automatically; a script test fails when a committed copy is stale. Both copies are
+written and committed now, and the pages and the map page that read them are not on `main`
+yet: until they are, the site copy is unused and the app copy is a static file at
+`www.boardhang.app/gyms.json` that no screen loads.
+
+The app copy holds every board of a gym in `boards`, each entry with `layoutId`, `angle`
+and `boardName`. It drops what says nothing: `null` fields, `boards` for a gym with no
+board, `holdSets` when they are not known, an entry's `state` unless it is `reported`, and
+the gym's `state` unless it is `reported` (a gym with boards and no `state` has a confirmed
+one). It has no hold-set names: the app takes them from its registry.
+
+The site copy holds every gym whole, with `boards` as a list that is empty for a gym with
+no board. Each entry adds `holdSetNames` (the names of its `holdSets` in the same order, or
+`null`), since the site has no board registry. One thing is left out: a board a climber
+reported for a confirmed gym. That gym's page is indexed, so the site holds its confirmed
+boards only, and the reported one reaches the site when the owner confirms it and the
+copies are published again. The app copy holds it meanwhile.
+
+The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
+name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
+Screw-on Feet, is left out). The publish script also writes it to
+`gym-data/boards.generated.json`, which nothing ships: it is there for an app test that
+fails when the table and `web/src/board/boards.ts` differ, and that test lands with the
+app's gym code. The database has its own
+copy of the boards and angles, written into the SQL function `gym_setup_is_valid`:
+`scripts/tests/test_gym_lib.py` reads the newest migration that defines the function and
+fails when its pairs and `BOARDS` differ, or when it can no longer read them.
+
+## The record
+
+One gym per line in `gym-data/gyms.json`, keys in this order:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `gym-0001` upward. Minted once, never reused, never changed. |
+| `slug`, `countrySlug`, `citySlug` | The gym's address on the site: `/gyms/{countrySlug}/{citySlug}/{slug}`. **Frozen.** |
+| `name`, `country`, `city` | What the pages show. Free to correct. |
+| `lat`, `lng` | The pin, with at most seven decimals (about a centimetre). The hosted database prints a number with 15 significant digits, so a longer one reads back changed and every `push` would list the gym as to update. The file's check refuses one. |
+| `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
+| `instagram` | Optional, `null` when unknown. The gym's Instagram account as the bare name in lower case, with no "@" and no URL: `blocschmiede`, not `@blocschmiede` or a link to the profile. Letters, digits, `_` and `.`, at most 30 characters, no dot at either end. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true` and the gym has no known board, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
+| `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
+| `boards` | Every board the gym has, as a list. Empty for a gym without one. |
+
+An entry of `boards` is one board at one angle, keys in this order:
+
+| Field | Meaning |
+| --- | --- |
+| `layoutId`, `angle`, `boardName` | The board. Validation rejects a board or angle the app lacks and a name that is not that board's. |
+| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. |
+| `state` | `reported` (a climber sent the board in from the app) or `confirmed` (the owner checked it). |
+
+```json
+"state": "confirmed", "boards": [
+  {"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017", "holdSets": null, "state": "reported"},
+  {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019", "holdSets": [17, 18], "state": "confirmed"}]
+```
+
+- The same board type at two angles is two entries. That is how a wall that tilts is listed.
+- The entries are in one order: layout id rising, then angle falling. No board and angle is
+  in the list twice. The writer does not sort a list; validation refuses one out of order,
+  so two equal lists are always the same text.
+- `state` follows from the boards: no board is `unconfirmed` (or `closed`), boards with
+  none confirmed is `reported`, at least one confirmed board is `confirmed`. Validation
+  refuses a gym whose state says otherwise.
+
+The `gyms` table mirrors this in snake_case, without `boardName`, plus `updated_at`; its
+checks hold the same rules (see [A gym's boards](#a-gyms-boards)). When a board was
+reported is in the report log, not on the gym.
+
+Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
+text on its page and not its address. A gym moved to another city keeps its old `citySlug`
+and stays on the old city's page; the page is named after what most of its gyms say.
+
+### States
+
+| State | Means | Pin | Sheet and gym page | Board filters, "Open this board" | Indexed, in sitemap |
+| --- | --- | --- | --- | --- | --- |
+| Not confirmed | On the list, board unknown | Hollow | "Not confirmed" note; "I climb here" in the app | No | No |
+| Reported by a climber | The first climber's report | Filled | Setup, "Reported by a climber"; "Something not right? Tell us" in the app | Yes | No |
+| Confirmed | Set or checked by the owner | Filled | Setup; "Something not right? Tell us" in the app | Yes | Yes |
+| Closed | Gym or board gone | None | "Closed" note, on the site only | No | No |
+
+```
+not confirmed ── first climber report ──► reported ── promote ──► confirmed
+not confirmed ◄── undo ────────────────── reported
+not confirmed ── add-board ─────────────────────────────────────► confirmed
+any state ── close ──► closed ── reopen ──► not confirmed
+```
+
+The state follows from the gym's boards, so the arrows are what the owner's commands do
+to a gym with one board. With several, a command changes one board and the state follows:
+`add-board` and `promote` leave the gym confirmed; `undo` and `remove-board` leave it
+confirmed while a confirmed board is left, reported while only reported boards are left,
+and not confirmed when the last board is gone. A climber's report of a further board never
+changes the state. A flag never moves a gym between states.
+
+A closed gym is invisible to every key but the service role's, so it is absent from the
+app. A city or country whose gyms are all closed keeps its page on the site, with a sentence
+saying no gym is listed there now. That page is noindex and out of the sitemap.
+
+## The database
+
+Migration `supabase/migrations/0019_gyms.sql`. Its header carries the reasoning; this is
+the contract.
+
+| Table | Holds | Client access |
+| --- | --- | --- |
+| `gyms` | One row per gym, with its `state` and `boards`, the list of every board it has. | `anon` and `authenticated` may select rows that are not closed. No write. |
+| `gym_reports` | Append-only log of every accepted report: what was sent, `applied` (it became one of the gym's boards), `further` (it was added to a gym that already listed a board), `voided` (the owner undid it). | None. |
+| `gym_flags` | One row per flag: every board listed at that moment (`listed_boards`), the board the flag is about (`about_layout_id`, `about_angle`), the suggested setup, the note, `resolved`. | None. |
+| `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
+
+The `instagram` column has its own row check, `gyms_instagram_valid`: null, or a bare handle
+in the shape the record allows (lower case, Instagram's characters, 1 to 30, no dot at either
+end), the same pattern `scripts/gym_lib.py` checks. The app and the site build a link from it,
+so the table refuses any other value whoever writes.
+
+Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
+deleted, so the record stays and the link goes. Row level security is on for all four
+tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
+service-role key; no policy or function reads an admin claim.
+
+### A gym's boards
+
+`gyms.boards` is one JSON list on the gym's row, empty for a gym without a board. An entry
+is one board at one angle:
+
+```json
+{"layout_id": 4, "angle": 25, "hold_sets": [11, 12], "state": "reported"}
+```
+
+- `state` is `reported` (a climber sent it in) or `confirmed` (the owner checked it).
+- `hold_sets` is a sorted list of ids, or `null` when not known.
+- The same board type at two angles is two entries. That is how a wall that tilts is listed.
+- The entries are in one order: layout id rising, then angle falling. No board and angle is
+  in the list twice.
+
+Two row checks hold for every writer, the owner's scripts included:
+
+| Check | Refuses |
+| --- | --- |
+| `gyms_boards_valid` | A value that is not such a list: an entry with a missing or extra key, a board or angle the app lacks, hold sets that are not sorted ids, a status other than the two, entries out of order or repeated. |
+| `gyms_state_fits_boards` | A `state` that disagrees with the list, or is none of the four. |
+
+| `state` | `boards` |
+| --- | --- |
+| `unconfirmed` | Empty. |
+| `reported` | At least one board, none confirmed. |
+| `confirmed` | At least one confirmed board. A reported one may stand next to it. |
+| `closed` | Empty. |
+
+The checks call three private functions: `gym_boards_are_valid`, `gym_state_fits_boards`
+and `gym_setup_is_valid`, which holds the board and angle pairs. No client role may execute
+them. A later migration replaces one only with the same arguments and only to accept more:
+Postgres checks a row again on its next write, not when a function changes, so a function
+that began to refuse a stored board would make that gym's next write fail.
+
+`updated_at` changes on every write to the row, a climber's report included. A writer that
+replaces the list sends the `updated_at` it read as an equality filter, so a write that
+crossed another one changes no row.
+
+### The two functions
+
+Two `security definer` functions are the only way a client writes, and both are granted to
+`anon` as well as `authenticated`. They answer with one JSON object and raise nothing a
+client must tell apart.
+
+`report_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets)`:
+
+| `result` | Means |
+| --- | --- |
+| `applied` | The board is one of the gym's boards now. A gym that listed none is reported with this one. A gym that listed others keeps its state and every board it had. |
+| `already_known` | The gym lists this board type, at this or another angle. Nothing changed. A log row is written with `applied` false. |
+| `sign_in_needed` | The gym lists boards, none of this type, and the caller is not signed in. Nothing is written. |
+| `already_sent` | This device has reported this board for this gym. |
+| `limit` | Over a limit, or reports are paused. |
+| `invalid` | An argument is missing or is not a board, angle or hold-set list the app supports. |
+| `unknown_gym` | No such gym, or it is closed. |
+
+`applied`, `already_known` and `sign_in_needed` carry `state` and `boards`: the gym's state
+and its full list as the call ends. So does a `limit` that is about further boards. A
+`limit` without a list is a general limit or a pause and says nothing about the gym.
+
+Once the arguments, the pause switch, "already sent" and the general limits have passed,
+what the gym lists decides:
+
+| The gym | The caller | Answer |
+| --- | --- | --- |
+| Does not exist, or is closed | Anyone | `unknown_gym` |
+| Lists no board | Anyone | `applied` |
+| Lists this board type, at any angle | Anyone | `already_known` |
+| Lists boards, none of this type | Not signed in | `sign_in_needed` |
+| Lists boards, none of this type | Signed in, over a further-board limit | `limit` |
+| Lists boards, none of this type | Signed in | `applied` |
+
+`flag_gym_setup(p_gym_id, p_device_id, p_layout_id, p_angle, p_hold_sets, p_note,
+p_about_layout_id, p_about_angle)`, where everything after the device id is optional:
+
+| `result` | Means |
+| --- | --- |
+| `sent` | Stored, open, with every board the gym lists. The gym is not changed. |
+| `already_sent` | This device has flagged this gym. |
+| `limit` | Over a limit, or flags are paused. |
+| `invalid` | As for a report. A suggested board needs its angle; hold sets without a board are refused. The board the flag is about is a board and an angle the app has, or neither. |
+| `unknown_gym` | No such gym, or it is closed. |
+| `no_setup` | The gym lists no board to flag. |
+
+The board a flag is about is not checked against the gym's list. The list on a climber's
+device can be older than the gym's row, and the stored list shows what the gym had.
+
+The checks run in this order: arguments, paused, already sent, the general limits, then the
+gym, and for a report only then who the caller is and the limits on further boards. Only
+`applied`, `already_known` and `sent` write a row.
+
+- **What is accepted.** Layout ids 2 to 7; angle 40 on every board and 25 on the four
+  full-size boards; a device id that is a UUID; at most 12 hold-set ids from 1 to 99. Hold
+  sets are stored sorted and without duplicates. A note has control characters removed, is
+  made one line and is cut to 280 characters. The board and angle pairs live in
+  `gym_setup_is_valid` and mirror `web/src/board/boards.ts`; a board or angle added to the
+  app needs a migration that replaces that function.
+- **What a report can do.** Give a gym that lists no board its first one: anyone, signed in
+  or not, and the first report wins. Add one board of a type the gym does not list: a
+  signed-in climber only. The new board is stored as reported, in its place in the list. A
+  report never changes or removes a board a gym lists, its hold sets included, and never
+  adds a second angle of a listed board type: that is the owner's to do. Each of these is
+  one conditional update of the gym's row.
+- **Signed in** is looked up in `auth.users` at the moment of the call, not read from the
+  token: the account exists and is not anonymous, not banned, not deleted and has a
+  confirmed email. A further board is never stored without the account that added it. A
+  first board is kept without one.
+- **Limits.** One device reports a given board of a given gym once and flags a given gym
+  once. One device sends at most 5 reports and 5 flags in 24 hours. All devices together
+  send at most 200 reports and 200 flags in 24 hours. Reports and flags are counted apart.
+  Further boards have two limits of their own: one account adds at most 1 in 24 hours, and
+  all accounts together at most 20.
+- **What counts.** Every row written in the last 24 hours: a report that was not applied
+  counts, and so does one the owner has voided, so an undo does not hand out a fresh
+  allowance. The further-board limits count the rows marked `further`, voided ones
+  included. A refused call writes nothing and uses nothing; `sign_in_needed` and the
+  further-board `limit` are refusals. Voiding a report lets its device report that board of
+  that gym again; resolving a flag does not let its device flag that gym again.
+- **The device id** is a random UUID the app makes on first use and keeps in localStorage
+  under `gymReportsDeviceId`. It is not a secret and a determined sender can rotate it: the
+  all-devices limit, the pause switch and bulk undo are the backstop. When the id cannot be
+  kept (storage blocked or full) nothing is sent.
+
+## Runbook
+
+The scripts that touch the database need `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in
+the environment, the dry runs and the listings too: closed gyms, the logs and the switch
+are invisible to any other key. Every command that changes something is a dry run until
+`--apply` is added.
+
+### Change a gym's name, place or pin, or add a gym
+
+Edit `gym-data/gyms.json`, then:
+
+```bash
+python3 scripts/sync_gyms.py push            # what the file would add or change in the table
+python3 scripts/sync_gyms.py push --apply
+python3 scripts/publish_gym_data.py          # writes the two copies
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, copies fresh
+```
+
+- **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address`, `website` or
+  `led`. Leave `id` and the three slugs alone.
+- **Add a gym.** Append a line with the next unused id (one past the highest in the file,
+  closed gyms included), slugs made from its names (lower case, ASCII, hyphens) and
+  `"state": "unconfirmed"` with `"boards": []`. The address path must be unique. Validation
+  rejects a duplicate id or path. The push inserts it; give it a board afterwards with
+  `gym_admin.py add-board`.
+- **Never delete a line.** The push lists a gym that is in the table and not in the file
+  and leaves it alone.
+
+A push inserts a missing gym with the file's state and boards, and for a gym the table has
+updates only the file-owned fields that differ. A gym whose state or boards differ between
+the file and the table is listed as "not pushed, use gym_admin.py".
+
+### Fill in addresses
+
+The public list had no addresses. `scripts/find_gym_addresses.py` proposes them, and the
+owner decides:
+
+```bash
+python3 scripts/find_gym_addresses.py find --cache DIR --sheet SHEET.csv   # about 40 minutes
+# go through SHEET.csv: clear or add a yes in IMPORT?
+python3 scripts/find_gym_addresses.py take SHEET.csv            # what would change
+python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # writes gym-data/gyms.json
+```
+
+`find` writes nothing in the repository. For every gym with no address it looks for a place
+of the gym's name in OpenStreetMap within 15 km of the pin, reads that place's address and
+website, and then reads the gym's own website. The sheet's `confidence` column says what
+agreed:
+
+| `confidence` | What it means | IMPORT? |
+| --- | --- | --- |
+| `verified` | A sports place of the gym's name is within 300 m of the pin, and the gym's own site shows that street and house number. | yes |
+| `verified, pin far` | The same, but the pin is further away, and it is the only place of that name within 15 km. The address is right for the named gym; the pin is not on it. `place lat` and `place lng` are where the place is. | empty |
+| `osm only` | The place has an address and something is short: no website, a site that did not answer, the address is not on the pages read, the site shows the street and number but another postcode or none, the house number wants tidying, or the place is not a sports place. The `note` column says which. | empty |
+| `ambiguous` | Several places of the name, or several nearby addresses on the site. | empty |
+| `no address in osm`, `not found in osm` | Nothing to propose. | empty |
+
+`take` puts the address and website of every yes row on a gym that has none, and stops
+without writing when a yes row names a gym that already has another address. Afterwards push
+and publish as above. The addresses and websites are OpenStreetMap data, credited in
+`gym-data/README.md`.
+
+### Fill in Instagram handles
+
+`scripts/find_gym_instagram.py` proposes a handle for every gym that is not closed and has a
+`website` and no `instagram`. It reads the gym's own site, never the old `gym-data/address-review.csv`. Give it a
+cache folder of its own, outside the repository. It refuses the address run's cache, which
+holds many pages kept empty from that run:
+
+    python3 scripts/find_gym_instagram.py find --cache ~/gym-ig-cache --sheet ig-review.csv
+
+Add `--limit 20` for a trial run on the first twenty gyms.
+
+#### How the sheet reads
+
+One row per gym looked at: id, IMPORT?, name, city, country, website, the proposed handle,
+every profile found with the page or pages it is on, and a note. Yes rows come first, then
+rows where one handle was found but did not earn a yes, then the rest.
+
+A yes means all of these held: the website is the gym's own site, not a social network or a
+link hub; the listed page answered from the listed host (with or without `www.`); that page
+itself links the profile, and no other profile is on it or on the contact pages read with it;
+and the handle resembles the gym's name once words like "climbing", "boulder" and "gym" are
+set aside. The site's domain may stand in for the name only when the domain resembles the
+name. The note then says "handle resembles the domain, and the domain the name".
+
+Every other row says why it has no yes:
+
+- "website is not the gym's own site": the website is on Facebook, Instagram, Linktree or the like.
+- "site did not answer": the listed page came back empty.
+- "website redirects to another site (host)": the page ended up on another host.
+- "no Instagram profile linked": no profile link in the page text read.
+- "N profiles on the pages read": several accounts, all listed in "found".
+- "found on another page, not the listed one": often another location's page of a chain.
+- "handle does not resemble the name": often the web designer's or a host institution's account.
+
+Check each yes row's gym, city and the page the handle was found on. For an unmarked row you
+agree with, put the handle in the handle column (lower case, no @, no link) and type yes. To
+refuse a yes, clear it.
+
+#### What "no profile linked" can hide
+
+It means only that the page text that was fetched held no profile link. A footer built in
+JavaScript after the page loads, a cookie wall or a bot check can hide one. Open the site in a
+browser before ruling a gym out.
+
+A page that came back empty (a timeout, a refusal, a site that was down) is kept in the cache
+as empty and fetched again on the next `find`. Running again with the same cache fetches only
+those pages again. Pages that answered are read from the cache.
+
+#### Taking the sheet
+
+Take the reviewed sheet dry first. It prints every handle it would write and writes nothing:
+
+    python3 scripts/find_gym_instagram.py take ig-review.csv
+
+It stops without writing anything when a yes row names a gym that is not in the list, has an
+empty handle or one that is not a plain handle, is marked yes twice, or names a gym that
+already has another handle. A handle set by hand is never overwritten: change it by hand or
+clear the yes. When the dry run is clean:
+
+    python3 scripts/find_gym_instagram.py take ig-review.csv --apply
+
+Then push and publish as after any edit of the list: `scripts/sync_gyms.py push --apply`,
+then `scripts/publish_gym_data.py`.
+
+### Change a gym's state or boards
+
+```bash
+python3 scripts/gym_admin.py flags                    # open flags by gym, and the 24-hour use of the limits
+python3 scripts/gym_admin.py reports [--limit N]      # recent reports with their device ids, and the same use
+python3 scripts/gym_admin.py add-board GYM --board 2024 --angle 40 [--hold-sets 5,6,7]
+python3 scripts/gym_admin.py remove-board GYM --board 2024 --angle 40
+python3 scripts/gym_admin.py promote GYM [--board 2024 --angle 40]   # a reported board -> confirmed
+python3 scripts/gym_admin.py undo GYM [--board 2024 --angle 40]      # a reported board comes off
+python3 scripts/gym_admin.py close GYM
+python3 scripts/gym_admin.py reopen GYM               # closed -> not confirmed
+python3 scripts/gym_admin.py resolve GYM              # mark the gym's open flags as dealt with
+```
+
+`GYM` is an id such as `gym-0042`. `--board` is one of `2016`, `Masters 2017`,
+`Masters 2019`, `2024`, `Mini 2020`, `Mini 2025`. A board is a board type at an angle, so a
+command that names one takes both.
+
+- **`add-board`** adds a confirmed board. When the gym lists that board at that angle
+  already, it confirms that entry instead. `--hold-sets` takes the board's hold-set ids or
+  `unknown`; left out, a listed board keeps its hold sets and a new one has them not known.
+  So the same command adds a board, confirms a reported one and corrects hold sets. It is
+  refused for a closed gym.
+- **`remove-board`** takes one board off, reported or confirmed, and leaves the report log
+  as it is.
+- **To change a board's type or angle**, `add-board` the right one, then `remove-board`
+  the wrong one. In that order the gym is never without a board in between.
+- **`promote`** confirms a reported board as the climber sent it. **`undo`** takes a
+  reported board off. Both may leave out `--board` and `--angle` when the gym has exactly
+  one reported board; with several they are refused and name them.
+- **Hold-set ids a board does not have.** A report's hold-set ids are checked by their
+  range only, so a reported board can carry an id of another board. Every command works on
+  such a board. `promote`, and `add-board` without `--hold-sets`, leave those ids out when
+  they confirm it, and say so; with none left the hold sets are not known. A pull leaves
+  them out of the file in the same way.
+- **`undo`** also marks voided the gym's live report log rows of that board type, at any
+  angle and applied or not, so any device can report it again. A report of a listed type
+  at another angle is answered "already listed" and logged, which is why the angle does not
+  narrow it. Rows of the gym's other board types stay. After the board is off it reads the
+  log once more and voids a report that lost to the undone one in the meantime; a new
+  report of that type, and the reports that lose to that one, stay. It is refused for a
+  confirmed board: take that off with `remove-board`, or `close` the gym.
+- **`close`** empties the list. **`reopen`** also voids the gym's report log rows, and
+  does that first: a run that stops before the gym is written leaves it closed, and
+  `reopen` is run again.
+- **`resolve`** changes no gym: act on a flag with `add-board`, `remove-board`, `promote`,
+  `undo` or `close` first.
+- **`flags`** lists the flags that say something listed is wrong apart from those that say
+  the gym has a board it does not list. Each flag shows what the gym listed when it was
+  sent (when that differs from now), the board it is about, the board it suggests or asks
+  to add, and the note. **`reports`** shows each report's board, whether its sender was
+  signed in, and whether it added a board to a gym that already listed one.
+- **Confirm many at once.** `python3 scripts/confirm_gyms.py SHEET.csv` reads a CSV with
+  the columns `id`, `CONFIRM?`, `board` and `angle`, and does what `add-board` does for
+  every row marked `yes`. A gym with several boards has one row for each, and is written
+  once. A board the sheet does not name stays as it is, and the output names it. One bad
+  row stops the whole load: a closed gym marked `yes`, an id the table lacks, or two rows
+  for one gym with the same board and angle. A write that fails stops the run and names
+  the gym it stopped at; the same command, run again, skips the boards that are confirmed.
+
+A change to a gym writes its whole list of boards, and only if the gym is still as the
+script read it: the update is sent with the `updated_at` that was read, which every write
+to the row changes. A report that lands in between is not overwritten: the script names the
+gym, and the command is run again. When no row comes back the script reads the gym once
+more, and a gym that holds what was sent counts as written: that is a request whose answer
+was lost and which was sent a second time.
+
+### Refresh the file and the site
+
+The two published copies take a change in the table only after this, at whatever rhythm
+suits:
+
+```bash
+python3 scripts/sync_gyms.py pull            # which states and setups the table would overwrite in the file
+python3 scripts/sync_gyms.py pull --apply
+python3 scripts/publish_gym_data.py
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+```
+
+Commit the list and the copies together and open a PR. **Merging ships the app's static
+copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** once the gym
+pages are on `main`, run the manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md)
+afterwards, or they keep the old data.
+
+A pull stops and writes nothing when the table has a gym the file lacks, or a row the app
+could not show (an unknown layout id, an angle the board lacks). A gym in the file that the
+table lacks is listed and left as it is: push first.
+
+### Emergency: junk reports
+
+```bash
+python3 scripts/gym_admin.py pause --apply                    # refuse reports and flags; --reports or --flags for one
+python3 scripts/gym_admin.py reports --limit 200              # what came in, with device and account ids
+python3 scripts/gym_admin.py undo --since 3h --apply          # every report since then
+python3 scripts/gym_admin.py undo --since 3h --further --apply   # only boards added to gyms that listed one
+python3 scripts/gym_admin.py undo --device DEVICE-ID --apply  # every report from one device
+python3 scripts/gym_admin.py undo --user ACCOUNT-ID --apply   # every report from one account
+python3 scripts/gym_admin.py resume --apply
+```
+
+- While paused, the functions answer `limit`. A pause holds for calls that start after it.
+- `--since` takes a date or a date and time, read as UTC unless it carries an offset
+  (`2026-12-14`, `2026-12-14T09:30`), or a span back from now (`90m`, `3h`, `2d`).
+  `--since`, `--device`, `--user` and `--further` combine; `--further` needs one of the
+  other three.
+- Bulk undo works board by board, whatever the gym's state. It takes every board that is
+  still reported and whose applied report matches, and undoes it as `undo GYM` does: a
+  further board comes off a confirmed gym and the gym stays confirmed. A board promoted
+  since is left alone. Several boards of one gym come off in one write. Run it without
+  `--apply` first to see the list.
+- A board is undone only when the matching report is the newest applied one of that gym
+  and board type that is not voided. An older matching row is a leftover of an undo that
+  stopped halfway, and the board type has been reported again since: that row alone is
+  voided, the gym keeps the board, and the output lists it under "Reported again since".
+- A matching report whose board is already off the gym has its board type's rows voided
+  and changes no gym: that finishes an undo that stopped halfway. The applied report is
+  the last row an undo voids, so a run that stopped is finished by running the same
+  command again.
+- `--user` finds nothing for an account that has been deleted, because deleting an account
+  takes its id off its reports. `--since` with `--further` does not need the account.
+- Undone reports still count toward the 24-hour limits, so undoing does not open intake
+  that a reached limit has closed. `reports` and `flags` say when one is reached; it opens
+  again as the rows pass 24 hours.
+- Without the script, the pause is one statement, run as the service role or in the
+  Supabase SQL Editor:
+
+  ```sql
+  update public.gym_report_settings set reports_open = false, flags_open = false;
+  ```
+
+  Setting both to `true` resumes.
+
+Reported gym pages are not indexed, and a board reported for a confirmed gym is left out
+of the site, whose page for that gym is indexed: it shows in the app only, until the owner
+promotes it. What a burst can reach is the lists: a reported gym's boards are named in its
+row on the indexed city and country pages once the list is pulled, published and deployed.
+The pull is by hand, so undo the burst before pulling.
+
+### The signed-out smoke test
+
+Run it with the PUBLIC (anon) key after the migration is applied to the hosted project and
+before the app that calls the functions ships. It is the one check of the path through the
+hosted API; the migration test proves the rest on a throwaway Postgres.
+
+```bash
+H=(-H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" -H "Content-Type: application/json")
+DEVICE=00000000-0000-4000-8000-000000000001
+
+# 1. Reading gyms works: a JSON list (empty before the seed).
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state&limit=3"
+
+# 1b. A page past the end answers 200 with an empty list, not an error: the app pages until
+#     an empty page. The offset is the number of gyms in the file, so it is past the end
+#     before the seed and after it. Prints [] and then 200.
+N=$(python3 -c "import json; print(len(json.load(open('gym-data/gyms.json'))))")
+curl -s -w '\n%{http_code}\n' "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id&order=id&offset=$N"
+
+# 2. Reading the logs and the settings row is refused: each answers an error object
+#    with "code":"42501" (permission denied), not a list.
+for t in gym_reports gym_flags gym_report_settings; do
+  curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/$t?select=*&limit=1"; echo
+done
+
+# 2b. Writing a gym is refused, and so is calling a helper that only the two functions and
+#     the service role may run: each answers an error object with "code":"42501", and the
+#     second never answers true.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms" \
+  -d '{"id":"gym-none","slug":"x","country_slug":"x","city_slug":"x","name":"x","country":"x","city":"x","lat":0,"lng":0}'; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/gym_setup_is_valid" \
+  -d '{"p_layout_id":7,"p_angle":40,"p_hold_sets":null}'; echo
+
+# 3. A board that does not exist (layout 1): both answer {"result":"invalid"}.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-0001\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":1,\"p_angle\":40}"; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/flag_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-0001\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":1,\"p_angle\":40}"; echo
+
+# 4. A valid board with a gym id that does not exist: both answer {"result":"unknown_gym"}.
+#    This runs every check and both locks, which "invalid" (the first check) does not.
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-none\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/flag_gym_setup" \
+  -d "{\"p_gym_id\":\"gym-none\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+```
+
+Then, with the service-role key, check that nothing was written:
+
+```bash
+python3 scripts/gym_admin.py reports     # "No reports yet." and "0 of 200 reports, 0 of 200 flags"
+python3 scripts/gym_admin.py flags       # "No open flags."
+```
+
+Never send a valid board with a real gym id as a test: after the seed that is a real report.
+If a call answers "not found", or that a table is not in the schema cache, right after the
+migration, the API has not picked up the new tables and functions yet; run
+`notify pgrst, 'reload schema';` in the SQL Editor and try again.
+
+There is one exception to that rule, run once after the seed. It checks that a signed-out
+caller cannot add a board to a gym that lists one. It must be sent for a gym that lists a
+board, with a board type that gym does not list: sent for a gym with no board it would be a
+real first report.
+
+```bash
+# 5. A board type the gym does not list, signed out. GYM must list a board and no Mini 2025
+#    (layout 7). The gym is read first, and the report is sent only when that holds: for a
+#    gym with no board it would be a real first report.
+GYM=gym-0347
+LISTED=$(curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=boards&id=eq.$GYM"); echo "$LISTED"
+python3 -c "import json, sys; b = json.loads(sys.argv[1])[0]['boards']; sys.exit(0 if b and all(x['layout_id'] != 7 for x in b) else 'STOP: pick a gym that lists a board and no Mini 2025')" "$LISTED" \
+  && curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/rpc/report_gym_setup" \
+    -d "{\"p_gym_id\":\"$GYM\",\"p_device_id\":\"$DEVICE\",\"p_layout_id\":7,\"p_angle\":40}"; echo
+#    The answer: {"result":"sign_in_needed", ...} with the gym's state and boards.
+python3 scripts/gym_admin.py reports     # still "No reports yet."
+```
+
+A refusal writes nothing, so the report list stays empty. If the call answers `applied`,
+the bar is not holding: take the board off again (`gym_admin.py undo $GYM --board "Mini
+2025" --angle 40 --apply`), pause intake (`gym_admin.py pause --apply`) and stop the rollout.
+
+The signed-in half needs the app's gym screens, which are not on `main` yet, so it waits
+for them. It is checked by hand, from the owner's own account on a preview build of
+that branch with the developer flag on (`localStorage.setItem('gymReportsDev', '1')`): on
+the sheet of one gym that lists a board, "Another board here? Add it" adds a board of
+another type, the sheet shows it as reported by a climber, and `gym_admin.py reports` shows
+the report as signed in and as a further board. Then undo it with the `undo` command above.
+
+### Rollout
+
+The database is changed by hand. Steps 1 to 3 are the whole rollout of what is on `main`
+now: no page or screen reads the table yet, so they can run at any time after the merge.
+Step 3b closes intake until the app can send a report. Steps 4 to 7 belong to the site
+pages and the app's gym screens and wait for them; their order matters then, because
+merging the app's gym code ships it at once.
+
+1. Before applying anything, check the hosted project. In the SQL Editor:
+
+   ```sql
+   -- Must return no rows: none of the gym tables and functions exists yet.
+   select 'table' as kind, c.relname as name
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relname in ('gyms', 'gym_reports', 'gym_flags', 'gym_report_settings')
+   union all
+   select 'function', p.proname
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards');
+
+   -- Must return four rows: the columns the sign-in check for further boards reads.
+   select column_name from information_schema.columns
+    where table_schema = 'auth' and table_name = 'users'
+      and column_name in ('is_anonymous', 'banned_until', 'deleted_at', 'email_confirmed_at');
+
+   -- Must not be null: the trigger on gyms calls this function of migration 0002.
+   select to_regprocedure('public.set_updated_at()');
+
+   select version();   -- note the major version; the migration test runs on Postgres 16
+   ```
+
+   A table or function that is already there, or a missing column, is a stop: the
+   migration is written for a project that has none of them (columns added since, such as
+   `instagram`, went into `0019_gyms.sql` itself, not a later migration), and its guard catches only
+   the commonest case (a `gyms` table without `boards`). In the project's sign-in settings,
+   "Confirm email" must be on. That is a stop too when it is off: an account counts as
+   signed in for a further board only with a confirmed email, and with the setting off
+   every new account is marked confirmed as it is created. Turning it off later, for any
+   reason, removes that bar. Anonymous sign-ins are expected to be off; the function
+   refuses such accounts either way.
+2. Apply `0019_gyms.sql` to the hosted project (SQL Editor, or `supabase db push`), from
+   `main`. The file of that name on `feat/gym-setup-reports` holds
+   one board for a gym and is never applied. This version is safe to run twice on top of
+   itself. Then check what it made:
+
+   ```sql
+   -- Sixteen columns, id first and state, boards, updated_at last. A gym's boards are in
+   -- boards and in no other column.
+   select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'gyms' order by ordinal_position;
+
+   -- One row per function: each has one signature.
+   select p.proname, pg_get_function_identity_arguments(p.oid)
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards')
+    order by 1;
+
+   -- Four rows, each true: row level security is on for every table.
+   select relname, relrowsecurity from pg_class
+    where relnamespace = 'public'::regnamespace
+      and relname in ('gyms', 'gym_reports', 'gym_flags', 'gym_report_settings') order by 1;
+
+   -- One row: the public read of gyms that are not closed. The other three have no policy.
+   select tablename, policyname, cmd, roles from pg_policies
+    where schemaname = 'public' and tablename like 'gym%' order by 1;
+
+   -- Two rows, SELECT on gyms for anon and for authenticated, and nothing else.
+   select grantee, table_name, privilege_type from information_schema.role_table_grants
+    where table_schema = 'public' and table_name like 'gym%'
+      and grantee in ('anon', 'authenticated', 'PUBLIC') order by 1, 2, 3;
+
+   -- Five rows. anon and authenticated may run the two functions and none of the helpers.
+   select p.proname, has_function_privilege('anon', p.oid, 'execute') as anon,
+          has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+     from pg_proc p
+    where p.pronamespace = 'public'::regnamespace
+      and p.proname in ('report_gym_setup', 'flag_gym_setup', 'gym_setup_is_valid',
+                        'gym_boards_are_valid', 'gym_state_fits_boards')
+    order by 1;
+
+   -- One row: the trigger that changes updated_at on every write to a gym.
+   select tgname from pg_trigger
+    where tgrelid = 'public.gyms'::regclass and tgname = 'gyms_set_updated_at';
+
+   -- Six rows: the row checks of gyms, and the checks and the unique key of the two logs.
+   select conrelid::regclass, conname from pg_constraint
+    where conname in ('gyms_boards_valid', 'gyms_state_fits_boards',
+                      'gym_reports_further_is_applied', 'gym_flags_gym_device_key',
+                      'gym_flags_listed_is_a_list', 'gym_flags_about_is_a_pair')
+    order by 1, 2;
+   ```
+
+   Then run the smoke test above, steps 1 to 4, which proves the grants from outside.
+3. Seed the table: `python3 scripts/sync_gyms.py push --apply`. A row that fails one of
+   the table's checks stops the push, so a finished push means every row passed them.
+   Check the result twice:
+   - A second `push` dry run: the file and the table hold the same number of gyms, with
+     nothing to insert, to update or "not pushed".
+   - The counts by state. In the SQL Editor (the public key cannot see closed gyms):
+
+     ```sql
+     select state, count(*) from public.gyms group by 1 order by 1;
+     ```
+
+     The rows must equal the file's, state for state, and so must their sum:
+
+     ```bash
+     python3 -c "import json, collections; c = collections.Counter(g['state'] for g in json.load(open('gym-data/gyms.json'))); print(sorted(c.items()), sum(c.values()))"
+     ```
+
+   Then run check 1b of the smoke test again, now against the seeded table, and its
+   step 5. Last, read one gym back by its id and its `updated_at`, the two filters every
+   owner command sends with a write. It must come back as one row; none would mean that no
+   owner command could change a gym:
+
+   ```bash
+   S=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+   AT=$(curl -s "${S[@]}" "$SUPABASE_URL/rest/v1/gyms?select=updated_at&id=eq.gym-0001" \
+     | python3 -c "import json, sys; print(json.load(sys.stdin)[0]['updated_at'])")
+   curl -s -G "${S[@]}" "$SUPABASE_URL/rest/v1/gyms" --data-urlencode "select=id" \
+     --data-urlencode "id=eq.gym-0001" --data-urlencode "updated_at=eq.$AT"; echo   # [{"id":"gym-0001"}]
+   ```
+3b. Pause intake: `python3 scripts/gym_admin.py pause --apply`. From step 2 on, the two
+   functions answer anyone who has the public key, and no screen sends a report until the
+   app's gym code ships. Left open, a stranger could give up to 200 unconfirmed gyms a day
+   a board of their choosing, and nothing would show it before the next pull. Pause only
+   after the smoke test: while paused its steps 4 and 5 answer `limit`. Intake stays
+   paused until step 5.
+4. Deploy the site from the branch with the gym pages, so the privacy page that describes reports and
+   flags is live before the app can send one.
+5. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
+   reports` prints "No reports yet."), then open intake again: `python3
+   scripts/gym_admin.py resume --apply`. On a preview build of the branch with the app's
+   gym screens, run the signed-in half of the smoke test.
+6. Merge that branch. The production app starts reading the table and sending reports.
+7. From then on, the refresh above (pull, publish, commit, deploy the site).
+
+Merging the app's gym code before steps 1 to 4 breaks nothing in the app: with no table or
+an empty one its map shows the static file, and a report ends as "not sent". It would put
+the app ahead of the privacy page, which is why the order is fixed.
+
+**To undo the migration**, pause intake first (`gym_admin.py pause --apply`), so no call
+is running. Once a report or a flag has come in, save the two logs before anything else:
+dropping them loses who reported what. Save the gyms' states and boards too, which the
+table is master of: run `python3 scripts/sync_gyms.py pull --apply` and commit the file, or
+every board reported or confirmed since the last pull is lost with the table. Then, in the SQL Editor, in this order, because the
+tables' checks use the helpers:
+
+```sql
+drop function if exists public.report_gym_setup(text, uuid, int, int, int[]);
+drop function if exists public.flag_gym_setup(text, uuid, int, int, int[], text, int, int);
+drop table if exists public.gym_flags, public.gym_reports, public.gym_report_settings, public.gyms;
+drop function if exists public.gym_state_fits_boards(text, jsonb);
+drop function if exists public.gym_boards_are_valid(jsonb);
+drop function if exists public.gym_setup_is_valid(int, int, int[]);
+```
+
+`public.set_updated_at()` stays: other tables use it. With the tables gone the app's gym
+map, once it is on `main`, shows the static file and a report ends as "not sent", as it
+does before step 2.
+
+`0019` is the next free number on `main`. A branch that carries another migration numbered
+`0019` (open PR #134 has `0019_user_problems_public.sql`) takes the next free number
+before it merges.
+
+### Mail
+
+Once the gym pages and the app's gym sheet are on `main`, messages arrive at the site's
+contact address from their "Tell us" link. The subject starts with the gym's id, which is what the scripts take.
+
+## The import (already run)
+
+`scripts/import_gyms.py` made the first `gyms.json` and refuses to run while that file
+exists. It kept the commercial MoonBoard entries of the public list that have a real
+position, looked up each pin's city and country against Photon (English names, at most one
+request per second, every answer cached in a local file), applied a local file of reviewed
+corrections, minted ids in list order and made the slugs from the corrected names. The
+source file, the cache and the corrections are not in the repository. The looked-up names
+are OpenStreetMap data under the ODbL; the credit is in `gym-data/README.md`, and goes on every
+directory page when the pages land.
