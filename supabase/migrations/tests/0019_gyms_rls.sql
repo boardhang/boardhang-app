@@ -114,15 +114,15 @@ from generate_series(1, 60) as n;
 
 -- One gym of each other state, with every optional column filled in on the first.
 insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng,
-                         address, website, led, state, boards)
+                         address, website, instagram, led, state, boards)
 values
     ('gym-0901', 'confirmed-gym', 'sweden', 'umea', 'Confirmed gym', 'Sweden', 'Umeå', 63.82, 20.26,
-     'Storgatan 1', 'https://example.test', true, 'confirmed',
+     'Storgatan 1', 'https://example.test', 'blocschmiede', true, 'confirmed',
      '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'),
     ('gym-0902', 'closed-gym', 'sweden', 'umea', 'Closed gym', 'Sweden', 'Umeå', 63.83, 20.27,
-     null, null, null, 'closed', '[]'),
+     null, null, null, null, 'closed', '[]'),
     ('gym-0903', 'reported-gym', 'sweden', 'umea', 'Reported gym', 'Sweden', 'Umeå', 63.84, 20.28,
-     null, null, false, 'reported',
+     null, null, null, false, 'reported',
      '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]');
 
 -- gym-0911 … gym-0919: confirmed, for the flag limits.
@@ -159,6 +159,7 @@ begin
         ('gyms', 'lng', 'double precision', true),
         ('gyms', 'address', 'text', false),
         ('gyms', 'website', 'text', false),
+        ('gyms', 'instagram', 'text', false),
         ('gyms', 'led', 'boolean', false),
         ('gyms', 'state', 'text', true),
         ('gyms', 'boards', 'jsonb', true),
@@ -217,7 +218,7 @@ begin
     -- A gym inserted with the required columns only is unconfirmed with an empty list of boards.
     select * into g from public.gyms where id = 'gym-0001';
     assert g.state = 'unconfirmed' and g.boards = '[]'::jsonb
-       and g.address is null and g.website is null and g.led is null
+       and g.address is null and g.website is null and g.instagram is null and g.led is null
        and g.updated_at is not null,
         'FAIL: a gym inserted with the required columns only is not a plain unconfirmed gym';
 
@@ -497,7 +498,24 @@ begin
         ('gyms_boards_valid', $q$update public.gyms set boards = '{}' where id = 'gym-0050'$q$),
         ('gyms_boards_valid',
          $q$insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, boards)
-            values ('gym-9100', 'broken', 'sweden', 'umea', 'Broken', 'Sweden', 'Umeå', 1, 1, '"none"')$q$)
+            values ('gym-9100', 'broken', 'sweden', 'umea', 'Broken', 'Sweden', 'Umeå', 1, 1, '"none"')$q$),
+        -- an Instagram handle that is not a plain handle (KTD1): the app and the site build a
+        -- link from it, so only Instagram's characters, lower case, 1 to 30, no dot at an end
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = '@blocschmiede' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid',
+         $q$update public.gyms set instagram = 'https://www.instagram.com/blocschmiede/' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = 'BlocSchmiede' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = '..' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = '.name' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = 'name.' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = '' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = 'x/../evil' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = 'two words' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = E'name\n' where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid', $q$update public.gyms set instagram = repeat('a', 31) where id = 'gym-0050'$q$),
+        ('gyms_instagram_valid',
+         $q$insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, instagram)
+            values ('gym-9101', 'broken', 'sweden', 'umea', 'Broken', 'Sweden', 'Umeå', 1, 1, 'näme')$q$)
     ) as t(check_name, sql) loop
         begin
             execute c.sql;
@@ -528,18 +546,26 @@ begin
                    {"layout_id": 2, "angle": 25, "hold_sets": [], "state": "reported"}]'
     where id = 'gym-0050';
     update public.gyms set state = 'unconfirmed', boards = '[]' where id = 'gym-0050';
-    raise notice 'PASS: the row checks keep the list valid and the state in agreement with it, for the service role; a valid two-board gym is written';
+
+    -- Plain handles are written, from one character to thirty, and null clears one.
+    foreach v_name in array array['blocschmiede', '_bloc.schmiede_', 'a', '7', repeat('a', 30), 'karbin.sthlm_2'] loop
+        update public.gyms set instagram = v_name where id = 'gym-0050';
+        assert (select instagram = v_name from public.gyms where id = 'gym-0050'),
+            'FAIL: a plain Instagram handle was not written: ' || v_name;
+    end loop;
+    update public.gyms set instagram = null where id = 'gym-0050';
+    raise notice 'PASS: the row checks keep the list valid and the state in agreement with it, and the Instagram handle plain, for the service role; a valid two-board gym and plain handles are written';
 end $$;
 reset role;
 
--- Exactly two checks on gyms, and they are the two above.
+-- Exactly three checks on gyms, and they are the three above.
 do $$
 begin
     assert (select array_agg(conname::text order by conname) from pg_constraint
             where conrelid = 'public.gyms'::regclass and contype = 'c')
-           = array['gyms_boards_valid', 'gyms_state_fits_boards'],
-        'FAIL: the check constraints on gyms are not exactly gyms_boards_valid and gyms_state_fits_boards';
-    raise notice 'PASS: gyms has exactly its two checks';
+           = array['gyms_boards_valid', 'gyms_instagram_valid', 'gyms_state_fits_boards'],
+        'FAIL: the check constraints on gyms are not exactly gyms_boards_valid, gyms_instagram_valid and gyms_state_fits_boards';
+    raise notice 'PASS: gyms has exactly its three checks';
 end $$;
 
 -- The moves the owner makes are all allowed by the checks, and updated_at follows each one.
@@ -712,9 +738,11 @@ begin
         select count(*) into n from public.gyms;
         assert n = v_total - 1, format('FAIL: %s reads %s gyms, expected all %s but the closed one', r, n, v_total);
         -- every column is readable: this is the public list
-        perform id, slug, country_slug, city_slug, name, country, city, lat, lng, address, website, led,
-                state, boards, updated_at
+        perform id, slug, country_slug, city_slug, name, country, city, lat, lng, address, website,
+                instagram, led, state, boards, updated_at
         from public.gyms where id = 'gym-0901';
+        assert (select instagram from public.gyms where id = 'gym-0901') = 'blocschmiede',
+            format('FAIL: %s does not read the Instagram handle of a gym', r);
         assert (select boards from public.gyms where id = 'gym-0903')
                = '[{"layout_id": 3, "angle": 25, "hold_sets": [5, 6], "state": "reported"}]'::jsonb,
             format('FAIL: %s does not read the boards of a gym', r);
@@ -736,6 +764,7 @@ begin
             $q$insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng)
                values ('gym-9001', 'forged', 'sweden', 'umea', 'Forged', 'Sweden', 'Umeå', 1, 1)$q$,
             $q$update public.gyms set name = 'Hacked' where id = 'gym-0001'$q$,
+            $q$update public.gyms set instagram = 'forged_handle' where id = 'gym-0901'$q$,
             $q$update public.gyms set state = 'confirmed',
                    boards = '[{"layout_id": 5, "angle": 40, "hold_sets": null, "state": "confirmed"}]'
                where id = 'gym-0001'$q$,
@@ -968,10 +997,10 @@ begin
         'FAIL: (AE1) the gym is not reported with the one board, as reported and with hold sets not known';
     assert g1.updated_at > g0.updated_at, 'FAIL: the gym''s updated_at did not move';
     assert (g1.id, g1.slug, g1.country_slug, g1.city_slug, g1.name, g1.country, g1.city, g1.lat, g1.lng,
-            g1.address, g1.website, g1.led)
+            g1.address, g1.website, g1.instagram, g1.led)
            is not distinct from
            (g0.id, g0.slug, g0.country_slug, g0.city_slug, g0.name, g0.country, g0.city, g0.lat, g0.lng,
-            g0.address, g0.website, g0.led),
+            g0.address, g0.website, g0.instagram, g0.led),
         'FAIL: a report changed a column the gym file owns';
     select count(*) into n from public.gym_reports;
     assert n = 1, 'FAIL: expected one log row, got ' || n;
@@ -1790,10 +1819,10 @@ begin
     assert g1.state = g0.state and g1.state = 'confirmed', 'FAIL: (AE2) the gym''s state changed';
     assert g1.updated_at > g0.updated_at, 'FAIL: (AE2) the gym''s updated_at did not move';
     assert (g1.id, g1.slug, g1.country_slug, g1.city_slug, g1.name, g1.country, g1.city, g1.lat, g1.lng,
-            g1.address, g1.website, g1.led)
+            g1.address, g1.website, g1.instagram, g1.led)
            is not distinct from
            (g0.id, g0.slug, g0.country_slug, g0.city_slug, g0.name, g0.country, g0.city, g0.lat, g0.lng,
-            g0.address, g0.website, g0.led),
+            g0.address, g0.website, g0.instagram, g0.led),
         'FAIL: (AE2) a further board changed a column the gym file owns';
     assert (select count(*) from public.gym_reports) = n0 + 1, 'FAIL: (AE2) expected one new log row';
     select * into l from public.gym_reports where gym_id = 'gym-0921' and device_id = d;

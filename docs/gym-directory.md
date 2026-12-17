@@ -184,6 +184,11 @@ the contract.
 | `gym_flags` | One row per flag: every board listed at that moment (`listed_boards`), the board the flag is about (`about_layout_id`, `about_angle`), the suggested setup, the note, `resolved`. | None. |
 | `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
 
+The `instagram` column has its own row check, `gyms_instagram_valid`: null, or a bare handle
+in the shape the record allows (lower case, Instagram's characters, 1 to 30, no dot at either
+end), the same pattern `scripts/gym_lib.py` checks. The app and the site build a link from it,
+so the table refuses any other value whoever writes.
+
 Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
 deleted, so the record stays and the link goes. Row level security is on for all four
 tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
@@ -653,7 +658,8 @@ Merging ships the app at once, and the database and the site are changed by hand
    ```
 
    A table or function that is already there, or a missing column, is a stop: the
-   migration is written for a project that has none of them, and its guard catches only
+   migration is written for a project that has none of them (columns added since, such as
+   `instagram`, went into `0019_gyms.sql` itself, not a later migration), and its guard catches only
    the commonest case (a `gyms` table without `boards`). In the project's sign-in settings,
    "Confirm email" must be on. That is a stop too when it is off: an account counts as
    signed in for a further board only with a confirmed email, and with the setting off

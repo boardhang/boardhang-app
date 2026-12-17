@@ -386,6 +386,7 @@ create table if not exists public.gyms (
     lng          double precision not null,
     address      text,
     website      text,
+    instagram    text,
     led          boolean,
     state        text             not null default 'unconfirmed',
     boards       jsonb            not null default '[]'::jsonb,
@@ -393,6 +394,12 @@ create table if not exists public.gyms (
 
     constraint gyms_boards_valid
         check (public.gym_boards_are_valid(boards)),
+    -- The gym's Instagram handle, bare: Instagram's characters in lower case, 1 to 30 of
+    -- them, no dot at either end. The app and the site build the profile link from it, so a
+    -- value of any other shape must never reach them. The same pattern as scripts/gym_lib.py;
+    -- `$` here is the end of the text, so a trailing line break is refused too.
+    constraint gyms_instagram_valid
+        check (instagram ~ '^[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?$'),
     constraint gyms_state_fits_boards
         check (public.gym_state_fits_boards(state, boards))
 );

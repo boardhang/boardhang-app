@@ -44,7 +44,7 @@ CATALOG = "catalog_problems"
 
 # The columns of `public.gyms` (supabase/migrations/0019_gyms.sql), for `columns=`.
 GYMS_COLUMNS = ("id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat", "lng", "address",
-                "website", "led", "state", "boards", "updated_at")
+                "website", "instagram", "led", "state", "boards", "updated_at")
 
 # Where the stamps of a `stamped` table start: after any time a fixture is likely to hold.
 _FIRST_STAMP = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc)

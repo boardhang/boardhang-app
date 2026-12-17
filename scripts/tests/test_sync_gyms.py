@@ -125,10 +125,11 @@ class PushTests(SyncCase):
                          {"state": "confirmed", "boards": [row_board(4, 25, [11, 12], "reported"), row_board(5, 40)]})
         self.assertEqual([list(b) for b in rows["gym-0005"]["boards"]], [list(lib.ROW_BOARD_KEYS)] * 2)
         self.assertEqual({k: rows["gym-0001"][k] for k in ("slug", "country_slug", "city_slug", "name", "country",
-                                                           "city", "lat", "lng", "address", "website", "led")},
+                                                           "city", "lat", "lng", "address", "website", "instagram",
+                                                           "led")},
                          {"slug": "gym-1", "country_slug": "sweden", "city_slug": "stockholm", "name": "Gym 1",
                           "country": "Sweden", "city": "Stockholm", "lat": 59.3, "lng": 18.001, "address": None,
-                          "website": None, "led": None})
+                          "website": None, "instagram": None, "led": None})
 
     def test_an_inserted_row_never_carries_the_board_name_or_a_server_owned_column(self):
         self.write([gym(1, lib.CONFIRMED)])
@@ -136,7 +137,7 @@ class PushTests(SyncCase):
         self.run_cli(["push", "--apply"], server)
         (_, _, body), = server.writes
         self.assertEqual(set(body[0]), {"id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat",
-                                        "lng", "address", "website", "led", "state", "boards"})
+                                        "lng", "address", "website", "instagram", "led", "state", "boards"})
         self.assertEqual([set(b) for b in body[0]["boards"]], [{"layout_id", "angle", "hold_sets", "state"}])
 
     def test_a_second_push_changes_nothing(self):
@@ -190,13 +191,33 @@ class PushTests(SyncCase):
         self.assertIn("0 inserted, 1 updated", out)
 
     def test_every_file_owned_field_is_pushed_when_it_differs(self):
-        g = gym(1, address="1 Road", website="https://gym.example", led=True)
+        g = gym(1, address="1 Road", website="https://gym.example", instagram="blocschmiede", led=True)
         self.write([g])
         server = self.server([table_row(gym(1), lat=1.0, lng=2.0)])
         self.run_cli(["push", "--apply"], server)
         (_, _, body), = server.writes
         self.assertEqual(body, {"lat": 59.3, "lng": 18.001, "address": "1 Road", "website": "https://gym.example",
-                                "led": True})
+                                "instagram": "blocschmiede", "led": True})
+
+    def test_an_instagram_handle_is_inserted_changed_and_cleared_by_the_file(self):
+        self.write([gym(1, instagram="blocschmiede"), gym(2), gym(3, instagram=None)])
+        server = self.server([table_row(gym(2), instagram="old_handle"), table_row(gym(3), instagram="gone")])
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.row("gym-0001", "gyms")["instagram"], "blocschmiede")  # inserted with it
+        self.assertEqual(server.row("gym-0002", "gyms")["instagram"], None)
+        self.assertEqual(server.row("gym-0003", "gyms")["instagram"], None)
+        patches = sorted((url.rsplit("id=eq.", 1)[1], body) for method, url, body in server.writes if method == "PATCH")
+        self.assertEqual(patches, [("gym-0002", {"instagram": None}), ("gym-0003", {"instagram": None})])
+        self.assertIn("1 inserted, 2 updated", out)
+
+        self.write([gym(1, instagram="bloc.schmiede"), gym(2), gym(3)])
+        del server.writes[:]
+        out, code = self.run_cli(["push", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        (method, url, body), = server.writes
+        self.assertEqual((method, body), ("PATCH", {"instagram": "bloc.schmiede"}))
+        self.assertTrue(url.endswith("id=eq.gym-0001"), url)
 
     def test_a_reported_row_is_not_touched_when_the_file_says_unconfirmed(self):
         self.write([gym(1, name="New name"), gym(2)])
@@ -356,12 +377,13 @@ class PullTests(SyncCase):
             self.assertEqual(mod.setup_from_row(row), ("reported", [board(hold_sets=kept, state="reported")]), sent)
 
     def test_pull_writes_a_reported_board_and_leaves_the_file_owned_fields_alone(self):
-        mine = gym(1, name="File name", address="1 Road", website="https://gym.example", led=True)
+        mine = gym(1, name="File name", address="1 Road", website="https://gym.example", instagram="blocschmiede",
+                   led=True)
         self.write([mine, gym(2)])
         # the table's copy of the file-owned fields is stale on purpose: a pull must not take them
         row = table_row(gym(1), state="reported", boards=[row_board(2, 40, [3, 2], "reported")], name="Table name",
                         slug="other", country_slug="x", city_slug="y", lat=1.0, lng=2.0, address=None,
-                        website=None, led=None, country="Norway", city="Oslo")
+                        website=None, instagram="table_handle", led=None, country="Norway", city="Oslo")
         server = self.server([row, table_row(gym(2))])
         out, code = self.run_cli(["pull", "--apply"], server)
         self.assertEqual(code, 0, out)

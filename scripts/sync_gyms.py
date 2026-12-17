@@ -12,7 +12,7 @@ WHO OWNS WHAT
 Each field has one master, so neither direction can undo the other:
 
     the file    id, slug, countrySlug, citySlug, name, country, city, lat, lng, address,
-                website, led. Edited in git, pushed to the table.
+                website, instagram, led. Edited in git, pushed to the table.
     the table   state and boards, the list of every board the gym has. Changed by climbers'
                 reports and by the owner through scripts/gym_admin.py, pulled into the file.
                 A board's name is not stored there: the pull derives it from the layout id.
@@ -62,7 +62,7 @@ SAMPLE = 10
 # table column -> file key, for the fields the file owns (KTD1). `id` is the key of both.
 FILE_OWNED = (("slug", "slug"), ("country_slug", "countrySlug"), ("city_slug", "citySlug"), ("name", "name"),
               ("country", "country"), ("city", "city"), ("lat", "lat"), ("lng", "lng"), ("address", "address"),
-              ("website", "website"), ("led", "led"))
+              ("website", "website"), ("instagram", "instagram"), ("led", "led"))
 # The two columns the table owns. The file holds them under the same names.
 TABLE_OWNED = ("state", "boards")
 COLUMNS = ("id",) + tuple(c for c, _ in FILE_OWNED) + TABLE_OWNED
