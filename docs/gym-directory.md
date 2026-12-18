@@ -835,8 +835,10 @@ merging the app's gym code ships it at once.
    a board of their choosing, and nothing would show it before the next pull. Pause only
    after the smoke test: while paused its steps 4 and 5 answer `limit`. Intake stays
    paused until step 5.
-4. Deploy the site from the branch with the gym pages, so the privacy page that describes reports and
-   flags is live before the app can send one.
+4. Put back the privacy page's paragraphs on the app's gym map, "Near me", reports and
+   flags: `site/app/privacy/page.tsx` leaves them out while the app has none of these, and
+   their text is in commit `47e164e`. Deploy the site with them, so the privacy page that
+   describes reports and flags is live before the app can send one.
 5. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
    reports` prints "No reports yet."), then open intake again: `python3
    scripts/gym_admin.py resume --apply`. On a preview build of the branch with the app's
