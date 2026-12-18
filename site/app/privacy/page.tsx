@@ -18,7 +18,7 @@ export default function Privacy() {
     <>
       <h1 className="text-3xl font-semibold">Privacy</h1>
       <p className="mt-2 text-sm text-[var(--muted)]">
-        <time dateTime="2026-11-17">Last updated: November 17, 2026</time>
+        <time dateTime="2026-12-18">Last updated: December 18, 2026</time>
       </p>
 
       <p className="mt-4 text-lg text-[var(--muted)]">
@@ -35,6 +35,26 @@ export default function Privacy() {
         which country and kind of device. We send only the screen’s address, with your filters,
         the problem you have open, list ids and session invite codes removed. This content site
         does not count page views at all.
+      </p>
+
+      <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
+      <p className="mt-3 text-[var(--muted)]">
+        The <Link href="/gyms">gym pages</Link> on this site show a small map. Its map tiles are
+        loaded from <a href="https://openfreemap.org">OpenFreeMap</a>, a third party, when the
+        map scrolls into view. Like any server your browser fetches from, it sees your IP
+        address and which area of the map you are looking at. We send it nothing else, and it
+        sets no cookies.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The “Tell us” link on a gym page opens an email to us in your own mail app. If you send
+        it, we get your email address and whatever you write. We use it to correct the gym’s
+        entry and to reply to you, and for nothing else.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The gyms themselves come from a public list of MoonBoard locations as it stood in May
+        2026: a gym’s name, its position on the map and whether its board has LED lights. If an entry about your gym is wrong, or
+        you want it changed or marked as closed, email{' '}
+        <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">Browsing needs no account</h2>
@@ -82,8 +102,11 @@ export default function Privacy() {
       <p className="mt-3 text-[var(--muted)]">
         Sign-in, the database and file storage are provided by{' '}
         <a href="https://supabase.com">Supabase</a>. This site and the app are hosted by{' '}
-        <a href="https://vercel.com">Vercel</a>. Both process data on our behalf. We do not
-        sell your data or share it with anyone else.
+        <a href="https://vercel.com">Vercel</a>. Both process data on our behalf. The map tiles
+        on the gym pages are served by{' '}
+        <a href="https://openfreemap.org">OpenFreeMap</a>, which
+        receives only what is described under “The gym directory” above. We do not sell your
+        data or share it with anyone else.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">Getting your data out, and deleting it</h2>

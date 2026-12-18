@@ -2,7 +2,9 @@
 """
 Shared helpers for the catalog pipeline — the one module `fetch_boardsesh.py`,
 `merge_catalog.py`, `import_catalog.py`, `export_catalog_snapshots.py` and
-`restore_catalog_problems.py` all build on (see docs/catalog-data-pipeline.md).
+`restore_catalog_problems.py` all build on (see docs/catalog-data-pipeline.md). Its last
+section, "Supabase REST, any table", is not about the catalog: the gym scripts read and write
+their tables through it.
 
     boardsesh ──fetch──► catalog-data/.upstream/<slug>_<angle>.json   (scratch, gitignored)
                                │
@@ -58,7 +60,7 @@ import time
 import uuid
 from collections import namedtuple
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 # ── constants ─────────────────────────────────────────────────────────────────────────
@@ -396,36 +398,151 @@ def sb_request(url, key, method="GET", body=None, prefer=None, retries=4, timeou
 
 def live_rows(base_url, key, layout=None, angle=None, columns=ROW_COLUMNS):
     """Every `catalog_problems` row (tombstones included) for a slab — or the whole table when
-    no slab is given — paged by keyset on source_catalog_id past the 1000-row clamp.
-
-    The first request asks for the exact count so the loop stops at the total instead of
-    after an extra empty page; a server that ignores `Prefer: count=exact` still terminates
-    on the first empty page.
-    """
-    where = ""
+    no slab is given — in source_catalog_id order. `table_rows` does the paging."""
+    filters = []
     if layout is not None:
-        where += f"&layout_id=eq.{int(layout)}"
+        filters.append(("layout_id", "eq", int(layout)))
     if angle is not None:
-        where += f"&angle=eq.{int(angle)}"
-    base = (f"{base_url}/rest/v1/catalog_problems?select={','.join(columns)}{where}"
-            f"&order=source_catalog_id.asc&limit={PAGE}")
-    rows, last, total = [], None, None
-    while total is None or len(rows) < total:
-        after = f"&source_catalog_id=gt.{last}" if last else ""
-        page, content_range = sb_request(base + after, key, prefer=None if last else "count=exact")
-        if total is None:
-            tail = (content_range or "").rsplit("/", 1)[-1]
-            total = int(tail) if tail.isdigit() else None
-        if not page:
-            break
-        rows.extend(page)
-        last = page[-1]["source_catalog_id"]
-        if not ID_RE.match(last):
-            sys.exit(f"refusing to page past an unsafe source_catalog_id: {last!r}")
-    return rows
+        filters.append(("angle", "eq", int(angle)))
+    return table_rows(base_url, key, "catalog_problems", columns=columns, filters=filters,
+                      key_column="source_catalog_id")
 
 
 def sb_upsert(base_url, key, rows):
     """Upsert a batch into catalog_problems (merge on the PK). The caller batches."""
     _, _ = sb_request(f"{base_url}/rest/v1/catalog_problems", key, method="POST", body=rows,
                       prefer="resolution=merge-duplicates,return=minimal")
+
+
+# ── Supabase REST, any table ──────────────────────────────────────────────────────────
+# The helpers above are tied to catalog_problems. These take the table as an argument; the
+# gym scripts (gym_admin.py, confirm_gyms.py and the two sheet finders) are built on them, and
+# so is `live_rows`.
+
+_NAME_RE = re.compile(r"\A[a-z_][a-z0-9_]*\Z")
+FILTER_OPS = ("eq", "neq", "gt", "gte", "lt", "lte", "is", "in")
+
+
+def read_service_credentials(why):
+    """(base_url, service-role key) for a script that needs that key even to read. Exits,
+    saying `why`, when SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set; the anon key is
+    never used."""
+    base_url = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+    service = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    if not (base_url and service):
+        sys.exit(f"Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY ({why}).")
+    return base_url, service
+
+
+def _filter_scalar(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def rest_filter(column, op, value):
+    """One PostgREST filter as a query-string term, the value percent-encoded.
+
+    `op` is one of FILTER_OPS, optionally behind `not.` (`not.is`, `not.in`). None is `null`,
+    a bool is `true`/`false`, and `in` takes a list or tuple.
+
+        rest_filter("id", "eq", "gym-0001")          -> "id=eq.gym-0001"
+        rest_filter("voided_at", "is", None)         -> "voided_at=is.null"
+        rest_filter("state", "in", ["a", "b"])       -> "state=in.(a,b)"
+    """
+    if not _NAME_RE.match(str(column)):
+        raise ValueError(f"not a plain column name: {column!r}")
+    bare = op[4:] if str(op).startswith("not.") else op
+    if bare not in FILTER_OPS:
+        raise ValueError(f"unsupported filter operator {op!r} (one of {', '.join(FILTER_OPS)}, or not.<op>)")
+    if bare == "in":
+        if not isinstance(value, (list, tuple, set, frozenset)):
+            raise ValueError(f"{column}: `in` needs a list of values, not {value!r}")
+        items = []
+        for v in (sorted(value) if isinstance(value, (set, frozenset)) else value):
+            text = _filter_scalar(v)
+            if not ID_RE.match(text):  # anything but a plain token goes in double quotes
+                text = '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+            items.append(quote(text, safe=""))
+        return f"{column}={op}.({','.join(items)})"
+    return f"{column}={op}.{quote(_filter_scalar(value), safe='')}"
+
+
+def table_url(base_url, table, filters=(), select=None, order=None, limit=None):
+    """The REST URL of `table` with `filters` (an iterable of (column, op, value), all of
+    which must hold), and optionally `select` (column names), `order` ("id.asc") and `limit`."""
+    if not _NAME_RE.match(str(table)):
+        raise ValueError(f"not a plain table name: {table!r}")
+    terms = []
+    if select:
+        bad = [c for c in select if not _NAME_RE.match(str(c))]
+        if bad:
+            raise ValueError(f"not a plain column name: {bad[0]!r}")
+        terms.append(f"select={','.join(select)}")
+    terms += [rest_filter(*f) for f in filters]
+    if order:
+        terms.append(f"order={order}")
+    if limit is not None:
+        terms.append(f"limit={int(limit)}")
+    return f"{base_url}/rest/v1/{table}" + (f"?{'&'.join(terms)}" if terms else "")
+
+
+def table_rows(base_url, key, table, columns=None, filters=(), key_column="id"):
+    """Every row of `table` that passes `filters`, in `key_column` order, paged by keyset on
+    that column past the 1000-row clamp. `key_column` must be unique and not null (the primary
+    key); `columns` None reads every column, and the key column is always read.
+
+    The first request asks for the exact count, so the loop stops at the total instead of
+    after an extra empty page; a server that ignores `Prefer: count=exact` still ends it with
+    the first empty page. What a key cannot see (a closed gym with the anon key) is simply not
+    returned, so callers that need everything pass the service-role key.
+    """
+    if not _NAME_RE.match(str(key_column)):
+        raise ValueError(f"not a plain column name: {key_column!r}")
+    select = None
+    if columns:
+        select = list(columns) + ([] if key_column in columns else [key_column])
+    filters = list(filters)
+    rows, last, total = [], None, None
+    while total is None or len(rows) < total:
+        after = [] if last is None else [(key_column, "gt", last)]
+        url = table_url(base_url, table, filters + after, select=select, order=f"{key_column}.asc", limit=PAGE)
+        page, content_range = sb_request(url, key, prefer="count=exact" if last is None else None)
+        if total is None:
+            tail = (content_range or "").rsplit("/", 1)[-1]
+            total = int(tail) if tail.isdigit() else None
+        if not page:
+            break
+        rows.extend(page)
+        last = page[-1][key_column]
+        is_int = isinstance(last, int) and not isinstance(last, bool)
+        if not is_int and not (isinstance(last, str) and ID_RE.match(last)):
+            sys.exit(f"refusing to page {table} past an unsafe {key_column}: {last!r}")
+    return rows
+
+
+def sb_insert(base_url, key, table, rows, returning=False):
+    """Insert a batch of rows (all with the same keys) into `table`. A plain insert, never a
+    merge: a row whose key already exists fails the whole request with a 409 and the script
+    exits. The caller batches. With `returning`, the inserted rows as the server stored them."""
+    url = table_url(base_url, table)
+    payload, _ = sb_request(url, key, method="POST", body=list(rows),
+                            prefer="return=representation" if returning else "return=minimal")
+    return (payload or []) if returning else None
+
+
+def sb_patch(base_url, key, table, filters, changes, returning=False):
+    """Set the columns in `changes` on every row of `table` that passes `filters`; no other
+    column is sent. Refuses to run with no filter or nothing to change. With `returning`, the
+    rows as they are after the update: an empty list means no row passed the filters, which is
+    how a conditional update (`state = 'reported'` among the filters) reports that it lost."""
+    filters = list(filters)
+    if not filters:
+        raise ValueError(f"refusing to update {table} without a filter")
+    if not changes:
+        raise ValueError(f"nothing to change on {table}")
+    payload, _ = sb_request(table_url(base_url, table, filters), key, method="PATCH", body=dict(changes),
+                            prefer="return=representation" if returning else "return=minimal")
+    return (payload or []) if returning else None

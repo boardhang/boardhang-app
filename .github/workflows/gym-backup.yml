@@ -1,0 +1,96 @@
+name: Gym data backup
+
+# Every night, exports the Supabase `gyms` table (scripts/export_gyms.py) to gyms.json on the
+# orphan branch `gym-data-backup` and commits it when it changed, so git keeps a history of
+# every change to a gym. The table is the record; the branch is never edited by hand
+# (docs/gym-directory.md).
+#
+# The branch is not `main` because Vercel builds `main` into production: a nightly commit there
+# would redeploy the app. It carries web/vercel.json, which switches Vercel deployments off for
+# it (the app's Vercel project builds every pushed branch from web/). That file and the
+# branch's README are copied from .github/gym-backup/ on every run. The first run creates the
+# branch.
+#
+# Required repo secrets (Settings → Secrets and variables → Actions), shared with
+# beta-videos-maintenance.yml: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (service_role: the only
+# key that sees closed gyms). Until they're set the job no-ops with a warning.
+
+on:
+  schedule:
+    - cron: '23 3 * * *' # every day, 03:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write # push to gym-data-backup
+
+concurrency:
+  group: gym-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BRANCH: gym-data-backup
+    steps:
+      - name: Check the secrets
+        id: secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::warning::Gym backup secrets not configured; skipping. Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY in repo Actions secrets."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The scripts and the branch's template files. A scheduled run checks out `main`.
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.configured == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.secrets.outputs.configured == 'true'
+        with:
+          python-version: '3.12'
+
+      # A worktree of the main checkout, so the push uses the checkout's credentials. The
+      # first run creates the branch with no parent and no files.
+      - name: Check out the backup branch
+        if: steps.secrets.outputs.configured == 'true'
+        run: |
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git worktree add -B "$BRANCH" backup "origin/$BRANCH"
+          else
+            echo "$BRANCH does not exist yet: creating it with no history."
+            git worktree add --detach backup
+            git -C backup checkout --orphan "$BRANCH"
+            git -C backup rm -r -f -q .
+          fi
+          cp -R .github/gym-backup/. backup/
+
+      # Exits non-zero, writing nothing, on a failed or short read, a gym validation refuses,
+      # or a photo of a gym the table lacks: the run fails and nothing is committed.
+      - name: Export the gyms table
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/export_gyms.py --out backup/gyms.json
+
+      - name: Commit and push when it changed
+        if: steps.secrets.outputs.configured == 'true'
+        working-directory: backup
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No change since the last backup: nothing committed."
+            exit 0
+          fi
+          git add -A
+          git diff --cached --stat
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "Backup of the gyms table, $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git push origin "HEAD:refs/heads/$BRANCH"
