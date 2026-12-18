@@ -5,7 +5,6 @@ import {
   appMapRegionUrl,
   appMapUrl,
   boardKnown,
-  boardKnownCount,
   boardLine,
   boardsInWords,
   boardTypeCount,
@@ -157,10 +156,6 @@ describe('shownBoards', () => {
     expect(shownBoards(gym(1, { state: 'closed', boards: [m2019] }))).toEqual([])
   })
 
-  it('counts a gym with two boards once among the gyms whose board is known', () => {
-    expect(boardKnownCount([confirmed(1, { boards: [m2017, m2019] }), gym(2)])).toBe(1)
-  })
-
   it('names a board as one line', () => {
     expect(boardLine(m2017)).toBe('MoonBoard Masters 2017 · 25°')
   })
@@ -209,8 +204,6 @@ describe('a reported gym', () => {
     expect(boardKnown(confirmed(3))).toBe(true)
     expect(boardKnown(gym(1))).toBe(false)
     expect(boardKnown(gym(4, { state: 'closed' }))).toBe(false)
-    expect(boardKnownCount(dir.listed)).toBe(2)
-    expect(boardKnownCount([gym(1)])).toBe(0)
   })
 
   it('reads as a correction in the "Tell us" link, and can be opened on the app map', () => {

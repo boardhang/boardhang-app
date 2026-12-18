@@ -124,7 +124,7 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `lat`, `lng` | The pin, with at most seven decimals (about a centimetre). The hosted database prints a number with 15 significant digits, so a longer one reads back changed and every `push` would list the gym as to update. The file's check refuses one. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `instagram` | Optional, `null` when unknown. The gym's Instagram account as the bare name in lower case, with no "@" and no URL: `blocschmiede`, not `@blocschmiede` or a link to the profile. Letters, digits, `_` and `.`, at most 30 characters, no dot at either end. |
-| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true` and the gym has no known board, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. The site does not show it; the app's gym sheet shows a badge for `true` and for `false`. |
 | `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
 | `boards` | Every board the gym has, as a list. Empty for a gym without one. |
 

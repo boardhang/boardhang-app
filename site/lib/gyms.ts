@@ -143,10 +143,6 @@ export function boardKnown(gym: Gym): boolean {
   return gym.state === 'reported' || gym.state === 'confirmed'
 }
 
-export function boardKnownCount(gyms: Gym[]): number {
-  return gyms.filter(boardKnown).length
-}
-
 /** The boards a page shows for the gym: none unless its board is known, and a confirmed
  *  gym's confirmed boards only. A confirmed gym's page is indexed, and a board a climber
  *  reported for it waits for the owner. The site copy already leaves such a board out
