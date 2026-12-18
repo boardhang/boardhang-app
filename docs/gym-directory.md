@@ -2,157 +2,121 @@
 
 A directory of climbing gyms with a MoonBoard, shown as pages on the content site
 (`https://boardhang.app/gyms`) and as a map page in the app
-(`https://www.boardhang.app/boards/find`). The list of gyms is kept by hand in git. Which
-board each gym has is kept in the database: a climber adding a board in the app can say which
-gym it is at, and the first such report becomes that gym's listed setup at once, labelled
-"Reported by a climber". Anyone can flag a listed setup as wrong. The app admin reviews
-flags, confirms or undoes reports, and can pause intake. No account is needed for any of it,
-and nobody but the app admin can add a gym.
+(`https://www.boardhang.app/boards/find`). Every gym lives in one place, the `gyms` table in
+Supabase: its name, place, pin and links, and which board it has. The owner edits a gym
+there, in the table editor or with the owner's scripts. A climber adding a board in the app
+can say which gym it is at, and the first such report becomes that gym's listed setup at
+once, labelled "Reported by a climber". Anyone can flag a listed setup as wrong. The app
+admin reviews flags, confirms or undoes reports, and can pause intake. No account is needed
+for any of it, and nobody but the app admin can add a gym.
 
-**What is on `main` so far:** the list, the database, the owner's scripts, the two
-published copies of the list, and the site's `/gyms` pages, which read the site copy. The
-app's gym map, gym step, reporting and flagging are not on `main` yet: the pages do not
-link to them (`APP_MAP_LIVE` is off, see [Indexing and the two
-switches](#indexing-and-the-two-switches)), and the app copy is a static file no screen
-loads. Where this doc says what the app shows or sends, it describes what the data and the
-two functions are built for. The sections on the app's screens return with the code they
-describe.
+**What is on `main` so far:** the database, the owner's scripts, the nightly backup, and the
+site's `/gyms` pages, which read the table. The app's gym map, gym step, reporting and
+flagging are not on `main` yet: the pages do not link to them (`APP_MAP_LIVE` is off, see
+[Indexing and the two switches](#indexing-and-the-two-switches)). Where this doc says what
+the app shows or sends, it describes what the data and the two functions are built for. The
+sections on the app's screens return with the code they describe.
 
-**Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
-`supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
-`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, writer, the
-escaping of printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the
-same way) ·
-`scripts/sync_gyms.py` (file to table and back) · `scripts/gym_admin.py` (the owner's tool) ·
-`scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
-`scripts/find_gym_addresses.py` (finds and checks addresses, takes a reviewed sheet of them) ·
-`scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
-(the one-off import) · `site/lib/gyms.generated.json` (the site copy, read by the pages) and
-`web/public/gyms.json` (the app copy, not yet read by any screen) · `site/app/gyms/**` (the
-pages) · `site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts`
-(the directory over the site copy, and every link a page makes) · `site/lib/gym-indexing.ts`
-(the indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
+**Key files:** `supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
+`supabase/migrations/0020_gyms_identity.sql` (what the `gyms` table refuses) ·
+`gym-data/README.md` (where the data comes from, and its credit) ·
+`scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, the escaping of
+printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the same
+way) · `scripts/gym_admin.py` (the owner's tool) · `scripts/confirm_gyms.py` (confirms gyms
+from a filled-in sheet) · `scripts/find_gym_addresses.py` (finds and checks addresses, takes
+a reviewed sheet of them) · `scripts/find_gym_instagram.py` (the same for Instagram handles)
+· `scripts/publish_board_table.py` (copies the board table into `gym-data/` and `site/`) ·
+`scripts/export_gyms.py` and `.github/workflows/gym-backup.yml` (the nightly backup) ·
+`site/lib/gyms-source.ts` (the site's read of the table) · `site/lib/boards.generated.json`
+(the site's copy of the board table) · `site/app/gyms/**` (the pages) ·
+`site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts` (the
+directory over the gyms read, and every link a page makes) · `site/lib/gym-indexing.ts` (the
+indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
 `site/lib/continents.ts` (the front page's grouping).
-Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
-`scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
+Tests: `supabase/migrations/tests/0019_gyms_rls.sql` and `0020_gyms_identity.sql` (run by
+`run_rls_test.sh`), `scripts/tests/test_gym_lib.py`, `test_gym_admin.py`,
 `test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_find_gym_instagram.py`,
-`test_publish_gym_data.py`; `site/lib/gym-pages.test.tsx` (the pages over a fixture),
-`gyms.test.ts`, `gym-indexing.test.ts`, `gym-photos.test.ts`, `continents.test.ts`.
+`test_publish_board_table.py`, `test_export_gyms.py`; `site/lib/gyms-source.test.ts` (the
+read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms.test.ts`,
+`gym-indexing.test.ts`, `gym-photos.test.ts`, `continents.test.ts`.
 
 ## Who is master of what
 
-Each field has one master, so neither side can undo the other.
-
 | Master | Fields | Changed by |
 | --- | --- | --- |
-| The file, `gym-data/gyms.json` | `id`, `slug`, `countrySlug`, `citySlug`, `name`, `country`, `city`, `lat`, `lng`, `address`, `website`, `instagram`, `led` | An edit in git, then `sync_gyms.py push` |
-| The database, table `gyms` | `state`, `boards` | A climber's report, and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`) |
+| The table `gyms` in Supabase | Every field of a gym | The table editor and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`, the address and Instagram sheets); a climber's report changes `state` and `boards` only |
 
-The file also holds `state` and `boards`, as a copy that `sync_gyms.py pull` refreshes from
-the table. Editing them in the file changes nothing: a push never sends state or boards for
-a gym the table already has, and the next pull overwrites the edit. A board's `boardName`
-and hold-set names are not in the database; the scripts and the app derive them from their
-board tables.
+There is no gym list file. The nightly backup branch is a copy for history, and nothing
+reads it. A board's `boardName` and hold-set names are not in the database; the scripts,
+the site and the app take them from their board tables.
 
 ## Data flow
 
 ```
-public list (local file, not committed) ──► scripts/import_gyms.py   run once, refuses to run again
-Photon place lookup (cached locally) ─────►        │
-                                                   ▼
-app admin edits identity, place, pin ─► gym-data/gyms.json ◄──────────────────────────────┐
-                                           │            │                                  │
-                  sync_gyms.py push        │            │  publish_gym_data.py             │ sync_gyms.py pull
-                  (new gyms, file-owned    │            │                                  │ (state and boards)
-                   fields only)            ▼            │                                  │
- add-board flow ── report_gym_setup ──► gyms table ─────┼──────────────────────────────────┘
- gym sheet, add flow ── flag_gym_setup ─► gym_flags     │
- gym_admin.py, confirm_gyms.py ───────► gyms, the two logs, gym_report_settings
- (service-role key)                        │            │
-                                           │     ┌──────┴───────────────────────┐
-                                           │     ▼                              ▼
-                                           │   site/lib/gyms.generated.json   web/public/gyms.json
-                                           │   every gym, closed included,    not closed, every board,
-                                           │   plus holdSetNames              empty fields dropped
-                                           │     │                              │
-                                           │     ▼                              ▼
-                                           │   site pages, sitemap, robots    www.boardhang.app/gyms.json
-                                           │   (manual deploy)                (the app's last fallback)
-                                           │     │ links with a gym id          │
-                                           ▼     ▼                              ▼
-                         live read ──► app map page /boards/find ◄── last good copy, then /gyms.json
+ Supabase table editor ──── name, place, pin, links ─────────────┐
+ gym_admin.py, confirm_gyms.py, address and Instagram sheets ─────┤
+   (service-role key, compare-and-set on updated_at)              │
+ app's add-board flow ── report_gym_setup ── state, boards ───────┤
+                                                                  ▼
+                              gyms table (checks and triggers of 0019 and 0020)
+                                   │                    │
+     service-role read, paged,     │                    └─► nightly GitHub Action,
+     cached for a day              ▼                        export_gyms.py ──► gym-data-backup branch
+                         site/lib/gyms-source.ts ◄── board names from site/lib/boards.generated.json
+                                   │
+                                   ▼
+                site pages and sitemap, refreshed daily
+                                   │ links with a gym id
+                                   ▼
+            app map page /boards/find (reads the table)
+
+ BOARDS in scripts/gym_lib.py ── publish_board_table.py ──┬─► site/lib/boards.generated.json
+                                                          └─► gym-data/boards.generated.json
+
+ app's gym sheet, add flow ── flag_gym_setup ──► gym_flags
+ gym_admin.py ──► gym_reports, gym_flags, gym_report_settings
 ```
 
-The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
-`gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
-script automatically; a script test fails when a committed copy is stale. The site's pages
-read the site copy. The app's map page is not on `main` yet: until it is, the app copy is a
-static file at `www.boardhang.app/gyms.json` that no screen loads.
-
-The app copy holds every board of a gym in `boards`, each entry with `layoutId`, `angle`
-and `boardName`. It drops what says nothing: `null` fields, `boards` for a gym with no
-board, `holdSets` when they are not known, an entry's `state` unless it is `reported`, and
-the gym's `state` unless it is `reported` (a gym with boards and no `state` has a confirmed
-one). It has no hold-set names: the app takes them from its registry.
-
-The site copy holds every gym whole, with `boards` as a list that is empty for a gym with
-no board. Each entry adds `holdSetNames` (the names of its `holdSets` in the same order, or
-`null`), since the site has no board registry. One thing is left out: a board a climber
-reported for a confirmed gym. That gym's page is indexed, so the site holds its confirmed
-boards only, and the reported one reaches the site when the owner confirms it and the
-copies are published again. The app copy holds it meanwhile.
+The site reads the table when it is built and again once a day, so a change made in the
+table reaches the site within a day without a deploy (see [The pages](#the-pages)). It reads
+with the service-role key, the only one that sees closed gyms, because a closed gym keeps
+its page. One thing is left out of what the site reads: a board a climber reported for a
+confirmed gym. That gym's page is indexed, so the site shows its confirmed boards only, and
+the reported one reaches the site when the owner confirms it.
 
 The scripts keep one board table, `BOARDS` in `scripts/gym_lib.py`: each board's layout id,
 name, angles and the hold sets a climber can switch on and off (a set that owns no hold,
-Screw-on Feet, is left out). The publish script also writes it to
+Screw-on Feet, is left out). `scripts/publish_board_table.py` writes it twice:
+`site/lib/boards.generated.json`, keyed by layout id, from which the site takes board and
+hold-set names (the site's deploy uploads only `site/`, so the copy is committed), and
 `gym-data/boards.generated.json`, which nothing ships: it is there for an app test that
 fails when the table and `web/src/board/boards.ts` differ, and that test lands with the
-app's gym code. The database has its own
-copy of the boards and angles, written into the SQL function `gym_setup_is_valid`:
-`scripts/tests/test_gym_lib.py` reads the newest migration that defines the function and
-fails when its pairs and `BOARDS` differ, or when it can no longer read them.
+app's gym code. The database has its own copy of the boards and angles, written into the
+SQL function `gym_setup_is_valid`: `scripts/tests/test_gym_lib.py` reads the newest
+migration that defines the function and fails when its pairs and `BOARDS` differ, or when it
+can no longer read them.
 
 ## The record
 
-One gym per line in `gym-data/gyms.json`, keys in this order:
+A gym is one row of the `gyms` table, columns in this order:
 
-| Field | Meaning |
+| Column | Meaning |
 | --- | --- |
-| `id` | `gym-0001` upward. Minted once, never reused, never changed. |
-| `slug`, `countrySlug`, `citySlug` | The gym's address on the site: `/gyms/{countrySlug}/{citySlug}/{slug}`. **Frozen.** |
+| `id` | `gym-0001` upward. Minted once by `gym_admin.py add-gym`, never reused, never changed. |
+| `slug`, `country_slug`, `city_slug` | The gym's address on the site: `/gyms/{country_slug}/{city_slug}/{slug}`. **Frozen:** the table refuses a change. |
 | `name`, `country`, `city` | What the pages show. Free to correct. |
-| `lat`, `lng` | The pin, with at most seven decimals (about a centimetre). The hosted database prints a number with 15 significant digits, so a longer one reads back changed and every `push` would list the gym as to update. The file's check refuses one. |
+| `lat`, `lng` | The pin. The owner's scripts write at most seven decimals (about a centimetre) and refuse more; the backup rounds to seven, so a pin typed with more in the table editor does no harm. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `instagram` | Optional, `null` when unknown. The gym's Instagram account as the bare name in lower case, with no "@" and no URL: `blocschmiede`, not `@blocschmiede` or a link to the profile. Letters, digits, `_` and `.`, at most 30 characters, no dot at either end. |
 | `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. The site does not show it; the app's gym sheet shows a badge for `true` and for `false`. |
 | `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
-| `boards` | Every board the gym has, as a list. Empty for a gym without one. |
+| `boards` | Every board the gym has, as a list. Empty for a gym without one. See [A gym's boards](#a-gyms-boards). |
+| `updated_at` | Changed by every write to the row. |
 
-An entry of `boards` is one board at one angle, keys in this order:
-
-| Field | Meaning |
-| --- | --- |
-| `layoutId`, `angle`, `boardName` | The board. Validation rejects a board or angle the app lacks and a name that is not that board's. |
-| `holdSets` | The board's hold sets that are on the wall: a sorted list of that board's hold-set ids, or `null` when not known. |
-| `state` | `reported` (a climber sent the board in from the app) or `confirmed` (the owner checked it). |
-
-```json
-"state": "confirmed", "boards": [
-  {"layoutId": 4, "angle": 25, "boardName": "MoonBoard Masters 2017", "holdSets": null, "state": "reported"},
-  {"layoutId": 5, "angle": 40, "boardName": "MoonBoard Masters 2019", "holdSets": [17, 18], "state": "confirmed"}]
-```
-
-- The same board type at two angles is two entries. That is how a wall that tilts is listed.
-- The entries are in one order: layout id rising, then angle falling. No board and angle is
-  in the list twice. The writer does not sort a list; validation refuses one out of order,
-  so two equal lists are always the same text.
-- `state` follows from the boards: no board is `unconfirmed` (or `closed`), boards with
-  none confirmed is `reported`, at least one confirmed board is `confirmed`. Validation
-  refuses a gym whose state says otherwise.
-
-The `gyms` table mirrors this in snake_case, without `boardName`, plus `updated_at`; its
-checks hold the same rules (see [A gym's boards](#a-gyms-boards)). When a board was
-reported is in the report log, not on the gym.
+What the table refuses is under [What the table refuses](#what-the-table-refuses). The
+scripts, the site and the backup name the same fields in camelCase (`countrySlug`,
+`citySlug`, and in a board `layoutId` and `holdSets`) and add each board's `boardName`. When
+a board was reported is in the report log, not on the gym.
 
 Because the slugs are frozen, renaming a gym or moving it to a corrected city changes the
 text on its page and not its address. A gym moved to another city keeps its old `citySlug`
@@ -187,8 +151,9 @@ saying no gym is listed there now. That page is noindex and out of the sitemap.
 
 ## The database
 
-Migration `supabase/migrations/0019_gyms.sql`. Its header carries the reasoning; this is
-the contract.
+Migrations `supabase/migrations/0019_gyms.sql` (the four tables and the two functions) and
+`0020_gyms_identity.sql` (what a gym's own fields must be). Their headers carry the
+reasoning; this is the contract.
 
 | Table | Holds | Client access |
 | --- | --- | --- |
@@ -197,15 +162,49 @@ the contract.
 | `gym_flags` | One row per flag: every board listed at that moment (`listed_boards`), the board the flag is about (`about_layout_id`, `about_angle`), the suggested setup, the note, `resolved`. | None. |
 | `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
 
-The `instagram` column has its own row check, `gyms_instagram_valid`: null, or a bare handle
-in the shape the record allows (lower case, Instagram's characters, 1 to 30, no dot at either
-end), the same pattern `scripts/gym_lib.py` checks. The app and the site build a link from it,
-so the table refuses any other value whoever writes.
-
 Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
 deleted, so the record stays and the link goes. Row level security is on for all four
 tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
 service-role key; no policy or function reads an admin claim.
+
+### What the table refuses
+
+The table editor goes around every script, so the table itself holds a gym to these rules,
+whoever writes: the table editor, the owner's scripts, the service role and the table
+owner. A write that breaks one fails with the rule's name, and nothing changes.
+
+| Rule | Refuses |
+| --- | --- |
+| `gyms_id_valid` | An `id` that is not `gym-` and four or more digits (`gym-12`). |
+| `gyms_slugs_valid` | A `slug`, `country_slug` or `city_slug` that is not a plain lower-case ASCII slug: letters and digits in groups joined by single hyphens (`Foo Bar`, `foo--bar`). |
+| `gyms_pin_valid` | A `lat` outside -90 to 90, a `lng` outside -180 to 180, or a pin at 0, 0 (where a failed place lookup leaves one). |
+| `gyms_names_valid` | A `name`, `country` or `city` that is blank or only `?`. |
+| `gyms_address_valid` | A blank `address`: it is `null` or text. |
+| `gyms_website_valid` | A `website` that is not an `http://` or `https://` link without spaces (`www.x.com`). |
+| `gyms_instagram_valid` | An `instagram` that is not `null` or a bare handle in the shape [the record](#the-record) allows, the same pattern `scripts/gym_lib.py` checks. The app and the site build a link from it. |
+| `gyms_address_path_key` | A second gym at the same `country_slug`, `city_slug` and `slug`: two gyms never share a page. |
+| `gyms_keep_identity` | A change of `id`, `slug`, `country_slug` or `city_slug`. Writing the same value back is not a change. The error names the gym and the column. |
+| `gyms_refuse_delete`, `gyms_refuse_truncate` | Deleting a gym, or emptying the table. |
+
+`gyms_instagram_valid` comes from `0019`, the rest from `0020`. The table does not limit a
+pin's decimals (see [the record](#the-record)).
+
+No gym is ever deleted. A gym that has gone is closed (`gym_admin.py close`): its page says
+so, and its id stays taken. The site relies on this: it refuses a read of fewer than 600
+gyms, which is sound only while the count never falls. A gym's id and slugs are its public
+address, so a gym that moved to another city keeps them (see the record). To give a gym a
+new address after all, close it and add it again as a new gym.
+
+The one way around the rules is a deliberate act by the table owner in the SQL Editor:
+switch the trigger off, make the one change and switch it on again at once. It is for a
+genuine mistake only, such as a city misspelt when the gym was added: a changed slug
+breaks every link to the old page.
+
+```sql
+alter table public.gyms disable trigger gyms_keep_identity;   -- or gyms_refuse_delete
+-- the one change
+alter table public.gyms enable trigger gyms_keep_identity;
+```
 
 ### A gym's boards
 
@@ -334,34 +333,47 @@ gym, and for a report only then who the caller is and the limits on further boar
 ## Runbook
 
 The scripts that touch the database need `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in
-the environment, the dry runs and the listings too: closed gyms, the logs and the switch
-are invisible to any other key. Every command that changes something is a dry run until
+the environment, the dry runs, the listings and the address and Instagram finders too:
+closed gyms, the logs and the switch are invisible to any other key. In the owner's shell
+these point at production. Every command that changes something is a dry run until
 `--apply` is added.
 
-### Change a gym's name, place or pin, or add a gym
+A change in the table reaches the site at its next daily refresh, with no deploy (see [The
+pages](#the-pages)), and the nightly backup records the value it replaced.
 
-Edit `gym-data/gyms.json`, then:
+### Correct a gym
+
+Open the `gyms` table in the Supabase table editor and edit the gym's row. Free to change:
+`name`, `country`, `city`, `lat`, `lng`, `address`, `website`, `instagram` and `led`.
+
+- The table refuses a malformed value (see [What the table refuses](#what-the-table-refuses)):
+  a blank name, a pin off the map, a website without `https://`, a handle with an "@".
+- `id` and the three slugs never change, and a gym is never deleted: close it with
+  `gym_admin.py close`.
+- Leave `state`, `boards` and `updated_at` to the commands under [Change a gym's state or
+  boards](#change-a-gyms-state-or-boards).
+
+### Add a gym
 
 ```bash
-python3 scripts/sync_gyms.py push            # what the file would add or change in the table
-python3 scripts/sync_gyms.py push --apply
-python3 scripts/publish_gym_data.py          # writes the two copies
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'      # list valid, copies fresh
+python3 scripts/gym_admin.py add-gym --name "Bloc Shop" --country Sweden --city Stockholm \
+  --lat 59.3105432 --lng 18.1638812 [--address TEXT] [--website URL] [--instagram HANDLE] [--led yes|no]
+python3 scripts/gym_admin.py add-gym ... --apply      # the same arguments, then --apply
 ```
 
-- **Correct a gym.** Change `name`, `city`, `country`, `lat`, `lng`, `address`, `website` or
-  `led`. Leave `id` and the three slugs alone.
-- **Add a gym.** Append a line with the next unused id (one past the highest in the file,
-  closed gyms included), slugs made from its names (lower case, ASCII, hyphens) and
-  `"state": "unconfirmed"` with `"boards": []`. The address path must be unique. Validation
-  rejects a duplicate id or path. The push inserts it; give it a board afterwards with
-  `gym_admin.py add-board`.
-- **Never delete a line.** The push lists a gym that is in the table and not in the file
-  and leaves it alone.
-
-A push inserts a missing gym with the file's state and boards, and for a gym the table has
-updates only the file-owned fields that differ. A gym whose state or boards differ between
-the file and the table is listed as "not pushed, use gym_admin.py".
+- The id is the one after the highest the table holds, closed gyms included, so no id is
+  used twice.
+- The page address, `/gyms/{country}/{city}/{name}`, is made from the country, city and
+  name as typed, and is frozen from then on. A second gym with that address in the same
+  city gets `-2`, `-3` and so on.
+- Every value is checked before anything is read: a blank name, country or city, a pin out
+  of range, at 0, 0 or with more than seven decimals, a website that is not `http://` or
+  `https://`, a handle that is not the bare account name in lower case.
+- The dry run shows the id and the address, and says when the gym is the first in its city
+  or country. That is how a misspelt place shows: check it against the gyms near it before
+  `--apply`.
+- `--apply` adds the gym unconfirmed and with no board. Give it one with `gym_admin.py
+  add-board`.
 
 ### Fill in addresses
 
@@ -372,12 +384,12 @@ owner decides:
 python3 scripts/find_gym_addresses.py find --cache DIR --sheet SHEET.csv   # about 40 minutes
 # go through SHEET.csv: clear or add a yes in IMPORT?
 python3 scripts/find_gym_addresses.py take SHEET.csv            # what would change
-python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # writes gym-data/gyms.json
+python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # writes the gyms table
 ```
 
-`find` writes nothing in the repository. For every gym with no address it looks for a place
-of the gym's name in OpenStreetMap within 15 km of the pin, reads that place's address and
-website, and then reads the gym's own website. The sheet's `confidence` column says what
+`find` reads the table and writes nothing to it. For every gym that is not closed and has
+no address it looks for a place of the gym's name in OpenStreetMap within 15 km of the pin,
+reads that place's address and website, and then reads the gym's own website. The sheet's `confidence` column says what
 agreed:
 
 | `confidence` | What it means | IMPORT? |
@@ -389,15 +401,18 @@ agreed:
 | `no address in osm`, `not found in osm` | Nothing to propose. | empty |
 
 `take` puts the address and website of every yes row on a gym that has none, and stops
-without writing when a yes row names a gym that already has another address. Afterwards push
-and publish as above. The addresses and websites are OpenStreetMap data, credited in
+without writing when a yes row names a gym that is not in the table or already has another
+address. Each gym is written only if it is still as `take` read it (its `updated_at`), so an
+edit made in the table editor meanwhile is not overwritten: a gym changed in between that
+does not already hold the sheet's value stops the load there, named. Run it again; gyms
+already written are skipped. The addresses and websites are OpenStreetMap data, credited in
 `gym-data/README.md`.
 
 ### Fill in Instagram handles
 
 `scripts/find_gym_instagram.py` proposes a handle for every gym that is not closed and has a
-`website` and no `instagram`. It reads the gym's own site, never the old `gym-data/address-review.csv`. Give it a
-cache folder of its own, outside the repository. It refuses the address run's cache, which
+`website` and no `instagram`. It reads the gym's own site, never the old address sheet.
+Give it a cache folder of its own, outside the repository. It refuses the address run's cache, which
 holds many pages kept empty from that run:
 
     python3 scripts/find_gym_instagram.py find --cache ~/gym-ig-cache --sheet ig-review.csv
@@ -447,21 +462,23 @@ Take the reviewed sheet dry first. It prints every handle it would write and wri
 
     python3 scripts/find_gym_instagram.py take ig-review.csv
 
-It stops without writing anything when a yes row names a gym that is not in the list, has an
+It stops without writing anything when a yes row names a gym that is not in the table, has an
 empty handle or one that is not a plain handle, is marked yes twice, or names a gym that
 already has another handle. A handle set by hand is never overwritten: change it by hand or
 clear the yes. When the dry run is clean:
 
     python3 scripts/find_gym_instagram.py take ig-review.csv --apply
 
-Then push and publish as after any edit of the list: `scripts/sync_gyms.py push --apply`,
-then `scripts/publish_gym_data.py`.
+Each gym is written as `take` writes an address: only if it is still as it was read, and a
+gym changed in between stops the load there, named, unless it already holds the handle. Run
+it again; gyms already written are skipped.
 
 ### Add photos of a gym
 
-Photos are kept by hand and shown by the content site only. They are not in
-`gym-data/gyms.json`, the database or the app, so no script or deploy other than the site's
-is involved.
+Photos are kept by hand and shown by the content site only. They are not in the database
+or the app, so no script or deploy other than the site's is involved. Add a gym's photos
+only once the gym is in the table: the nightly backup fails while `GYM_PHOTOS` names a gym
+the table lacks.
 
 1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
    take one from a gym's website, a map service or social media. Leave out photos in which
@@ -471,8 +488,8 @@ is involved.
 3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
    photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
    `credit`. The first photo leads the strip.
-4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
-   file or an empty `alt`), commit and deploy the site.
+4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an id of the wrong shape, a
+   missing file or an empty `alt`), commit and deploy the site.
 
 To take a photo down, remove its entry and its file, and deploy.
 
@@ -509,8 +526,8 @@ command that names one takes both.
 - **Hold-set ids a board does not have.** A report's hold-set ids are checked by their
   range only, so a reported board can carry an id of another board. Every command works on
   such a board. `promote`, and `add-board` without `--hold-sets`, leave those ids out when
-  they confirm it, and say so; with none left the hold sets are not known. A pull leaves
-  them out of the file in the same way.
+  they confirm it, and say so; with none left the hold sets are not known. The site and the
+  backup leave them out in the same way.
 - **`undo`** also marks voided the gym's live report log rows of that board type, at any
   angle and applied or not, so any device can report it again. A report of a listed type
   at another angle is answered "already listed" and logged, which is why the angle does not
@@ -543,26 +560,50 @@ gym, and the command is run again. When no row comes back the script reads the g
 more, and a gym that holds what was sent counts as written: that is a request whose answer
 was lost and which was sent a second time.
 
-### Refresh the file and the site
+### Change the board table
 
-The two published copies take a change in the table only after this, at whatever rhythm
-suits:
+After an edit of `BOARDS` in `scripts/gym_lib.py`:
 
 ```bash
-python3 scripts/sync_gyms.py pull            # which states and setups the table would overwrite in the file
-python3 scripts/sync_gyms.py pull --apply
-python3 scripts/publish_gym_data.py
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/publish_board_table.py           # writes the two board copies
+python3 scripts/publish_board_table.py --check   # writes nothing; exits 1 when a copy is stale
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'   # fails while a copy is stale
 ```
 
-Commit the list and the copies together and open a PR. **Merging ships the app's static
-copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the
-manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep the
-old data.
+Commit the copies with the edit. A board or angle new to the app also needs a migration
+that replaces `gym_setup_is_valid` (see [The two functions](#the-two-functions)). The site
+takes the new copy only when it is deployed by hand ([`site/CLAUDE.md`](../site/CLAUDE.md));
+until then a gym listing the new board is left out of the site, with a line in the build
+log.
 
-A pull stops and writes nothing when the table has a gym the file lacks, or a row the app
-could not show (an unknown layout id, an angle the board lacks). A gym in the file that the
-table lacks is listed and left as it is: push first.
+### The backup
+
+`.github/workflows/gym-backup.yml` ("Gym data backup") runs `scripts/export_gyms.py` every
+night at 03:23 UTC, and by hand from the Actions tab (Run workflow, on `main`). It writes
+every gym, closed ones included, one per line and sorted by id, to `gyms.json` on the branch
+`gym-data-backup`, and commits only when something changed, so each commit is one day's
+changes. The branch shares no history with `main`, and nobody edits it by hand. For gyms
+the table is the record and git is only its history, the other way round from the problem
+catalog.
+
+```bash
+python3 scripts/export_gyms.py --out FILE    # the same export, to a file of your choice
+```
+
+- **A run fails and writes nothing** when the read fails, when it holds fewer than 600 gyms,
+  when a gym fails the scripts' validation (for example a board the board table lacks), or
+  when `GYM_PHOTOS` in `site/lib/gym-photos.ts` names a gym the table lacks. A failed
+  scheduled run emails the owner. Fix the cause and run it by hand.
+- **The branch also holds** a README and `web/vercel.json`, which switches Vercel deployments
+  off for the branch. Both are copied from `.github/gym-backup/` on `main` on every run:
+  change them there.
+- **The secrets** are the repository's Actions secrets `SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY`, shared with the beta-videos job. Without them the run skips
+  with a warning.
+- **To put an old value back**, find the gym's old line in the branch's history and set the
+  value again in the table editor. The branch's README
+  ([`.github/gym-backup/README.md`](../.github/gym-backup/README.md)) has the `git log -p -G`
+  command and the differences between a line and a row.
 
 ### Emergency: junk reports
 
@@ -611,8 +652,8 @@ python3 scripts/gym_admin.py resume --apply
 Reported gym pages are not indexed, and a board reported for a confirmed gym is left out
 of the site, whose page for that gym is indexed: it shows in the app only, until the owner
 promotes it. What a burst can reach is the lists: a reported gym's boards are named in its
-row on the indexed city and country pages once the list is pulled, published and deployed.
-The pull is by hand, so undo the burst before pulling.
+row on the indexed city and country pages from the pages' next refresh, which can come at
+any time within a day. Undo a burst at once; the pages drop it at their next refresh.
 
 ### The signed-out smoke test
 
@@ -628,10 +669,9 @@ DEVICE=00000000-0000-4000-8000-000000000001
 curl -s "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,state&limit=3"
 
 # 1b. A page past the end answers 200 with an empty list, not an error: the app pages until
-#     an empty page. The offset is the number of gyms in the file, so it is past the end
-#     before the seed and after it. Prints [] and then 200.
-N=$(python3 -c "import json; print(len(json.load(open('gym-data/gyms.json'))))")
-curl -s -w '\n%{http_code}\n' "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id&order=id&offset=$N"
+#     an empty page. The offset is far past any number of gyms the table holds. Prints []
+#     and then 200.
+curl -s -w '\n%{http_code}\n' "${H[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id&order=id&offset=100000"
 
 # 2. Reading the logs and the settings row is refused: each answers an error object
 #    with "code":"42501" (permission denied), not a list.
@@ -704,11 +744,16 @@ the report as signed in and as a further board. Then undo it with the `undo` com
 
 ### Rollout
 
-The database is changed by hand. Steps 1 to 3 are the whole rollout of what is on `main`
-now: no page or screen reads the table yet, so they can run at any time after the merge.
-Step 3b closes intake until the app can send a report. Steps 4 to 7 belong to the site
-pages and the app's gym screens and wait for them; their order matters then, because
-merging the app's gym code ships it at once.
+The database is changed by hand. The rollout comes in three parts, in this order:
+
+- **The gym tables (`0019`)** are on production, seeded, with intake paused: steps 1 to 3b
+  of part one have run. They stay here as the checks for a project set up anew.
+- **The table as the only source (`0020`, the site reading the table, the backup)** is part
+  two, next.
+- **The app's gym screens** are part three and wait for their code. Their order matters,
+  because merging the app's gym code ships it at once.
+
+#### Part one: the gym tables
 
 1. Before applying anything, check the hosted project. In the SQL Editor:
 
@@ -800,27 +845,12 @@ merging the app's gym code ships it at once.
    ```
 
    Then run the smoke test above, steps 1 to 4, which proves the grants from outside.
-3. Seed the table: `python3 scripts/sync_gyms.py push --apply`. A row that fails one of
-   the table's checks stops the push, so a finished push means every row passed them.
-   Check the result twice:
-   - A second `push` dry run: the file and the table hold the same number of gyms, with
-     nothing to insert, to update or "not pushed".
-   - The counts by state. In the SQL Editor (the public key cannot see closed gyms):
-
-     ```sql
-     select state, count(*) from public.gyms group by 1 order by 1;
-     ```
-
-     The rows must equal the file's, state for state, and so must their sum:
-
-     ```bash
-     python3 -c "import json, collections; c = collections.Counter(g['state'] for g in json.load(open('gym-data/gyms.json'))); print(sorted(c.items()), sum(c.values()))"
-     ```
-
-   Then run check 1b of the smoke test again, now against the seeded table, and its
-   step 5. Last, read one gym back by its id and its `updated_at`, the two filters every
-   owner command sends with a write. It must come back as one row; none would mean that no
-   owner command could change a gym:
+3. Seed the table. Production was seeded from the gym list file of the time, which has
+   since left the repository: the table is the list now. There is no seed command for a new
+   project. Against the seeded table, run check 1b of the smoke test again, and its step 5.
+   Last, read one gym back by its id and its `updated_at`, the two filters every owner
+   command sends with a write. It must come back as one row; none would mean that no owner
+   command could change a gym:
 
    ```bash
    S=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
@@ -832,47 +862,100 @@ merging the app's gym code ships it at once.
 3b. Pause intake: `python3 scripts/gym_admin.py pause --apply`. From step 2 on, the two
    functions answer anyone who has the public key, and no screen sends a report until the
    app's gym code ships. Left open, a stranger could give up to 200 unconfirmed gyms a day
-   a board of their choosing, and nothing would show it before the next pull. Pause only
-   after the smoke test: while paused its steps 4 and 5 answer `limit`. Intake stays
-   paused until step 5.
-4. Put back the privacy page's paragraphs on the app's gym map, "Near me", reports and
+   a board of their choosing. Pause only after the smoke test: while paused its steps 4
+   and 5 answer `limit`. Intake stays paused until step 2 of part three.
+
+#### Part two: the table as the only source
+
+Merging this part redeploys the app without `/gyms.json`, which nothing reads; the site
+deploys only by hand.
+
+1. Apply `supabase/migrations/0020_gyms_identity.sql` in the SQL Editor, from the release's
+   branch. It first checks every gym against the new rules. If one fails it stops, lists
+   each gym and what is wrong with it, and changes nothing: fix each named gym in the table
+   editor and apply it again. Once it has applied, check that a delete and a slug change are
+   refused. Run this in the SQL Editor: it ends in `rollback`, so it changes nothing even if a
+   rule were missing.
+
+   ```sql
+   begin;
+   update public.gyms set slug = slug || '-x' where id = 'gym-0001';  -- must fail: slug never changes
+   rollback;
+   begin;
+   delete from public.gyms where id = 'gym-0001';                      -- must fail: gym is never deleted
+   rollback;
+   ```
+
+   Each `begin … rollback` must stop with an error naming the rule ("slug never changes once
+   a gym exists", "gym gym-0001 is never deleted").
+2. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the `boardhang-site` Vercel project
+   for Production, the key as a sensitive variable (see [`site/CLAUDE.md`](../site/CLAUDE.md)).
+3. Merge the PR.
+4. Deploy the site by hand from latest `main` with `npx vercel deploy --cwd site --prod --yes`
+   from the repo root (see [`site/CLAUDE.md`](../site/CLAUDE.md)). Check a confirmed gym's
+   page, a closed gym's page and `/sitemap.xml`.
+5. Run the first backup: Actions → "Gym data backup" → Run workflow, on `main`. Check that
+   the `gym-data-backup` branch exists with three files (`gyms.json`, `README.md`,
+   `web/vercel.json`) and that the run's log says how many gyms it wrote. Check that the
+   `boardly` Vercel project started no deployment for that branch; if one started and
+   cannot be switched off, stop. Optionally compare the export with the list file the merge
+   removed (`git show <merge-commit>~1:gym-data/gyms.json`): the table must equal it or be
+   ahead of it (it already holds a board for gym-0283 that the file lacked). A second run by
+   hand must say that nothing changed.
+
+#### Part three: the app's gym screens
+
+1. Put back the privacy page's paragraphs on the app's gym map, "Near me", reports and
    flags: `site/app/privacy/page.tsx` leaves them out while the app has none of these, and
    their text is in commit `47e164e`. Deploy the site with them, so the privacy page that
    describes reports and flags is live before the app can send one.
-5. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
+2. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
    reports` prints "No reports yet."), then open intake again: `python3
    scripts/gym_admin.py resume --apply`. On a preview build of the branch with the app's
    gym screens, run the signed-in half of the smoke test.
-6. Merge that branch. The production app starts reading the table and sending reports.
-7. From then on, the refresh above (pull, publish, commit, deploy the site).
+3. Merge that branch. The production app starts reading the table and sending reports.
 
-Merging the app's gym code before steps 1 to 4 breaks nothing in the app: with no table or
-an empty one its map shows the static file, and a report ends as "not sent". It would put
-the app ahead of the privacy page, which is why the order is fixed.
+Merging the app's gym code before step 1 would put the app ahead of the privacy page,
+which is why the order is fixed.
 
-**To undo the migration**, pause intake first (`gym_admin.py pause --apply`), so no call
-is running. Once a report or a flag has come in, save the two logs before anything else:
-dropping them loses who reported what. Save the gyms' states and boards too, which the
-table is master of: run `python3 scripts/sync_gyms.py pull --apply` and commit the file, or
-every board reported or confirmed since the last pull is lost with the table. Then, in the SQL Editor, in this order, because the
-tables' checks use the helpers:
+**To undo `0020` alone**, in the SQL Editor:
+
+```sql
+drop trigger if exists gyms_keep_identity on public.gyms;
+drop trigger if exists gyms_refuse_delete on public.gyms;
+drop trigger if exists gyms_refuse_truncate on public.gyms;
+drop function if exists public.gyms_keep_identity();
+drop function if exists public.gyms_refuse_delete();
+alter table public.gyms
+  drop constraint if exists gyms_id_valid, drop constraint if exists gyms_slugs_valid,
+  drop constraint if exists gyms_pin_valid, drop constraint if exists gyms_names_valid,
+  drop constraint if exists gyms_address_valid, drop constraint if exists gyms_website_valid,
+  drop constraint if exists gyms_address_path_key;
+```
+
+**To undo `0019`**, pause intake first (`gym_admin.py pause --apply`), so no call is
+running. Save everything before anything else: the table is the only place the gyms are
+kept. Run the backup by hand and check that it committed, and save the two logs once a
+report or a flag has come in: dropping them loses who reported what. Then, in the SQL
+Editor, in this order, because the tables' checks use the helpers:
 
 ```sql
 drop function if exists public.report_gym_setup(text, uuid, int, int, int[]);
 drop function if exists public.flag_gym_setup(text, uuid, int, int, int[], text, int, int);
 drop table if exists public.gym_flags, public.gym_reports, public.gym_report_settings, public.gyms;
+drop function if exists public.gyms_keep_identity();
+drop function if exists public.gyms_refuse_delete();
 drop function if exists public.gym_state_fits_boards(text, jsonb);
 drop function if exists public.gym_boards_are_valid(jsonb);
 drop function if exists public.gym_setup_is_valid(int, int, int[]);
 ```
 
-`public.set_updated_at()` stays: other tables use it. With the tables gone the app's gym
-map, once it is on `main`, shows the static file and a report ends as "not sent", as it
-does before step 2.
+`public.set_updated_at()` stays: other tables use it. With the tables gone the site's next
+build or refresh fails its read, and the site keeps the pages it has.
 
-`0019` is the next free number on `main`. A branch that carries another migration numbered
-`0019` (open PR #134 has `0019_user_problems_public.sql`) takes the next free number
-before it merges.
+`0019` and `0020` are taken on `main`. A branch that carries another migration with either
+number (open PR #134 has `0019_user_problems_public.sql`) takes the next free number before
+it merges.
 
 ### Mail
 
@@ -889,9 +972,10 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
   be indexed. A gym's own page may be indexed only once it is confirmed, that is, once at
   least one of its boards is: a reported gym's page stays out until the owner promotes a
   board. Everything else is `noindex, follow` and absent from the sitemap. An indexed gym
-  page never shows a climber's word about that gym: the site copy leaves a reported board
-  out of a confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a
-  gym's boards through, leaves it out again. A list of gyms is another matter: a city or
+  page never shows a climber's word about that gym: the site's read of the table
+  (`site/lib/gyms-source.ts`) leaves a reported board out of a confirmed gym, and
+  `shownBoards` in `site/lib/gyms.ts`, which every page reads a gym's boards through, leaves
+  it out again. A list of gyms is another matter: a city or
   country page, and the list of other gyms on a gym page, name a reported gym's boards with
   "Reported by a climber", and those pages are indexed.
 - **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
@@ -908,10 +992,26 @@ its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries f
 
 ## The pages
 
-`/gyms`, `/gyms/{country}`, `/gyms/{country}/{city}` and `/gyms/{country}/{city}/{gym}` are
-statically generated from the site copy (`generateStaticParams`, `dynamicParams = false`),
-so an address that is not in the file is a 404. They show the table's states and setups as
-of the last pull, publish and deploy.
+`/gyms`, `/gyms/{country}`, `/gyms/{country}/{city}` and `/gyms/{country}/{city}/{gym}`, and
+the sitemap, are built from the `gyms` table and refresh from it once a day
+(`revalidate = 86400`), so a change in the table shows within a day without a deploy. A code
+change in `site/` still needs the manual deploy.
+
+- **One read feeds every page.** `site/lib/gyms-source.ts` reads every gym, closed ones
+  included, with the server-only service-role key, 1000 rows at a time past the hosted API's
+  row limit, and checks the count against the table's exact total. The answer is cached for
+  a day under the tag `gyms`, so a build reads the table a handful of times, not once per
+  page. The two Production variables the build needs are in
+  [`site/CLAUDE.md`](../site/CLAUDE.md).
+- **A bad read never replaces good pages.** The read throws on an answer that is not OK, on
+  a count that does not add up, and on fewer than 600 gyms. A build then fails, and a daily
+  refresh keeps the last good page and tries again later.
+- **A new gym gets its page on its first visit** after the read that holds it. An address
+  that is not in the table is a 404.
+- **A gym whose board or angle is not in `site/lib/boards.generated.json`** is left out of
+  the site, with a line in the build log, rather than shown without its board. That happens
+  only while the site's board copy is behind the database: see [Change the board
+  table](#change-the-board-table).
 
 - A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
   under its board box, as a strip to swipe through, each photo a link to the full file,
@@ -1005,13 +1105,9 @@ off or the tile host unreachable the page reads the same.
 - The style follows the visitor's colour scheme.
 - MapLibre's worker ships as a separate file; `setWorkerUrl` points at the bundled copy.
 
-## The import (already run)
+## Where the data comes from
 
-`scripts/import_gyms.py` made the first `gyms.json` and refuses to run while that file
-exists. It kept the commercial MoonBoard entries of the public list that have a real
-position, looked up each pin's city and country against Photon (English names, at most one
-request per second, every answer cached in a local file), applied a local file of reviewed
-corrections, minted ids in list order and made the slugs from the corrected names. The
-source file, the cache and the corrections are not in the repository. The looked-up names
-are OpenStreetMap data under the ODbL; the credit is in `gym-data/README.md`, and goes on every
-directory page when the pages land.
+The first list was imported once from a public list of MoonBoard locations as it stood in
+May 2026, with city and country looked up in OpenStreetMap.
+[`gym-data/README.md`](../gym-data/README.md) tells where each field comes from and holds
+the OpenStreetMap credit, which every directory page also carries.

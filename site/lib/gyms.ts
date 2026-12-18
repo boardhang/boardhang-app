@@ -154,8 +154,8 @@ export function boardKnown(gym: Gym): boolean {
 
 /** The boards a page shows for the gym: none unless its board is known, and a confirmed
  *  gym's confirmed boards only. A confirmed gym's page is indexed, and a board a climber
- *  reported for it waits for the owner. The site copy already leaves such a board out
- *  (scripts/publish_gym_data.py); this holds the same line on the page. */
+ *  reported for it waits for the owner. The read of the table already leaves such a board
+ *  out (lib/gyms-source.ts); this holds the same line on the page. */
 export function shownBoards(gym: Gym): GymBoard[] {
   if (!boardKnown(gym)) return []
   return gym.state === 'confirmed' ? gym.boards.filter((board) => board.state === 'confirmed') : gym.boards
@@ -233,9 +233,9 @@ export function boardUrl(board: GymBoard): string {
   return `${APP_URL}/board/${board.layoutId}/catalog${query}`
 }
 
-// The shape of a gym's handle, as gym-data's check and the table's have it: Instagram's
-// characters in lower case, 1 to 30, no dot at either end. Without the `m` flag `$` is the
-// end of the text, so a line break after the handle is refused too.
+// The shape of a gym's handle, as scripts/gym_lib.py's check and the table's have it:
+// Instagram's characters in lower case, 1 to 30, no dot at either end. Without the `m` flag
+// `$` is the end of the text, so a line break after the handle is refused too.
 const INSTAGRAM_HANDLE = /^[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?$/
 
 /** The gym's Instagram profile, or null when it has no handle or one of another shape, so
