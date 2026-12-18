@@ -13,6 +13,7 @@ execution: code
 ## Goal Capsule
 
 - **Objective:** Put the gym directory pages on `boardhang.app`, reading every gym straight from the `gyms` table, and make that table the only place gym data lives.
+- **Shipped in two PRs (owner's call, 2026-12-18):** **2a** is U1 alone: the pages, reading the committed `site/lib/gyms.generated.json`, plus the site-page sections of `docs/gym-directory.md` (moved forward from U9). It needs no production change and ships first. **2b** is U2–U9 on a new branch from `main` after 2a merges; its rollout is the one under Operational Notes.
 - **Source of truth:** This plan for the data change. Commit `47e164e` (tip of `feat/gym-several-boards`, PR #222) for the site pages, components and site tests, which come over by path.
 - **Execution profile:** Safety-critical tier, because U2 adds a migration (`supabase/migrations/**`). Run it at maximum reasoning effort, write the migration test first, and code review is mandatory before merge.
 - **Stop conditions:** Stop and ask the owner when (a) `origin/main` has gained a migration numbered `0020` or higher, (b) a live gym row fails one of U2's checks (the migration would refuse to apply), (c) the site build cannot fetch gyms with the owner's key, (d) a push to the backup branch starts a Vercel deployment that cannot be switched off as U7 describes.
@@ -133,6 +134,7 @@ flowchart TB
 - **Approach:** Take each path from the pinned commit; diff every file that also exists on `main` before taking it, and keep `main`'s changes where the two differ. Leave `site/tsconfig.tsbuildinfo` and everything under `web/`. Set `APP_MAP_LIVE = false`.
 - **Test scenarios:** Test expectation: none new -- the site suite from `47e164e` runs unchanged against the still-present `site/lib/gyms.generated.json` until U5, proving the pages came over intact.
 - **Verification:** `npm test`, `npm run lint` and `npm run build` pass in `site/`; no rendered page links to `/boards/find`.
+- **As done (2a):** `main`'s `site/lib/gyms.generated.json` kept (release 1's newer copy, same shape). The four tests that assumed the switch on turn it on for themselves; a new test checks no page links into the app or asks for a board while it is off. Owner changes after seeing the pages: the city and country intros drop "Board known for N so far." (as `9192dbe` on `feat/gym-setup-reports`); the "Help finish the map" panel and the "add its board in Boardhang" line show only with `APP_MAP_LIVE` on; a gym page no longer shows the public list's LED flag. `docs/gym-directory.md` gains the photos runbook and the indexing, pages and map sections, written for the switch off; `CONTEXT.md` and `docs/README.md` name the pages.
 
 ### U2. The database checks what the file used to
 
@@ -250,7 +252,7 @@ flowchart TB
 - **Requirements:** R6, R7, R9, R11
 - **Dependencies:** U2, U5, U6, U7
 - **Files:** `docs/gym-directory.md`, `CONTEXT.md`, `docs/README.md`, `site/CLAUDE.md`, `docs/content-site.md`
-- **Approach:** In `docs/gym-directory.md`: the "Who is master of what" table becomes one row; redraw the data flow; replace "Change a gym's name, place or pin", "Fill in addresses", "Fill in Instagram handles" and "Refresh the file and the site" with table-editor edits, `add-gym`, the sheet tools, and the backup; drop the smoke test's file-based count; bring back the site-page sections from `47e164e` as they now work; add the release-2 rollout. `site/CLAUDE.md` names the two Production variables the build needs. `test_gym_admin.CommandListTests` pins the command list to this doc.
+- **Approach:** In `docs/gym-directory.md`: the "Who is master of what" table becomes one row; redraw the data flow; replace "Change a gym's name, place or pin", "Fill in addresses", "Fill in Instagram handles" and "Refresh the file and the site" with table-editor edits, `add-gym`, the sheet tools, and the backup; drop the smoke test's file-based count; update the site-page sections 2a added (pages now read the table and refresh daily, a new gym renders on first visit); add the release-2 rollout. `site/CLAUDE.md` names the two Production variables the build needs. `test_gym_admin.CommandListTests` pins the command list to this doc.
 - **Test scenarios:** Test expectation: none new -- `CommandListTests` fails if the doc and `gym_admin.py`'s commands disagree.
 - **Verification:** Every path the docs name exists; the script suite passes.
 
@@ -280,7 +282,9 @@ flowchart TB
 
 ## Operational Notes
 
-The owner's rollout, in this order. Merging redeploys the app (`boardly`) without `/gyms.json`, which nothing reads; the site deploys only by hand.
+**2a's rollout:** merge the PR (the app redeploys with no change), then deploy the site from latest `main` with `npx vercel deploy --cwd site --prod --yes` from the repo root and check `/gyms`, a country, a city and a gym page.
+
+**2b's rollout**, in this order. Merging redeploys the app (`boardly`) without `/gyms.json`, which nothing reads; the site deploys only by hand.
 
 1. **Pre-check:** in the SQL Editor, run `0020`'s checks as a select against the live table; every row must pass.
 2. **Apply `0020`** in the SQL Editor; in the table editor, try deleting a gym and changing a slug, and confirm both are refused.
