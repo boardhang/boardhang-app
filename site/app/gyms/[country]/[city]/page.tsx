@@ -2,22 +2,23 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, GymList, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapRegionUrl, directory, plural } from '@/lib/gyms'
+import { appMapRegionUrl, getDirectory, plural } from '@/lib/gyms'
 
 type Params = { country: string; city: string }
 
-// Only the cities in the data file have a page; anything else is not found.
-export const dynamicParams = false
+// Every gym in the table has a page: read when the site builds, refreshed once a day, and a
+// gym added since renders on its first visit. An address the table lacks is not found.
+export const revalidate = 86400
 
-export function generateStaticParams(): Params[] {
-  return directory.countries.flatMap((country) =>
+export async function generateStaticParams(): Promise<Params[]> {
+  return (await getDirectory()).countries.flatMap((country) =>
     country.cities.map((city) => ({ country: country.slug, city: city.slug })),
   )
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
   const p = await params
-  const city = directory.city(p.country, p.city)
+  const city = (await getDirectory()).city(p.country, p.city)
   if (!city) return {}
   const n = city.listed.length
   return gymMetadata(
@@ -30,7 +31,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function CityPage({ params }: { params: Promise<Params> }) {
   const p = await params
-  const city = directory.city(p.country, p.city)
+  const city = (await getDirectory()).city(p.country, p.city)
   if (!city) notFound()
   const n = city.listed.length
   return (

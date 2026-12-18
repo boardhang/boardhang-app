@@ -1,11 +1,12 @@
 // Photos of the gyms, added by hand (runbook: docs/gym-directory.md, "Add photos of a
-// gym"). The site alone shows them: they are not in gym-data/gyms.json, the database or
-// the app. A gym with no entry simply has no gallery.
+// gym"). The site alone shows them: they are not in the gyms table or the app. A gym with
+// no entry simply has no gallery.
 //
 // Each file lives at `site/public/gym-photos/<gym id>/<file>`. Only add a photo we took
 // ourselves or have the owner's permission to show, and say whose it is in `credit` when it
-// is not ours. `gym-photos.test.ts` fails on an unknown gym id, a missing file or an empty
-// description.
+// is not ours. `gym-photos.test.ts` fails on a malformed gym id, a missing file or an
+// empty description; the nightly export (scripts/export_gyms.py) refuses an id the table
+// lacks.
 
 export interface GymPhoto {
   /** The file's name inside the gym's folder, for example `board.jpg`. */

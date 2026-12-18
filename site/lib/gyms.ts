@@ -5,7 +5,6 @@
 // not move a page.
 
 import { cache } from 'react'
-import raw from './gyms.generated.json'
 import { fetchGyms } from './gyms-source'
 import { APP_MAP_LIVE } from './gym-indexing'
 import { APP_URL, CONTACT_EMAIL } from './urls'
@@ -104,6 +103,11 @@ function groupBy(gyms: Gym[], key: (g: Gym) => string): Map<string, Gym[]> {
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'en')
 
+/** The gym's page address, from its frozen slugs. */
+export function gymPath(gym: Gym): string {
+  return `/gyms/${gym.countrySlug}/${gym.citySlug}/${gym.slug}`
+}
+
 export function createDirectory(all: Gym[]): GymDirectory {
   const gyms = [...all].sort(byName)
   const countries: Country[] = [...groupBy(gyms, (g) => g.countrySlug).entries()]
@@ -124,7 +128,6 @@ export function createDirectory(all: Gym[]): GymDirectory {
     })
     .sort(byName)
 
-  const gymPath = (g: Gym) => `/gyms/${g.countrySlug}/${g.citySlug}/${g.slug}`
   const country = (slug: string) => countries.find((c) => c.slug === slug)
   const city = (countrySlug: string, citySlug: string) =>
     country(countrySlug)?.cities.find((c) => c.slug === citySlug)
@@ -143,9 +146,6 @@ export function createDirectory(all: Gym[]): GymDirectory {
  *  one read between a page and its metadata, and the fetch beneath it is cached for a day
  *  (lib/gyms-source.ts). Throws when the read fails, so a page never renders from a bad one. */
 export const getDirectory = cache(async (): Promise<GymDirectory> => createDirectory(await fetchGyms()))
-
-// The committed copy of the list, which the pages read until they move to `getDirectory()`.
-export const directory = createDirectory(raw as Gym[])
 
 /** Whether we can say which board the gym has: a climber reported it, or it is confirmed. */
 export function boardKnown(gym: Gym): boolean {
@@ -205,7 +205,7 @@ export function tellUsLabel(gym: Gym): string {
 }
 
 /** A mail draft to the contact address. The subject is the gym's id followed by its name,
- *  so a message can be matched to its line in gym-data/gyms.json. */
+ *  so a message can be matched to its row in the gyms table. */
 export function tellUsHref(gym: Gym): string {
   const subject = `${gym.id} ${gym.name}`
   const head = `Gym: ${gym.name}, ${gym.city}, ${gym.country} (${gym.id})\n\n`

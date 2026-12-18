@@ -10,7 +10,7 @@ import {
   boardTypeCount,
   boardUrl,
   createDirectory,
-  directory,
+  gymPath,
   holdSetLine,
   instagramUrl,
   inWords,
@@ -100,38 +100,30 @@ describe('createDirectory', () => {
   })
 })
 
-describe('the committed list', () => {
-  it('gives every gym a page address that finds it again', () => {
-    expect(directory.gyms.length).toBeGreaterThan(600)
-    for (const g of directory.gyms) {
-      expect(directory.gym(g.countrySlug, g.citySlug, g.slug)?.id).toBe(g.id)
-    }
-  })
-})
+// The checks that ran over the committed list (every gym found again by its address, one of
+// the four states, no reported board on a confirmed gym, every handle linkable) now hold
+// elsewhere: the gyms table's own checks refuse a bad row (supabase/migrations), the read
+// drops a confirmed gym's reported board (gyms-source.test.ts), and the nightly export
+// refuses to write a list that fails them (scripts/export_gyms.py). Here they run on fixtures.
+describe('a directory over the table', () => {
+  const dir = createDirectory([
+    gym(1),
+    confirmed(2),
+    reported(3),
+    gym(4, { state: 'closed' }),
+    gym(5, { citySlug: 'umea', city: 'Umeå' }),
+    gym(6, { countrySlug: 'norway', country: 'Norway', citySlug: 'oslo', city: 'Oslo' }),
+  ])
 
-describe('the committed list', () => {
-  it('gives every gym one of the four states, and a board to every reported or confirmed one', () => {
-    for (const g of directory.gyms) {
-      expect(['unconfirmed', 'reported', 'confirmed', 'closed']).toContain(g.state)
-      expect(shownBoards(g).length > 0, g.id).toBe(boardKnown(g))
-      expect(shownBoards(g), g.id).toEqual(g.boards)
-      for (const b of g.boards) {
-        expect(b.boardName, g.id).toBeTruthy()
-        expect(b.holdSetNames?.length ?? 0, g.id).toBe(b.holdSets?.length ?? 0)
-      }
-    }
-  })
-
-  it('holds no board a climber reported for a confirmed gym', () => {
-    for (const g of directory.gyms) {
-      if (g.state === 'confirmed') expect(g.boards.map((b) => b.state), g.id).not.toContain('reported')
+  it('gives every gym a page address that finds it again, closed ones included', () => {
+    for (const g of dir.gyms) {
+      expect(dir.gym(g.countrySlug, g.citySlug, g.slug)?.id).toBe(g.id)
+      expect(dir.gymPath(g)).toBe(gymPath(g))
     }
   })
 
-  it('holds no Instagram handle the site would not link', () => {
-    for (const g of directory.gyms) {
-      if (g.instagram !== null) expect(instagramUrl(g.instagram), g.id).not.toBeNull()
-    }
+  it('builds the address from the frozen slugs alone', () => {
+    expect(gymPath(gym(7, { city: 'Solna', name: 'Renamed' }))).toBe('/gyms/sweden/stockholm/gym-7')
   })
 })
 
