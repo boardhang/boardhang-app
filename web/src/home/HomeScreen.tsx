@@ -1,0 +1,265 @@
+// The Home tab, at `/`: where the app opens once a board is added. Top to bottom:
+//
+// • the active board's card — its picture, angle and hold sets, an amber chip while it has
+//   unseen new benchmarks, and "Browse problems";
+// • sessions to resume, each with its members' avatars (the boards drawer lists the same
+//   sessions, without avatars);
+// • the newest day of the user's logbook on this board.
+//
+// Every section beyond the card hides when it has nothing to show. With no board added the
+// route never renders this (it redirects to the first-run page at /boards).
+
+import { useEffect, useMemo } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { ArrowRight, CheckCircle2, Sparkles } from 'lucide-react'
+import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
+import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
+import { holdSetContext } from '../board/holdSetMembership'
+import { BoardPicture } from '../boards/BoardPicture'
+import {
+  getWatermark,
+  markSeen,
+  refreshBenchmarkNews,
+  unseenCount,
+  useBenchmarkNewsVersion,
+} from '../catalog/benchmarkNewsStore'
+import { catalogNavTarget } from '../catalog/catalogNav'
+import { filtersToSearch } from '../catalog/catalogSearch'
+import { DEFAULT_FILTERS } from '../catalog/filters'
+import { useAuth } from '../auth/AuthProvider'
+import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
+import { sessions as daySessions } from '../logbook/sessions'
+import { triesLabel } from '../logbook/tryBucket'
+import { MemberAvatar } from '../sessions/MemberAvatar'
+import { useSessionRosters } from '../sessions/sessionRosters'
+import { useSessions } from '../sessions/sessionsStore'
+import { memberInitials, type Session } from '../sessions/sessionsTypes'
+import { useResumableSessions } from '../sessions/useResumableSessions'
+import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { lastSessionDay } from './lastSessionDay'
+import { resumeRowText } from './resumeRowText'
+
+const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
+
+/** Climbs shown under "Last session". */
+const LAST_SESSION_ROWS = 3
+
+export function HomeScreen() {
+  const { addedBoards, activeBoard } = useBoardStore()
+  // The store falls back to a default board that may not be added; Home is about a board
+  // the user chose, so use the front of their list in that case.
+  const board = addedBoards.some((b) => b.layoutId === activeBoard.layoutId)
+    ? activeBoard
+    : addedBoards[0]
+  if (!board) return null
+
+  return (
+    <div className="flex flex-1 flex-col gap-5 pt-1">
+      <BoardCard board={board} />
+      <ResumeSessions />
+      <LastSession board={board} />
+    </div>
+  )
+}
+
+// ── The board card ─────────────────────────────────────────────────────────────
+
+function BoardCard({ board }: { board: CatalogBoardDef }) {
+  const navigate = useNavigate()
+  const angle = getAngle(board)
+  const { active, visible } = holdSetContext(board.membershipResource, getActiveHoldSetsRaw(board.layoutId))
+
+  // Best-effort fetch of this slab's benchmark news; offline it just shows no chip.
+  useEffect(() => {
+    void refreshBenchmarkNews([{ layoutId: board.layoutId, angle }])
+  }, [board.layoutId, angle])
+  const newsVersion = useBenchmarkNewsVersion()
+  const newCount = useMemo(() => {
+    void newsVersion
+    return unseenCount(board.layoutId, angle)
+  }, [newsVersion, board.layoutId, angle])
+
+  // The chip does what the catalog banner's "View" does: open the new-benchmarks view
+  // from the current watermark, with the other filters reset, and mark them seen.
+  const openNew = () => {
+    const target = catalogNavTarget(board)
+    const watermark = getWatermark(board.layoutId, angle) ?? new Date().toISOString()
+    void navigate({
+      ...target,
+      search: { ...target.search, ...filtersToSearch(DEFAULT_FILTERS), problem: '', newSince: watermark },
+    })
+    markSeen(board.layoutId, angle)
+  }
+
+  const setCount = active.size
+  const details = [`${angle}°`, setCount > 0 && `${setCount} hold set${setCount === 1 ? '' : 's'}`]
+    .filter(Boolean)
+    .join(' · ')
+  const newLabel = newCount === 1 ? '1 new benchmark' : `${newCount} new benchmarks`
+
+  return (
+    <section aria-label={board.name} className="flex gap-3.5 rounded-xl border p-3.5">
+      <BoardPicture board={board} visibleHoldSetIds={visible} className="w-24 shrink-0 self-center" />
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
+        <div className="flex min-w-0 flex-col items-start">
+          <h1 className="w-full truncate text-base font-semibold">{board.name}</h1>
+          <p className="text-sm text-muted-foreground">{details}</p>
+          {newCount > 0 && (
+            <button
+              type="button"
+              onClick={openNew}
+              aria-label={`View ${newLabel}`}
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-benchmark/15 py-1 pr-2.5 pl-2 text-sm font-semibold whitespace-nowrap text-amber-800 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-amber-300"
+            >
+              <Sparkles aria-hidden className="size-3.5 text-benchmark" />
+              {newLabel}
+            </button>
+          )}
+        </div>
+        <Button size="lg" className="w-full" onClick={() => void navigate(catalogNavTarget(board))}>
+          Browse problems <ArrowRight />
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+// ── Sessions to resume ─────────────────────────────────────────────────────────
+
+function ResumeSessions() {
+  const { activeSession, selfId } = useSessions()
+  const { resumable, resumingId, endedNotice, onResume } = useResumableSessions()
+  const rosters = useSessionRosters(activeSession ? [] : resumable.map((s) => s.id))
+
+  if (activeSession) return null
+  if (resumable.length === 0) {
+    return endedNotice ? (
+      <p role="status" className="rounded-xl border bg-muted px-3 py-2.5 text-sm text-muted-foreground">
+        That session has ended.
+      </p>
+    ) : null
+  }
+  return (
+    <section className="space-y-2">
+      <h2 className={sectionTitle}>Resume session</h2>
+      {resumable.map((s) => (
+        <ResumeRow
+          key={s.id}
+          session={s}
+          text={resumeRowText(s, rosters[s.id], selfId, boardByLayoutId(s.boardLayoutId)?.name ?? 'Session')}
+          selfId={selfId}
+          pending={resumingId === s.id}
+          onResume={() => void onResume(s)}
+        />
+      ))}
+    </section>
+  )
+}
+
+function ResumeRow({
+  session,
+  text,
+  selfId,
+  pending,
+  onResume,
+}: {
+  session: Session
+  text: ReturnType<typeof resumeRowText>
+  selfId: string | null
+  pending: boolean
+  onResume: () => void
+}) {
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={onResume}
+      aria-label={`Resume ${text.title}`}
+      data-session-id={session.id}
+      className="flex min-h-14 w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+    >
+      {text.avatars.length > 0 && (
+        <AvatarGroup aria-hidden>
+          {text.avatars.map((m) => (
+            <MemberAvatar
+              key={m.userId}
+              initials={memberInitials(m)}
+              avatarUrl={m.avatarUrl}
+              isSelf={m.userId === selfId}
+              opaque
+            />
+          ))}
+          {text.extra > 0 && <AvatarGroupCount className="text-[0.6rem]">+{text.extra}</AvatarGroupCount>}
+        </AvatarGroup>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{text.title}</span>
+        <span className="block truncate text-xs text-muted-foreground">{text.subtitle}</span>
+      </span>
+      <span className="shrink-0 text-sm font-semibold text-primary">{pending ? 'Resuming…' : 'Resume'}</span>
+    </button>
+  )
+}
+
+// ── The last session in the logbook ────────────────────────────────────────────
+
+function LastSession({ board }: { board: CatalogBoardDef }) {
+  const navigate = useNavigate()
+  const { status } = useAuth()
+  const { ascents } = useEnsureAscentsLoaded()
+  const last = useMemo(
+    () => daySessions(ascents.filter((a) => a.boardLayoutId === board.layoutId))[0],
+    [ascents, board.layoutId],
+  )
+  if (status === 'signedOut' || !last) return null
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between">
+        <h2 className={sectionTitle}>Last session · {lastSessionDay(last.date)}</h2>
+        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void navigate({ to: '/logbook' })}>
+          Logbook
+        </Button>
+      </div>
+      <ul className="divide-y rounded-xl border">
+        {last.ascents.slice(0, LAST_SESSION_ROWS).map((a) => (
+          <li key={a.id}>
+            <LastSessionRow ascent={a} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function LastSessionRow({ ascent }: { ascent: Ascent }) {
+  const navigate = useNavigate()
+  const tries = triesLabel(ascent.tries, ascent.sent)
+  const meta = ascent.sent ? `Sent · ${tries}` : tries
+  const open = () =>
+    void navigate(
+      ascent.sourceCatalogId
+        ? { to: '/logbook', search: { problem: ascent.sourceCatalogId } }
+        : { to: '/logbook' },
+    )
+  return (
+    <button
+      type="button"
+      onClick={open}
+      aria-label={`Open ${ascent.problemName}`}
+      className="flex min-h-13 w-full items-center gap-3 px-3.5 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <span className="w-11 shrink-0 rounded-md bg-secondary py-1 text-center text-xs font-bold tabular-nums text-secondary-foreground">
+        {ascent.problemGrade}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-sm font-semibold uppercase tracking-tight">{ascent.problemName}</span>
+          {ascent.sent && <CheckCircle2 aria-hidden className="size-4 shrink-0 text-success" />}
+        </span>
+        <span className="block text-xs text-muted-foreground">{meta}</span>
+      </span>
+    </button>
+  )
+}

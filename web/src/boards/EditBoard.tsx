@@ -63,7 +63,7 @@ export function EditBoard({ board }: { board: CatalogBoardDef }) {
             : 'The others may still see you until we finish this next time you’re online.',
         })
       })
-    // `/` lands on the next board's catalog, or on the first-run page when none is left.
+    // `/` is Home for the next board, or the first-run page when none is left.
     void navigate({ to: '/', replace: true })
   }
 

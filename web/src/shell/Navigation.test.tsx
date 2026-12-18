@@ -10,8 +10,9 @@ const baseProps = { query: '', onQueryChange: noop, onClear: noop }
 const tab = (name: string) => screen.getByRole('button', { name })
 
 describe('Navigation', () => {
-  it('off the catalog shows Logbook, Lists, Settings and Search, and no Boards tab', () => {
+  it('off the catalog shows Home, Logbook, Lists, Settings and Search, and no Boards tab', () => {
     render(<Navigation {...baseProps} view="logbook" onNavigate={noop} />)
+    expect(tab('Home')).toBeInTheDocument()
     expect(tab('Logbook')).toBeInTheDocument()
     expect(tab('Lists')).toBeInTheDocument()
     expect(tab('Settings')).toBeInTheDocument()
@@ -20,16 +21,17 @@ describe('Navigation', () => {
     expect(screen.queryByRole('textbox', { name: 'Search problems' })).toBeNull()
   })
 
-  it('on the catalog shows only Logbook beside the search field when no origin is given', () => {
+  it('on the catalog shows only Home beside the search field when no origin is given', () => {
     render(<Navigation {...baseProps} view="catalog" onNavigate={noop} />)
     expect(screen.getByRole('textbox', { name: 'Search problems' })).toBeInTheDocument()
-    expect(tab('Logbook')).toBeInTheDocument()
-    for (const name of ['Lists', 'Settings', 'Boards', 'Search']) {
+    expect(tab('Home')).toBeInTheDocument()
+    for (const name of ['Logbook', 'Lists', 'Settings', 'Boards', 'Search']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
   })
 
   it.each([
+    ['Home', 'home'],
     ['Logbook', 'logbook'],
     ['Lists', 'lists'],
     ['Settings', 'settings'],
@@ -46,7 +48,7 @@ describe('Navigation', () => {
 
   it('highlights no tab on a screen that belongs to none', () => {
     render(<Navigation {...baseProps} view="none" onNavigate={noop} />)
-    for (const name of ['Logbook', 'Lists', 'Settings', 'Search']) {
+    for (const name of ['Home', 'Logbook', 'Lists', 'Settings', 'Search']) {
       expect(tab(name)).not.toHaveAttribute('aria-current')
     }
   })
@@ -64,6 +66,7 @@ describe('Navigation', () => {
   })
 
   it.each([
+    ['Home', 'home'],
     ['Logbook', 'logbook'],
     ['Lists', 'lists'],
     ['Settings', 'settings'],
@@ -75,6 +78,7 @@ describe('Navigation', () => {
   })
 
   it.each([
+    ['Home', 'home'],
     ['Logbook', 'logbook'],
     ['Lists', 'lists'],
     ['Settings', 'settings'],

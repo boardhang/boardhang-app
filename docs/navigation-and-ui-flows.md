@@ -123,8 +123,7 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 **Route tree:**
 
 ```
-/                        → redirect: no added boards → /boards, else the last-active
-                           board's catalog (URL built from the localStorage seed)
+/                        → HomeScreen (the Home tab); no added boards → redirect to /boards
 /boards                  → FirstBoard (first-run page); with a board added → redirect to /
 /boards/add              → AddBoardPick  (add a board, step 1: which board)
 /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
@@ -136,13 +135,31 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 /board/$layoutId/catalog → CatalogScreen  (search params below)
 ```
 
-The bottom bar (`web/src/shell/Navigation.tsx`) has three tabs clustered left (`Logbook`,
-`Lists`, `Settings`) and `Search` pinned rightmost — `[Logbook] [Lists] [Settings] … [Search]`.
-On the catalog the bar collapses to the one tab you came from plus the live search field,
-which takes the rest of the width: `[origin] [search…]`. The origin is the last of Logbook,
-Lists and Settings visited, and Logbook until one has been. Boards have no tab. A screen that belongs
-to no tab (the first-run page, the add and edit pages, the join route, the logbook import)
-highlights none.
+The bottom bar (`web/src/shell/Navigation.tsx`) has four tabs clustered left (`Home`,
+`Logbook`, `Lists`, `Settings`) and `Search` pinned rightmost —
+`[Home] [Logbook] [Lists] [Settings] … [Search]`. On the catalog the bar collapses to the one
+tab you came from plus the live search field, which takes the rest of the width:
+`[origin] [search…]`. The origin is the last of Home, Logbook, Lists and Settings visited, and
+Home until one has been. Boards have no tab. Home is the current tab on `/` and on the
+first-run page; a screen that belongs to no tab (the add and edit pages, the join route, the
+logbook import) highlights none.
+
+**Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
+bottom, each section after the first hiding when it has nothing to show:
+
+- **The active board's card:** its picture (installed hold sets), full name,
+  `<angle>° · <n> hold sets`, and "Browse problems" (its catalog, via `catalogNavTarget`).
+  While the board has unseen new benchmarks at its angle (`unseenCount`, the raw count the
+  drawer's dot uses), an amber chip ("3 new benchmarks") opens the catalog's `?newSince` view
+  and marks them seen — what the catalog banner's "View" does.
+- **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
+  active. Each row carries its members' avatars, fetched for the listed sessions in one batch
+  (`sessions/sessionRosters.ts`). Up to three members it reads "Anna, Leo and you" over the
+  board name; past three, the session's name over "7 climbers · <board>" with three avatars
+  and "+4" (`home/resumeRowText.ts`). No start time.
+- **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
+  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`). Hidden
+  when signed out.
 
 **Boards (`web/src/boards/`).** The active board's full name sits at the left of the header on
 every screen (`BoardsDrawer`, mounted in `AppLayout`), and is the one place to switch, add and
@@ -184,7 +201,7 @@ manage boards. It renders nothing while no board is added.
 - **Editing** is `/boards/$layoutId/edit`: the same angle and hold-set controls
   (`BoardSetupFields`), each change written to `boardStore` at once, with no Save. Editing
   does not make a board active. "Remove board" asks first on the page itself; confirming
-  removes the board and goes to `/`.
+  removes the board and goes to `/` (Home for the next board, or the first-run page).
 - **First run.** With no board added, `/` lands on `/boards`: one card with one "Add a board"
   button, and the scan row. With a board added, `/boards` redirects to `/`.
 
@@ -212,7 +229,7 @@ setting disconnects the board first. What the lab changes in the Bluetooth clien
 [ble-hardware.md](ble-hardware.md); nothing else in the app reads these keys.
 
 Guards (route `beforeLoad`): on the catalog, an unknown `layoutId` (not in the board registry)
-bounces to `/boards`, which lands on the active board's catalog or the first-run page; a
+bounces to `/boards`, which lands on Home or the first-run page; a
 registry-valid but **un-added** board renders a read-only preview with an "Add this board" CTA
 (it does *not* bounce). `/boards/add/$layoutId` sends an unknown id to `/boards/add` and an
 already-added board to its edit page; `/boards/$layoutId/edit` sends a board that is not added
@@ -244,8 +261,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
 **Load-bearing rules:**
 
 - **URL, not localStorage, is truth for explicit routes.** Per-`(board,angle)` filters live in
-  localStorage only as a **cold-launch seed** (`web/src/catalog/filterSeed.ts`) — the sole reader is
-  the bare-`/` redirect. `CatalogScreen` writes the seed through on every filter change but never
+  localStorage only as a **cold-launch seed** (`web/src/catalog/filterSeed.ts`) — read only by
+  `catalogNavTarget`, which builds the catalog URL that Home, the boards drawer and the Search tab
+  open. `CatalogScreen` writes the seed through on every filter change but never
   renders from it. There is no `searchStore`; the transient search query rides `?q`.
 - **`AppLayout`** (`web/src/shell/AppLayout.tsx`) is the router-aware shell that owns the persistent
   search field: a debounced (`replace`) `?q` writer, the URL→input resync (Back/deep-link/board

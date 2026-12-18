@@ -59,7 +59,7 @@ async function openBoardsDrawer() {
   await screen.findByRole('dialog', { name: 'Boards' })
 }
 
-describe('bare-/ redirect', () => {
+describe('Home at /', () => {
   it('lands on the first-run page at /boards when no boards are added', async () => {
     const { router } = renderWithRouter('/')
     expect(await screen.findByText('Add your first board')).toBeInTheDocument()
@@ -71,29 +71,38 @@ describe('bare-/ redirect', () => {
     expect(screen.getByRole('button', { name: /Scan a QR code/ })).toBeInTheDocument()
   })
 
-  it('redirects to the active board catalog once a board is added', async () => {
+  it('shows Home once a board is added, with the Home tab current', async () => {
     addBoard(7)
-    renderWithRouter('/')
-    // The catalog list renders the mocked slab.
-    expect(await screen.findByText('Alpha')).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: 'Search problems' })).toBeInTheDocument()
+    const { router } = renderWithRouter('/')
+    const name = boardByLayoutId(7)!.name
+    expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/')
+    const nav = within(screen.getByRole('navigation', { name: 'Primary' }))
+    expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('lands on the active board, not the most recently added one', async () => {
+  it('is about the active board, not the most recently added one', async () => {
     addBoard(7)
     addBoard(5) // front of the stored order, but 7 stays active
+    renderWithRouter('/')
+    expect(await screen.findByRole('heading', { name: boardByLayoutId(7)!.name })).toBeInTheDocument()
+  })
+
+  it('"Browse problems" opens the active board’s catalog', async () => {
+    addBoard(7)
     const { router } = renderWithRouter('/')
+    fireEvent.click(await screen.findByRole('button', { name: /Browse problems/ }))
     await screen.findByText('Alpha')
     expect(router.state.location.pathname).toBe('/board/7/catalog')
   })
 })
 
 describe('/boards', () => {
-  it('redirects to the active board catalog once a board is added', async () => {
+  it('redirects to Home once a board is added', async () => {
     addBoard(7)
     const { router } = renderWithRouter('/boards')
-    await screen.findByText('Alpha')
-    expect(router.state.location.pathname).toBe('/board/7/catalog')
+    await screen.findByRole('button', { name: /Browse problems/ })
+    expect(router.state.location.pathname).toBe('/')
   })
 
   it('opens the add flow from the first-run button', async () => {
@@ -105,19 +114,23 @@ describe('/boards', () => {
 })
 
 describe('bottom bar', () => {
-  it('has no Boards tab, on the catalog or off it', async () => {
+  it('has no Boards tab, on the catalog or off it; Home comes first', async () => {
     addBoard(7)
     renderWithRouter('/board/7/catalog')
     await screen.findByText('Alpha')
     const nav = () => within(screen.getByRole('navigation', { name: 'Primary' }))
     expect(nav().queryByRole('button', { name: 'Boards' })).toBeNull()
-    fireEvent.click(nav().getByRole('button', { name: 'Logbook' }))
-    await screen.findByRole('heading', { name: 'Logbook' })
+    fireEvent.click(nav().getByRole('button', { name: 'Home' }))
+    await screen.findByRole('button', { name: /Browse problems/ })
     expect(nav().queryByRole('button', { name: 'Boards' })).toBeNull()
-    expect(await nav().findByRole('button', { name: 'Search' })).toBeInTheDocument()
+    expect(
+      nav()
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Home', 'Logbook', 'Lists', 'Settings', 'Search'])
   })
 
-  it('on the catalog shows only the tab last visited, Logbook to begin with', async () => {
+  it('on the catalog shows only the tab last visited, Home to begin with', async () => {
     addBoard(7)
     const { router } = renderWithRouter('/board/7/catalog')
     await screen.findByText('Alpha')
@@ -127,10 +140,10 @@ describe('bottom bar', () => {
         .getAllByRole('button')
         .map((b) => b.textContent)
     const path = (p: string) => waitFor(() => expect(router.state.location.pathname).toBe(p))
-    expect(tabs()).toEqual(['Logbook'])
+    expect(tabs()).toEqual(['Home'])
 
-    fireEvent.click(nav().getByRole('button', { name: 'Logbook' }))
-    await path('/logbook')
+    fireEvent.click(nav().getByRole('button', { name: 'Home' }))
+    await path('/')
     fireEvent.click(await nav().findByRole('button', { name: 'Settings' }))
     await path('/settings')
     fireEvent.click(await nav().findByRole('button', { name: 'Search' }))
@@ -138,7 +151,14 @@ describe('bottom bar', () => {
     await waitFor(() => expect(tabs()).toEqual(['Settings']))
   })
 
-  it.each(['/boards', '/boards/add', '/boards/add/5', '/session/join/abc'])(
+  it('highlights Home on the first-run page', async () => {
+    const { router } = renderWithRouter('/boards')
+    await waitFor(() => expect(router.state.status).toBe('idle'))
+    const nav = within(screen.getByRole('navigation', { name: 'Primary' }))
+    expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it.each(['/boards/add', '/boards/add/5', '/session/join/abc'])(
     'highlights no tab on %s',
     async (path) => {
       const { router } = renderWithRouter(path)
@@ -150,11 +170,11 @@ describe('bottom bar', () => {
 })
 
 describe('catalog route guards', () => {
-  it('bounces an unknown board id to the active board catalog', async () => {
+  it('bounces an unknown board id to Home', async () => {
     addBoard(7)
     const { router } = renderWithRouter('/board/999/catalog')
-    await screen.findByText('Alpha')
-    expect(router.state.location.pathname).toBe('/board/7/catalog')
+    await screen.findByRole('button', { name: /Browse problems/ })
+    expect(router.state.location.pathname).toBe('/')
   })
 
   it('bounces an unknown board id to the first-run page when no board is added', async () => {
@@ -239,7 +259,7 @@ describe('search field <-> URL sync', () => {
     // Leave the catalog before the debounce fires, then come back. AppLayout is the
     // persistent root, so its field state survives — it must resync to the URL (empty
     // ?q) rather than showing a query the list isn't actually filtered by.
-    fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
     await screen.findByRole('button', { name: 'Search' })
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
 
@@ -722,14 +742,14 @@ describe('editing and removing a board', () => {
     expect(router.state.location.pathname).toBe('/board/3/catalog')
   })
 
-  it('removing one of two boards lands on the other board’s catalog', async () => {
+  it('removing one of two boards lands on Home for the other board', async () => {
     addBoard(7)
     addBoard(5) // 7 active
     const { router } = renderWithRouter('/boards/5/edit')
     fireEvent.click(await screen.findByRole('button', { name: 'Remove board' }))
     fireEvent.click(screen.getByRole('button', { name: 'Remove board' }))
-    await screen.findByText('Alpha')
-    expect(router.state.location.pathname).toBe('/board/7/catalog')
+    expect(await screen.findByRole('heading', { name: boardByLayoutId(7)!.name })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/')
     expect(getAddedBoardIds()).toEqual([7])
   })
 

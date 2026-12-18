@@ -55,17 +55,20 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const urlQuery = onCatalog ? (search.q ?? '') : ''
 
   const onLists = matchRoute({ to: '/lists' }) !== false || matchRoute({ to: '/lists/$listId' }) !== false
-  // Every other route (the first-run page, add and edit, join, the logbook import)
-  // belongs to no tab.
+  // Home is the current tab on `/` and on the first-run page (Home before a board is
+  // added). Every other route (add and edit, join, the logbook import) belongs to no tab.
+  const onHome = matchRoute({ to: '/' }) !== false || matchRoute({ to: '/boards' }) !== false
   const view: NavView = onCatalog
     ? 'catalog'
-    : matchRoute({ to: '/logbook' })
-      ? 'logbook'
-      : matchRoute({ to: '/settings' })
-        ? 'settings'
-        : onLists
-          ? 'lists'
-          : 'none'
+    : onHome
+      ? 'home'
+        : matchRoute({ to: '/logbook' })
+          ? 'logbook'
+          : matchRoute({ to: '/settings' })
+            ? 'settings'
+            : onLists
+              ? 'lists'
+              : 'none'
 
   useFollowActiveBoard()
 
@@ -104,9 +107,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [headerSessionSlot, setHeaderSessionSlot] = useState<HTMLDivElement | null>(null)
 
   // The tab shown on the collapsed catalog nav — the last of these screens visited.
-  const [origin, setOrigin] = useState<HomeTab>('logbook')
+  const [origin, setOrigin] = useState<HomeTab>('home')
   useEffect(() => {
-    if (view === 'logbook' || view === 'lists' || view === 'settings') setOrigin(view)
+    if (view === 'home' || view === 'logbook' || view === 'lists' || view === 'settings') setOrigin(view)
   }, [view])
 
   // ── Search field: local input + debounced write + resync ────────────────────
@@ -170,7 +173,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
   }
 
   const go = (next: NavTarget) => {
-    if (next === 'logbook') void navigate({ to: '/logbook' })
+    if (next === 'home') void navigate({ to: '/' })
+    else if (next === 'logbook') void navigate({ to: '/logbook' })
     else if (next === 'settings') void navigate({ to: '/settings' })
     else if (next === 'lists') void navigate({ to: '/lists' })
     else {

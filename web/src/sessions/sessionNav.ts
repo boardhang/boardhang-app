@@ -17,7 +17,7 @@ type NavigateFn = ReturnType<typeof useNavigate>
  * it does not require the board to be in the user's added boards — so a joiner/resumer lands
  * regardless of local board state. A session whose board this build doesn't ship falls back to
  * `/boards` rather than a dead no-op (never route a session tap through a fallback-less
- * handler). `/boards` itself lands on the active board's catalog, or on the first-run page.
+ * handler). `/boards` itself lands on Home, or on the first-run page.
  *
  * **Side effect — `activateBoard` adds the board.** `activateBoard` writes the ACTIVE_KEY
  * pointer AND promotes the board to the head of the added-boards list, so resuming/joining a

@@ -322,7 +322,7 @@ Backend: [`supabase/migrations/0016_session_resume.sql`](../supabase/migrations/
   static catalog by layout id (no board-add step needed), **activates the board** (promotes it to
   the MRU + persisted `activeBoard` pointer so the device's active board and the URL-scoped catalog
   don't silently disagree), and falls back to `/boards` for a board this build doesn't ship
-  (which lands on the active board's catalog, or the first-run page) — never route a session
+  (which lands on Home, or the first-run page) — never route a session
   tap through a handler with no fallback.
 
 Non-goals (v1): realtime "you have a new session" push, auto-resume on sign-in (explicit tap only),
