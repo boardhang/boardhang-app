@@ -11,18 +11,29 @@
 # at the head of its chain, and its tables are left out of the grant block. See that file.
 #
 # Usage:  supabase/migrations/tests/run_rls_test.sh
+#         RLS_ONLY=0020 supabase/migrations/tests/run_rls_test.sh   # only the cases whose label
+#                                                                   # contains 0020 (while iterating;
+#                                                                   # the full run is the gate)
 # Exit 0 = every case passed.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IMAGE="postgres:16-alpine"
 
-# run_case <assertion-file> <migration.sql> [<migration.sql> …]
+# selected <label>: true when RLS_ONLY is unset or the label contains it.
+selected() { [[ -z "${RLS_ONLY:-}" || "$1" == *"$RLS_ONLY"* ]]; }
+
+# run_case [--label <label>] <assertion-file> <migration.sql> [<migration.sql> …]
 # Applies the listed migrations (in order) on a fresh container, then runs the assertions.
+# The label defaults to the assertion file's name; give one when a file runs on two chains.
 run_case() {
+  local label=""
+  if [[ "$1" == "--label" ]]; then label="$2"; shift 2; fi
   local assertions="$1"; shift
   local migrations=("$@")
-  local container="mb-rls-test-$$-$(basename "$assertions" .sql)"
+  label="${label:-$(basename "$assertions" .sql)}"
+  selected "$label" || return 0
+  local container="mb-rls-test-$$-$label"
 
   # -v: the image declares its data directory as a volume, so every container gets an anonymous
   # one (about 50 MB). Without -v it outlives the container, and the runs add up on the disk.
@@ -32,7 +43,7 @@ run_case() {
   # that fails under `set -e`); EXIT does. The name is put into the trap now, while it is set.
   trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
 
-  echo "── case: $(basename "$assertions")"
+  echo "── case: $label"
   echo "→ starting throwaway postgres ($IMAGE)…"
   docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
 
@@ -108,7 +119,7 @@ SQL
   echo "→ running RLS assertions…"
   "${psql_in[@]}" < "$assertions"
 
-  echo "✅ $(basename "$assertions") passed"
+  echo "✅ $label passed"
   echo
   cleanup
   trap - RETURN EXIT
@@ -218,6 +229,7 @@ run_case "$HERE/0019_gyms_rls.sql" \
 # table is in place first, and the migration is EXPECTED TO FAIL, at the guard and nowhere else,
 # leaving nothing behind and the table as it was.
 run_0019_guard_case() {
+  selected "0019_guard" || return 0
   local container="mb-rls-test-$$-0019_guard"
 
   cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
@@ -313,5 +325,146 @@ SQL
   trap - RETURN EXIT
 }
 run_0019_guard_case
+
+# 0020: the gym file's checks move into the table — format checks on id and slugs, one gym per
+# address, a pin on the map, names that are not blank, a website that is a web link — and a gym's
+# id and slugs never change and no gym is deleted (KTD6 of
+# docs/plans/2026-12-17-002-feat-gym-directory-site-release-plan.md). Same chain as 0019 (whose
+# REVOKEs need the default-privileges stub first), then 0020 twice: it says it is safe to run
+# on top of itself.
+run_case "$HERE/0020_gyms_identity.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0019_gyms.sql" \
+  "$HERE/../0020_gyms_identity.sql" \
+  "$HERE/../0020_gyms_identity.sql"
+
+# 0019's whole suite again, on the table 0020 leaves: the climber functions, the row checks and
+# the privileges behave as they did. (0019's own exact-checks assertion knows 0020's six.)
+run_case --label "0019_gyms_rls_after_0020" "$HERE/0019_gyms_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0019_gyms.sql" \
+  "$HERE/../0020_gyms_identity.sql"
+
+# run_0020_stop_case <label> <description> <setup-sql> <expected-error-pattern> <extended-regex>
+# 0020 is EXPECTED TO FAIL here, at its opening check and nowhere else, leaving nothing behind:
+# on a database without 0019's gyms table (the guard), and on a gyms table holding a row that a
+# new check would refuse (the pre-check, which names every such gym, so the owner can fix them
+# in the table editor and apply again). <extended-regex> lines must ALL appear in the error;
+# lines starting with ! must NOT.
+run_0020_stop_case() {
+  local label="$1" description="$2" setup_sql="$3" expected="$4" patterns="$5"
+  selected "$label" || return 0
+  local container="mb-rls-test-$$-$label"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: $label ($description)"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs, 0002 and the case's setup…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" <<<"$setup_sql"
+
+  echo "→ applying 0020_gyms_identity.sql, which must stop at its opening check…"
+  local out
+  if out="$("${psql_in[@]}" < "$HERE/../0020_gyms_identity.sql" 2>&1)"; then
+    echo "❌ FAIL: 0020_gyms_identity.sql applied ($description)"
+    exit 1
+  fi
+  if ! grep -q -- "$expected" <<<"$out"; then
+    echo "❌ FAIL: 0020_gyms_identity.sql stopped, but not at its opening check:"
+    echo "$out"
+    exit 1
+  fi
+  local p
+  while IFS= read -r p; do
+    [[ -z "$p" ]] && continue
+    if [[ "$p" == !* ]]; then
+      if grep -qE -- "${p:1}" <<<"$out"; then
+        echo "❌ FAIL: the error names what it must not (${p:1}):"; echo "$out"; exit 1
+      fi
+    elif ! grep -qE -- "$p" <<<"$out"; then
+      echo "❌ FAIL: the error does not name ($p):"; echo "$out"; exit 1
+    fi
+  done <<<"$patterns"
+
+  echo "→ checking that nothing was created or changed…"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert not exists (select 1 from pg_proc
+                       where pronamespace = 'public'::regnamespace
+                         and proname in ('gyms_keep_identity', 'gyms_refuse_delete')),
+        'FAIL: the stopped migration left a function behind';
+    if to_regclass('public.gyms') is not null then
+        assert (select array_agg(conname::text order by conname) from pg_constraint
+                where conrelid = 'public.gyms'::regclass and contype in ('c', 'u'))
+               = array['gyms_boards_valid', 'gyms_instagram_valid', 'gyms_state_fits_boards'],
+            'FAIL: the stopped migration added a constraint to gyms';
+        assert (select array_agg(tgname::text) from pg_trigger
+                where tgrelid = 'public.gyms'::regclass and not tgisinternal)
+               = array['gyms_set_updated_at'],
+            'FAIL: the stopped migration added a trigger to gyms';
+        assert obj_description('public.gyms'::regclass, 'pg_class') like '%gym-data/gyms.json%',
+            'FAIL: the stopped migration changed the table comment';
+    end if;
+    raise notice 'PASS: the stopped migration created nothing and changed nothing';
+end $$;
+SQL
+
+  echo "✅ $label passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+
+run_0020_stop_case "0020_guard" "no gyms table: 0019 was never applied" \
+  "select 1;" \
+  'public.gyms does not exist' \
+  ''
+
+# One gym per rule, a pair at one address, and one good gym that must not be named. The rows
+# pass 0019's own checks (state and boards are left at their defaults).
+run_0020_stop_case "0020_precheck" "gyms that a new check would refuse are already in the table" \
+  "$(cat "$HERE/../0019_gyms.sql")
+insert into public.gyms (id, slug, country_slug, city_slug, name, country, city, lat, lng, address, website)
+values ('gym-0001', 'good',      'sweden', 'umea', 'Good',  'Sweden', 'Umeå', 63.8, 20.2, 'Storgatan 1', 'https://good.test'),
+       ('gym-12',   'short-id',  'sweden', 'umea', 'Short', 'Sweden', 'Umeå', 63.8, 20.2, null, null),
+       ('gym-0002', 'Bad Slug',  'sweden', 'umea', 'Slug',  'Sweden', 'Umeå', 63.8, 20.2, null, null),
+       ('gym-0003', 'twin',      'sweden', 'umea', 'Twin',  'Sweden', 'Umeå', 63.8, 20.2, null, null),
+       ('gym-0004', 'twin',      'sweden', 'umea', 'Twin',  'Sweden', 'Umeå', 63.9, 20.3, null, null),
+       ('gym-0005', 'far-north', 'sweden', 'umea', 'North', 'Sweden', 'Umeå', 91,   20.2, null, null),
+       ('gym-0006', 'null-isle', 'sweden', 'umea', 'Null',  'Sweden', 'Umeå', 0,    0,    null, null),
+       ('gym-0007', 'unnamed',   'sweden', 'umea', '?',     'Sweden', 'Umeå', 63.8, 20.2, null, null),
+       ('gym-0008', 'no-city',   'sweden', 'umea', 'City',  'Sweden', '',     63.8, 20.2, null, null),
+       ('gym-0009', 'blank-addr','sweden', 'umea', 'Addr',  'Sweden', 'Umeå', 63.8, 20.2, '   ', null),
+       ('gym-0010', 'bare-site', 'sweden', 'umea', 'Site',  'Sweden', 'Umeå', 63.8, 20.2, null, 'www.x.com');" \
+  'gyms fail the checks 0020 adds' \
+  'gym-12: id
+gym-0002: slug
+gym-0003: .*address
+gym-0004: .*address
+gym-0005: pin
+gym-0006: pin
+gym-0007: name
+gym-0008: name
+gym-0009: address
+gym-0010: website
+!gym-0001'
 
 echo "✅ ALL RLS CASES PASSED"
