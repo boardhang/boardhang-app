@@ -1,0 +1,8 @@
+{
+"2": {"name": "MoonBoard 2016", "angles": [40, 25], "holdSets": {"2": "Hold Set A", "3": "Hold Set B", "4": "Original School Holds"}},
+"3": {"name": "MoonBoard 2024", "angles": [40, 25], "holdSets": {"5": "Hold Set D", "6": "Hold Set E", "7": "Hold Set F", "8": "Wooden Holds", "9": "Wooden Holds B", "10": "Wooden Holds C"}},
+"4": {"name": "MoonBoard Masters 2017", "angles": [40, 25], "holdSets": {"11": "Hold Set A", "12": "Hold Set B", "13": "Hold Set C", "14": "Original School Holds", "16": "Wooden Holds"}},
+"5": {"name": "MoonBoard Masters 2019", "angles": [40, 25], "holdSets": {"17": "Hold Set A", "18": "Hold Set B", "19": "Original School Holds", "21": "Wooden Holds", "22": "Wooden Holds B", "23": "Wooden Holds C"}},
+"6": {"name": "Mini MoonBoard 2020", "angles": [40], "holdSets": {"24": "Original School Holds", "25": "Wooden Holds", "26": "Wooden Holds B", "27": "Wooden Holds C"}},
+"7": {"name": "Mini MoonBoard 2025", "angles": [40], "holdSets": {"28": "Hold Set F", "29": "Original School Holds", "30": "Wooden Holds B", "31": "Wooden Holds C"}}
+}
