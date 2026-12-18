@@ -18,7 +18,7 @@ export default function Privacy() {
     <>
       <h1 className="text-3xl font-semibold">Privacy</h1>
       <p className="mt-2 text-sm text-[var(--muted)]">
-        <time dateTime="2026-11-17">Last updated: November 17, 2026</time>
+        <time dateTime="2026-12-14">Last updated: December 14, 2026</time>
       </p>
 
       <p className="mt-4 text-lg text-[var(--muted)]">
@@ -37,6 +37,70 @@ export default function Privacy() {
         does not count page views at all.
       </p>
 
+      <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
+      <p className="mt-3 text-[var(--muted)]">
+        The <Link href="/gyms">gym pages</Link> on this site show a small map. The app has a
+        “Find a gym” map, and a map you can use to choose your gym when you add a board. On all
+        of them, the map tiles are loaded from{' '}
+        <a href="https://openfreemap.org">OpenFreeMap</a>, a third party: on this site when the
+        map scrolls into view, in the app when you open a map. Like any server your browser
+        fetches from, it sees your IP address and which area of the map you are looking at. We
+        send it nothing else, and it sets no cookies.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        “Near me” in the app asks your browser for your location only when you tap it. Your
+        position is used on your own device to centre the map and sort the gyms by distance.
+        It is not stored and it is not sent to us. Moving the map there does show that area to
+        the tile server, as any map move does.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        You can tell us which board a gym has. When you add a board in the app, you can say
+        which gym it is at. That step is optional. If you choose a gym that has no board
+        listed, adding the board sends us a report: the gym, the board and its angle, and the
+        hold sets if you changed them on that page. If the gym lists your kind of board
+        already, nothing is sent unless you tick a box that says the listed angle or hold sets
+        are wrong, or that the gym has the board at both angles. Ticking a box sends us a flag
+        with the same things a report has, and which of the gym’s boards it is about.
+        “Something not right? Tell us” on a gym in the map sends us a flag too: the gym, the
+        board and angle you think is right if you give them, which of the gym’s boards it is
+        about, and a note if you write one.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A gym can have more than one board. Adding a further board to a gym that already
+        lists one needs a sign-in, and your account id is kept with that report. If you are
+        signed in and choose such a gym while adding a board, the same report is sent and the
+        board is added to the gym. If you are not signed in, nothing is sent unless you tick
+        the box that says the gym also has this board, which sends us a flag. “Another board
+        here? Add it” on a gym in the map sends the same record as the add-board flow, without
+        adding a board in your app.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A report or a flag also carries a random id that the app makes and keeps in your
+        browser. We use it to limit how many reports and flags one device can send. If you are
+        signed in, your account id is stored with the report or flag too. Your name, your email
+        address and your location are not sent, and choosing a gym never asks for your
+        location.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        A board you report is shown to everyone as “Reported by a climber”: in the app’s map,
+        and on the gym’s page when it is the gym’s first board. It does not say who sent it. Flags are read only by us. We
+        keep every report and flag as a record, including a report we later undo and a flag we
+        have dealt with. Clearing your browser data removes the random id from your browser,
+        not from records already sent. If you delete your account, the records stay and your
+        account id is removed from them.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The “Tell us” link on a gym page opens an email to us in your own mail app. If you send
+        it, we get your email address and whatever you write. We use it to correct the gym’s
+        entry and to reply to you, and for nothing else.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        The gyms themselves come from a public list of MoonBoard locations as it stood in May
+        2026: a gym’s name, its position on the map and whether its board has LED lights. If an entry about your gym is wrong, or
+        you want it changed or marked as closed, email{' '}
+        <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
+      </p>
+
       <h2 className="mt-10 text-xl font-semibold">Browsing needs no account</h2>
       <p className="mt-3 text-[var(--muted)]">
         If you only browse the catalog, filter problems and light them on your board, we store
@@ -44,6 +108,14 @@ export default function Privacy() {
         recently-viewed problems, your added boards, your theme and your logbook all live in
         your own browser’s local storage on your own device. Clearing your browser data
         removes them, and they are not sent anywhere.
+      </p>
+      <p className="mt-3 text-[var(--muted)]">
+        There is one case where adding a board sends something: if you say which gym the board
+        is at, the board’s setup can be sent to us as a report or a flag for that gym. Telling
+        us that a gym’s listed board is not correct sends a flag too. Neither needs an account,
+        with one exception: adding a further board to a gym that already lists one needs a
+        sign-in. What is sent, and what we keep, is described under “The gym directory” above. If you
+        do not choose a gym, adding a board sends nothing.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">If you sign in</h2>
@@ -82,8 +154,11 @@ export default function Privacy() {
       <p className="mt-3 text-[var(--muted)]">
         Sign-in, the database and file storage are provided by{' '}
         <a href="https://supabase.com">Supabase</a>. This site and the app are hosted by{' '}
-        <a href="https://vercel.com">Vercel</a>. Both process data on our behalf. We do not
-        sell your data or share it with anyone else.
+        <a href="https://vercel.com">Vercel</a>. Both process data on our behalf. The map tiles
+        on the gym pages and in the app’s gym map are served by{' '}
+        <a href="https://openfreemap.org">OpenFreeMap</a>, which
+        receives only what is described under “The gym directory” above. We do not sell your
+        data or share it with anyone else.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">Getting your data out, and deleting it</h2>

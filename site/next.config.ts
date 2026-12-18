@@ -7,7 +7,8 @@ import { APP_URL } from './lib/urls'
 // and a 307 keeps crawlers pointed at www for the app itself.
 const appPaths = [
   '/board/:path*',
-  '/boards',
+  // Covers `/boards` itself and everything under it, such as the gym map at `/boards/find`.
+  '/boards/:path*',
   '/session/:path*',
   '/lists/:path*',
   '/logbook/:path*',
