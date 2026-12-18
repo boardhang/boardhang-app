@@ -9,12 +9,14 @@ gym it is at, and the first such report becomes that gym's listed setup at once,
 flags, confirms or undoes reports, and can pause intake. No account is needed for any of it,
 and nobody but the app admin can add a gym.
 
-**What is on `main` so far:** the list, the database, the owner's scripts and the two
-published copies of the list. The site's `/gyms` pages and the app's gym map, gym step,
-reporting and flagging are not on `main` yet, so nothing a climber sees reads any of this.
-Where this doc says what a page or the app shows or sends, it describes what the data and
-the two functions are built for. The sections on the pages, the indexing switches and the
-app's screens return with the code they describe.
+**What is on `main` so far:** the list, the database, the owner's scripts, the two
+published copies of the list, and the site's `/gyms` pages, which read the site copy. The
+app's gym map, gym step, reporting and flagging are not on `main` yet: the pages do not
+link to them (`APP_MAP_LIVE` is off, see [Indexing and the two
+switches](#indexing-and-the-two-switches)), and the app copy is a static file no screen
+loads. Where this doc says what the app shows or sends, it describes what the data and the
+two functions are built for. The sections on the app's screens return with the code they
+describe.
 
 **Key files:** `gym-data/gyms.json` (the list) + `gym-data/README.md` (data credit) ·
 `supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
@@ -25,12 +27,17 @@ same way) ·
 `scripts/confirm_gyms.py` (confirms gyms from a filled-in sheet) ·
 `scripts/find_gym_addresses.py` (finds and checks addresses, takes a reviewed sheet of them) ·
 `scripts/publish_gym_data.py` (copies the list into both apps) · `scripts/import_gyms.py`
-(the one-off import) · `site/lib/gyms.generated.json` and `web/public/gyms.json` (the two
-published copies, written but not yet read by any page or screen).
+(the one-off import) · `site/lib/gyms.generated.json` (the site copy, read by the pages) and
+`web/public/gyms.json` (the app copy, not yet read by any screen) · `site/app/gyms/**` (the
+pages) · `site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts`
+(the directory over the site copy, and every link a page makes) · `site/lib/gym-indexing.ts`
+(the indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
+`site/lib/continents.ts` (the front page's grouping).
 Tests: `supabase/migrations/tests/0019_gyms_rls.sql` (run by `run_rls_test.sh`),
 `scripts/tests/test_gym_lib.py`, `test_sync_gyms.py`, `test_gym_admin.py`,
 `test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_find_gym_instagram.py`,
-`test_publish_gym_data.py`.
+`test_publish_gym_data.py`; `site/lib/gym-pages.test.tsx` (the pages over a fixture),
+`gyms.test.ts`, `gym-indexing.test.ts`, `gym-photos.test.ts`, `continents.test.ts`.
 
 ## Who is master of what
 
@@ -78,10 +85,9 @@ app admin edits identity, place, pin ─► gym-data/gyms.json ◄────�
 
 The site's deploy uploads only `site/` and the app bundles only `web/`, so neither can read
 `gym-data/` at build time. That is why both copies are committed. Nothing runs the publish
-script automatically; a script test fails when a committed copy is stale. Both copies are
-written and committed now, and the pages and the map page that read them are not on `main`
-yet: until they are, the site copy is unused and the app copy is a static file at
-`www.boardhang.app/gyms.json` that no screen loads.
+script automatically; a script test fails when a committed copy is stale. The site's pages
+read the site copy. The app's map page is not on `main` yet: until it is, the app copy is a
+static file at `www.boardhang.app/gyms.json` that no screen loads.
 
 The app copy holds every board of a gym in `boards`, each entry with `layoutId`, `angle`
 and `boardName`. It drops what says nothing: `null` fields, `boards` for a gym with no
@@ -118,7 +124,7 @@ One gym per line in `gym-data/gyms.json`, keys in this order:
 | `lat`, `lng` | The pin, with at most seven decimals (about a centimetre). The hosted database prints a number with 15 significant digits, so a longer one reads back changed and every `push` would list the gym as to update. The file's check refuses one. |
 | `address`, `website` | Optional, `null` when unknown. A page hides the row. `website` starts with `http://` or `https://`. |
 | `instagram` | Optional, `null` when unknown. The gym's Instagram account as the bare name in lower case, with no "@" and no URL: `blocschmiede`, not `@blocschmiede` or a link to the profile. Letters, digits, `_` and `.`, at most 30 characters, no dot at either end. |
-| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. A site page shows it only when `true` and the gym has no known board, worded as the list's claim; the app's gym sheet shows a badge for `true` and for `false`. |
+| `led` | Whether the board has LED lights, as the public list had it: `true`, `false` or `null`. Not checked by us. The site does not show it; the app's gym sheet shows a badge for `true` and for `false`. |
 | `state` | `unconfirmed`, `reported`, `confirmed` or `closed`. It always agrees with `boards`. |
 | `boards` | Every board the gym has, as a list. Empty for a gym without one. |
 
@@ -451,6 +457,25 @@ clear the yes. When the dry run is clean:
 Then push and publish as after any edit of the list: `scripts/sync_gyms.py push --apply`,
 then `scripts/publish_gym_data.py`.
 
+### Add photos of a gym
+
+Photos are kept by hand and shown by the content site only. They are not in
+`gym-data/gyms.json`, the database or the app, so no script or deploy other than the site's
+is involved.
+
+1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
+   take one from a gym's website, a map service or social media. Leave out photos in which
+   a person can be recognised unless they have agreed.
+2. Save it at `site/public/gym-photos/{gym id}/{name}.jpg` (`.jpeg`, `.png`, `.webp` and
+   `.avif` also work), about 2000 pixels on its long side at most.
+3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
+   photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
+   `credit`. The first photo leads the strip.
+4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an unknown gym id, a missing
+   file or an empty `alt`), commit and deploy the site.
+
+To take a photo down, remove its entry and its file, and deploy.
+
 ### Change a gym's state or boards
 
 ```bash
@@ -531,9 +556,9 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 ```
 
 Commit the list and the copies together and open a PR. **Merging ships the app's static
-copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** once the gym
-pages are on `main`, run the manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md)
-afterwards, or they keep the old data.
+copy** (`www.boardhang.app/gyms.json`). **The site does not deploy on merge:** run the
+manual deploy in [`site/CLAUDE.md`](../site/CLAUDE.md) afterwards, or the gym pages keep the
+old data.
 
 A pull stops and writes nothing when the table has a gym the file lacks, or a row the app
 could not show (an unknown layout id, an angle the board lacks). A gym in the file that the
@@ -810,8 +835,10 @@ merging the app's gym code ships it at once.
    a board of their choosing, and nothing would show it before the next pull. Pause only
    after the smoke test: while paused its steps 4 and 5 answer `limit`. Intake stays
    paused until step 5.
-4. Deploy the site from the branch with the gym pages, so the privacy page that describes reports and
-   flags is live before the app can send one.
+4. Put back the privacy page's paragraphs on the app's gym map, "Near me", reports and
+   flags: `site/app/privacy/page.tsx` leaves them out while the app has none of these, and
+   their text is in commit `47e164e`. Deploy the site with them, so the privacy page that
+   describes reports and flags is live before the app can send one.
 5. Check that nothing came in while intake was paused (`python3 scripts/gym_admin.py
    reports` prints "No reports yet."), then open intake again: `python3
    scripts/gym_admin.py resume --apply`. On a preview build of the branch with the app's
@@ -849,8 +876,134 @@ before it merges.
 
 ### Mail
 
-Once the gym pages and the app's gym sheet are on `main`, messages arrive at the site's
-contact address from their "Tell us" link. The subject starts with the gym's id, which is what the scripts take.
+Messages arrive at the site's contact address from a gym page's "Tell us" link, and once
+the app's gym sheet is on `main`, from its link too. The subject starts with the gym's id, which is what the scripts take.
+
+## Indexing and the two switches
+
+`site/lib/gym-indexing.ts` holds one rule and two constants. Every directory page takes
+its robots value from `robotsFor`, and `site/app/sitemap.ts` takes its entries from
+`gymSitemapPaths`, so a page and the sitemap cannot disagree.
+
+- **The rule.** The front page, and a country or city page that lists at least one gym, may
+  be indexed. A gym's own page may be indexed only once it is confirmed, that is, once at
+  least one of its boards is: a reported gym's page stays out until the owner promotes a
+  board. Everything else is `noindex, follow` and absent from the sitemap. An indexed gym
+  page never shows a climber's word about that gym: the site copy leaves a reported board
+  out of a confirmed gym, and `shownBoards` in `site/lib/gyms.ts`, which every page reads a
+  gym's boards through, leaves it out again. A list of gyms is another matter: a city or
+  country page, and the list of other gyms on a gym page, name a reported gym's boards with
+  "Reported by a climber", and those pages are indexed.
+- **`GYM_PAGES_INDEXABLE`** is the switch. Set it to `false` and deploy the site: every
+  directory page, the front page included, becomes noindex and leaves the sitemap in that
+  one deploy. Set it back to `true` and deploy to undo it.
+- **`APP_MAP_LIVE`** is `false`: the app's map page (`/boards/find`) and its add-board flow
+  with a gym chosen (`/boards/add?gym={id}`) are not on `main` yet, so no page links to
+  them, and nothing on the site asks a climber to add a board. Turn it on only after the app
+  with those routes is live, then deploy the site. With it on, every directory page links to
+  the map in the app, opened on that gym (`?gym={id}`), city or country
+  (`?ll={lat},{lng}&z={zoom}`, worked out from the gyms' positions), or plain from the front
+  page; a closed gym's page has no such link. `site/next.config.ts` redirects
+  `/boards/:path*` from the apex to www, so a link typed on the wrong host still lands.
+
+## The pages
+
+`/gyms`, `/gyms/{country}`, `/gyms/{country}/{city}` and `/gyms/{country}/{city}/{gym}` are
+statically generated from the site copy (`generateStaticParams`, `dynamicParams = false`),
+so an address that is not in the file is a 404. They show the table's states and setups as
+of the last pull, publish and deploy.
+
+- A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
+  under its board box, as a strip to swipe through, each photo a link to the full file,
+  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
+  and a closed gym, shows none. A list of gyms shows no photos.
+- Under its map, a gym that is not closed has one "Get directions" button
+  (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
+  the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with
+  scripting off. On an iPhone, iPad or Mac a tap opens a chooser between Apple Maps and
+  Google Maps instead; other devices go straight to Google Maps. A gym's row in a list has
+  no directions of its own: it links to the gym's page.
+- A gym page has four renderings, one per state. A confirmed gym lists the boards the site
+  holds for it, a row each in one bordered list: a small picture of the board with every
+  hold set on, the board, its angle, its hold sets when known, and a quiet "Open ›". The
+  whole row is the link into the app, named for a screen reader after the board it opens
+  ("Open this board in Boardhang: MoonBoard Masters 2017 at 25°"). A reported gym shows the
+  same with "Reported by a climber. We have not checked it ourselves yet." in each row. An
+  unconfirmed gym says nothing about which board it has, and not the public list's LED
+  flag either. What is about the gym is said once, under the list: one line on what
+  opening a board does, and the "Tell us" link. The pictures are
+  `site/public/board-thumbs/{layoutId}.webp`, made from the app's board art by
+  `site/scripts/generate-board-thumbs.mjs` (run it again when that art changes); they are
+  not under `/boards/`, which `next.config.ts` redirects to the app. With several board
+  types the line under the gym's name says how many ("2 MoonBoards in Trier, Germany"); a
+  wall that tilts, one type at two angles, is one MoonBoard there. The page's description
+  names each board type with its angles. No page suggests that a gym or Moon Climbing
+  endorses Boardhang.
+- Lists treat reported and confirmed alike as "board known": a filled pin, and each board
+  and its angle in the list row (with "Reported by a climber" once on a reported gym). A gym
+  with several boards has one pin and counts once. A list puts the gyms with a known board
+  first, and the rest follow the plain label "Board not known yet (N)". A city or country
+  page's intro counts its gyms (and a country's towns), not how many have a known board.
+  The site keeps every gym, unlike the app's map: a city or country page is indexable only
+  when it lists a gym, and most have none with a known board yet.
+- With `APP_MAP_LIVE` on, a city's own page asks for the missing boards instead of the
+  plain label: a panel ("Help finish the map of Berlin": they are on a public list but
+  nobody has told us the board; adding it takes a minute and no account) with a bar of the
+  city's progress ("Board known for 1 of 3 gyms"), and the label under a gym page's list
+  adds "If you climb at one, add its board in Boardhang." While it is off, neither shows.
+- A gym's row in a list (`GymRow` in `site/components/gym-parts.tsx`) is a card, and the
+  whole card is the link to the gym's page, where its boards open and its directions are.
+  Under the name and address each board is a small chip with its angle ("Masters 2017 ·
+  25°"; only "MoonBoard Masters" is shortened, a bare "2024" would not say which board).
+  A gym whose board is not known says "Board not known yet" inside a dashed border; with
+  `APP_MAP_LIVE` on it also has the card's one link of its own, "Add its board" (the
+  add-board flow with the gym chosen).
+- The front page lists every country as a plain link with its number of gyms, grouped by
+  continent and largest first, so the page stays short and every country page is one link
+  from it. The grouping is a hand-kept table, `site/lib/continents.ts`; a country it does
+  not name is shown under "Elsewhere", and `continents.test.ts` fails until it is added.
+- A country page lists its towns and cities A to Z, each with its number of gyms and their
+  names. Not largest first: few cities have more than one gym, so that order looked random,
+  and a visitor looks for their own town; the map above the list shows where gyms cluster.
+- Links into the app's map and add-board flow follow what the app shows, and all of them
+  wait for `APP_MAP_LIVE`. A gym with a known board links to itself on the app's map, and a
+  city or country to the region of its gyms with a known board (no link when it has none).
+  An unconfirmed gym links to the add-board flow with the gym chosen, under "Do you climb
+  here?" on its page and as "Add its board" in its list row; while the switch is off its
+  page has a plain "Open Boardhang" button instead.
+- "Open this board" on a board of a reported or confirmed gym is the app's canonical board
+  link, `/board/{layoutId}/catalog`, with `?angle=` only when the angle is not 40° (see
+  [content-site.md](content-site.md#canonical-urls-and-the-deep-link-mapping)). These links
+  exist today and do not wait for the switch. 40° is the default of every board in the
+  app's registry; if that changes, `DEFAULT_BOARD_ANGLE` in `site/lib/gyms.ts` must change
+  with it.
+- The "Tell us" link is a `mailto:` to the contact address with the gym's id and name as
+  the subject. The address is also shown as text, for a device with no mail app. The site
+  has no report or flag form: those are in the app.
+- A gym page lists the gym's details when it has any: "Address", "Website" and
+  "Instagram", each row only when known. The Instagram row links "@handle" to the profile
+  with `rel="nofollow noopener"`, built only by `instagramUrl` (`site/lib/gyms.ts`), which
+  gives nothing for a handle of another shape.
+- Every page credits OpenStreetMap for place names.
+
+### The map
+
+Each page shows a small map of its gyms (`site/components/gym-map.tsx`), filled pin for a
+gym whose board is known, hollow for not confirmed. The map has no legend, and a list row
+has no dot: the row says the board in words, and has a dashed border when it is not known.
+The map is an enhancement: the list beside it carries the same facts, and with scripting
+off or the tile host unreachable the page reads the same.
+
+- MapLibre GL, a pinned dependency, with OpenFreeMap vector tiles (no key, no service
+  guarantee). The style URLs are two constants in `site/components/gym-map-canvas.ts`.
+- The library and its stylesheet are a separate chunk, imported when the map's box scrolls
+  into view. The box has a fixed height, so nothing shifts.
+- Pins are one clustered GeoJSON source with circle layers, not DOM markers. A tap on a pin
+  goes to the gym's page; a tap on a cluster zooms in. Some gyms share a pin (the list
+  placed several at their city's centre): a tap on such a stack goes to the city's page.
+- Cooperative gestures: one finger scrolls the page, two move the map.
+- The style follows the visitor's colour scheme.
+- MapLibre's worker ships as a separate file; `setWorkerUrl` points at the bundled copy.
 
 ## The import (already run)
 
