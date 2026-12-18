@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addBoard, setAngle } from '../board/boardStore'
+import { addBoard, setActiveHoldSetsRaw, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import type { Ascent } from '../logbook/ascents'
 import type { Session, SessionMember } from '../sessions/sessionsTypes'
@@ -106,15 +106,22 @@ beforeEach(() => {
 })
 
 describe('HomeScreen — the board card', () => {
-  it('names the active board, its angle and hold sets, and browses its catalog', () => {
+  it('names the active board, its angle and hold sets, and the whole card browses its catalog', () => {
     render(<HomeScreen />)
     const card = within(screen.getByRole('region', { name: boardByLayoutId(MB2024)!.name }))
     expect(card.getByRole('heading', { name: boardByLayoutId(MB2024)!.name })).toBeInTheDocument()
-    expect(card.getByText(/^40° · \d+ hold sets?$/)).toBeInTheDocument()
-    fireEvent.click(card.getByRole('button', { name: /Browse problems/ }))
+    expect(card.getByText('40° · all hold sets')).toBeInTheDocument()
+    expect(card.getByText('Browse problems')).toBeInTheDocument()
+    fireEvent.click(card.getByRole('button', { name: 'Browse problems' }))
     expect(h.navigate).toHaveBeenCalledWith(
       expect.objectContaining({ to: '/board/$layoutId/catalog', params: { layoutId: String(MB2024) } }),
     )
+  })
+
+  it('counts the hold sets on the wall when not all are', () => {
+    setActiveHoldSetsRaw(MB2024, String(boardByLayoutId(MB2024)!.holdSets[0].id))
+    render(<HomeScreen />)
+    expect(screen.getByText(/^40° · 1 of \d+ hold sets$/)).toBeInTheDocument()
   })
 
   it('shows no chip without unseen new benchmarks', () => {
@@ -126,6 +133,9 @@ describe('HomeScreen — the board card', () => {
     setAngle(MB2024, 25)
     h.unseen[`${MB2024}:25`] = 3
     render(<HomeScreen />)
+    // The chip takes the place of the "Browse problems" line; the card still browses.
+    expect(screen.queryByText('Browse problems')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Browse problems' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View 3 new benchmarks' }))
     expect(h.navigate).toHaveBeenCalledWith(
       expect.objectContaining({

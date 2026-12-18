@@ -21,11 +21,13 @@ Design approved on 2026-12-18 in the mockup canvas
 
 Top to bottom, at `/`:
 
-1. **The active board's card.** Its picture (installed hold sets only), its full name,
-   `<angle>° · <n> hold sets`, and a **"Browse problems"** button to its catalog.
+1. **The active board's card.** Its picture (installed hold sets only, a fixed height),
+   its full name, the setup line (`40° · all hold sets` / `25° · 3 of 7 hold sets`), a
+   **"Browse problems"** line and an arrow; the whole card opens its catalog (changed
+   after the first preview: a separate button left an empty gap beside the picture).
    When the board has unseen new benchmarks at its angle, an **amber chip**
-   ("3 new benchmarks", the sparkle icon, the `benchmark` colour) sits under the angle
-   line. Tapping it opens the catalog's new-benchmarks view (`?newSince=<watermark>`)
+   ("3 new benchmarks", the sparkle icon, the `benchmark` colour) takes the place of the
+   "Browse problems" line. Tapping it opens the catalog's new-benchmarks view (`?newSince=<watermark>`)
    and marks them seen, exactly as the catalog banner's "View" does. The count is the
    raw unseen count, as the boards drawer's dot uses (climbability needs the slab).
 2. **Resume session.** The same list the boards drawer shows (`useResumableSessions`),

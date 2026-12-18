@@ -1,7 +1,8 @@
 // The Home tab, at `/`: where the app opens once a board is added. Top to bottom:
 //
-// • the active board's card — its picture, angle and hold sets, an amber chip while it has
-//   unseen new benchmarks, and "Browse problems";
+// • the active board's card — its picture, angle and hold sets; the whole card opens the
+//   catalog, and while the board has unseen new benchmarks an amber chip takes the place
+//   of its "Browse problems" line;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
 // • the newest day of the user's logbook on this board.
@@ -11,11 +12,12 @@
 
 import { useEffect, useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, CheckCircle2, Sparkles } from 'lucide-react'
+import { CheckCircle2, ChevronRight, Sparkles } from 'lucide-react'
 import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
-import { holdSetContext } from '../board/holdSetMembership'
+import { filterableSetIds, holdSetContext } from '../board/holdSetMembership'
 import { BoardPicture } from '../boards/BoardPicture'
+import { setupSummary } from '../boards/boardDisplay'
 import {
   markSeen,
   refreshBenchmarkNews,
@@ -39,6 +41,9 @@ import { lastSessionDay } from './lastSessionDay'
 import { resumeRowText } from './resumeRowText'
 
 const NO_SESSIONS: Session[] = []
+
+/** The board picture's height on the card, the same for every board (a Mini's is wider). */
+const CARD_PICTURE_HEIGHT = 84
 
 const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
 
@@ -65,7 +70,10 @@ export function HomeScreen() {
 function BoardCard({ board }: { board: CatalogBoardDef }) {
   const navigate = useNavigate()
   const angle = getAngle(board)
-  const { active, visible } = holdSetContext(board.membershipResource, getActiveHoldSetsRaw(board.layoutId))
+  const { active, visible, membership } = holdSetContext(
+    board.membershipResource,
+    getActiveHoldSetsRaw(board.layoutId),
+  )
 
   // Best-effort fetch of this slab's benchmark news; offline it just shows no chip.
   useEffect(() => {
@@ -85,35 +93,46 @@ function BoardCard({ board }: { board: CatalogBoardDef }) {
     markSeen(board.layoutId, angle)
   }
 
-  const setCount = active.size
-  const details = [`${angle}°`, setCount > 0 && `${setCount} hold set${setCount === 1 ? '' : 's'}`]
-    .filter(Boolean)
-    .join(' · ')
+  const details = setupSummary(angle, active.size, filterableSetIds(membership).length)
   const newLabel = newCount === 1 ? '1 new benchmark' : `${newCount} new benchmarks`
+  const g = board.geometry
 
+  // The whole card opens the catalog: a full-size button sits under the content, and the
+  // chip sits above it so a tap on the chip opens the new benchmarks instead.
   return (
-    <section aria-label={board.name} className="flex gap-3.5 rounded-xl border p-3.5">
-      <BoardPicture board={board} visibleHoldSetIds={visible} className="w-24 shrink-0 self-center" />
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
-        <div className="flex min-w-0 flex-col items-start">
-          <h1 className="w-full truncate text-base font-semibold">{board.name}</h1>
-          <p className="text-sm text-muted-foreground">{details}</p>
-          {newCount > 0 && (
-            <button
-              type="button"
-              onClick={openNew}
-              aria-label={`View ${newLabel}`}
-              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-benchmark/15 py-1 pr-2.5 pl-2 text-sm font-semibold whitespace-nowrap text-amber-800 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-amber-300"
-            >
-              <Sparkles aria-hidden className="size-3.5 text-benchmark" />
-              {newLabel}
-            </button>
-          )}
-        </div>
-        <Button size="lg" className="w-full" onClick={() => void navigate(catalogNavTarget(board))}>
-          Browse problems <ArrowRight />
-        </Button>
+    <section aria-label={board.name} className="relative flex items-center gap-3 rounded-xl border py-3 pr-3.5 pl-3">
+      <button
+        type="button"
+        onClick={() => void navigate(catalogNavTarget(board))}
+        aria-label="Browse problems"
+        className="absolute inset-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      />
+      <BoardPicture
+        board={board}
+        visibleHoldSetIds={visible}
+        className="pointer-events-none shrink-0"
+        style={{ width: Math.round((CARD_PICTURE_HEIGHT * g.width) / g.height) }}
+      />
+      <div className="pointer-events-none flex min-w-0 flex-1 flex-col items-start">
+        <h1 className="w-full truncate text-base font-semibold">{board.name}</h1>
+        <p className="text-sm text-muted-foreground">{details}</p>
+        {newCount > 0 ? (
+          <button
+            type="button"
+            onClick={openNew}
+            aria-label={`View ${newLabel}`}
+            className="pointer-events-auto relative z-10 mt-2 inline-flex items-center gap-1.5 rounded-full bg-benchmark/15 py-1 pr-2.5 pl-2 text-sm font-semibold whitespace-nowrap text-amber-800 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-amber-300"
+          >
+            <Sparkles aria-hidden className="size-3.5 text-benchmark" />
+            {newLabel}
+          </button>
+        ) : (
+          <span aria-hidden className="mt-1.5 text-sm font-semibold text-primary">
+            Browse problems
+          </span>
+        )}
       </div>
+      <ChevronRight aria-hidden className="pointer-events-none size-4.5 shrink-0 text-muted-foreground" />
     </section>
   )
 }

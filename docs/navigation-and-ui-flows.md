@@ -147,11 +147,13 @@ logbook import) highlights none.
 **Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
 bottom, each section after the first hiding when it has nothing to show:
 
-- **The active board's card:** its picture (installed hold sets), full name,
-  `<angle>° · <n> hold sets`, and "Browse problems" (its catalog, via `catalogNavTarget`).
-  While the board has unseen new benchmarks at its angle (`unseenCount`, the raw count the
-  drawer's dot uses), an amber chip ("3 new benchmarks") opens the catalog's `?newSince` view
-  and marks them seen — what the catalog banner's "View" does.
+- **The active board's card:** its picture (installed hold sets, the same height on every
+  board), full name, the setup line the add page uses (`40° · all hold sets` or
+  `25° · 3 of 7 hold sets`, `setupSummary`), a "Browse problems" line and an arrow. The
+  whole card opens its catalog (via `catalogNavTarget`). While the board has unseen new
+  benchmarks at its angle (`unseenCount`, the raw count the drawer's dot uses), an amber
+  chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
+  catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
   active. Each row carries its members' avatars, fetched for the listed sessions in one batch
   (`sessions/sessionRosters.ts`). Up to three members it reads "Anna, Leo and you" over the

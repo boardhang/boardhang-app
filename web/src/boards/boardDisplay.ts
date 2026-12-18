@@ -1,4 +1,4 @@
-// Display strings for boards on the boards drawer and the add / edit pages. The
+// Display strings for boards on the boards drawer, the add / edit pages and Home. The
 // registry's full names are the source; these only shorten or summarise them.
 
 import type { CatalogBoardDef } from '../board/boards'
