@@ -1,9 +1,12 @@
 // The gym directory's data layer: look-ups by country, city and gym, and the links the
-// pages share. Pure functions over the generated copy of gym-data/gyms.json
-// (docs/gym-directory.md). Addresses come from the frozen slugs on each record, never from
-// the display names, so a rename or a corrected city does not move a page.
+// pages share. Pure functions over the gym list, which `getDirectory()` reads from the `gyms`
+// table through lib/gyms-source.ts (docs/gym-directory.md). Addresses come from the frozen
+// slugs on each record, never from the display names, so a rename or a corrected city does
+// not move a page.
 
+import { cache } from 'react'
 import raw from './gyms.generated.json'
+import { fetchGyms } from './gyms-source'
 import { APP_MAP_LIVE } from './gym-indexing'
 import { APP_URL, CONTACT_EMAIL } from './urls'
 
@@ -136,6 +139,12 @@ export function createDirectory(all: Gym[]): GymDirectory {
   }
 }
 
+/** The directory over every gym in the table, read once per render: React's `cache()` shares
+ *  one read between a page and its metadata, and the fetch beneath it is cached for a day
+ *  (lib/gyms-source.ts). Throws when the read fails, so a page never renders from a bad one. */
+export const getDirectory = cache(async (): Promise<GymDirectory> => createDirectory(await fetchGyms()))
+
+// The committed copy of the list, which the pages read until they move to `getDirectory()`.
 export const directory = createDirectory(raw as Gym[])
 
 /** Whether we can say which board the gym has: a climber reported it, or it is confirmed. */
