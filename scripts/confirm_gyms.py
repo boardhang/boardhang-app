@@ -5,11 +5,9 @@ Confirm many gyms at once from a filled-in sheet (docs/gym-directory.md).
     python3 scripts/confirm_gyms.py SHEET.csv            # show what would change
     python3 scripts/confirm_gyms.py SHEET.csv --apply    # write the Supabase `gyms` table
 
-The table is the master of a gym's state and boards (scripts/sync_gyms.py says who owns what),
-so this writes there and never to gym-data/gyms.json. Each row marked yes is what
-`gym_admin.py add-board` does for one board of one gym. After --apply,
-`scripts/sync_gyms.py pull --apply` copies the result into the file and
-scripts/publish_gym_data.py carries it to the site.
+The `gyms` table is the only place gym data lives, so this writes there. Each row marked yes
+is what `gym_admin.py add-board` does for one board of one gym. The site reads the table and
+shows the result after its next daily refresh: nothing else needs running.
 
 THE SHEET
 ---------

@@ -1,11 +1,12 @@
 """Shared helpers for the gym directory scripts: the record shape, slug making, id minting,
-validation, the canonical one-gym-per-line writer, and the escaping every script prints a
-gym's name, city or a climber's note through (`safe`, `label`).
+validation, the board table, the one-record-per-line writer of its copies, and the escaping
+every script prints a gym's name, city or a climber's note through (`safe`, `label`).
 
-`gym-data/gyms.json` is the canonical list (docs/gym-directory.md). It follows the catalog's
-rules (docs/catalog-data-pipeline.md): git is canonical, we own identity, nothing is deleted.
-`id`, `slug`, `citySlug` and `countrySlug` are frozen once committed: a rename or a corrected
-city changes the text on a page, never its address.
+The Supabase `gyms` table is the only place gym data lives (docs/gym-directory.md). We own
+identity and nothing is deleted: `id`, `slug`, `city_slug` and `country_slug` are frozen once
+a gym is in the table, which refuses a change to them and refuses a delete. A rename or a
+corrected city changes the text on a page, never its address. `validate` is the check a script
+runs on a gym it is about to write (`gym_admin.py add-gym`).
 """
 import collections
 import json
@@ -14,15 +15,15 @@ import re
 import unicodedata
 
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-GYMS_PATH = os.path.join(REPO_ROOT, "gym-data", "gyms.json")
 
-# The decimals a `lat` or `lng` may have: about a centimetre on the ground. The hosted database
-# prints a number with 15 significant digits (its `extra_float_digits` is 0), so a longer one
-# reads back changed and sync_gyms.py would list the gym as to update on every push.
+# The decimals a `lat` or `lng` a script writes may have: about a centimetre on the ground. The
+# table does not hold a pin to it (one typed in the table editor may have more); the scripts
+# that write pins do, so the nightly export of the table, which rounds to this, stays stable.
 COORD_DECIMALS = 7
 
-# Key order of every record in gyms.json. `boards` is the list of every board the gym has,
-# empty for a gym with none.
+# Key order of a gym record as `validate` checks it: the `gyms` table's columns, with the slugs
+# in camel case and each board as `BOARD_ENTRY_KEYS`. `boards` is the list of every board the
+# gym has, empty for a gym with none.
 GYM_KEYS = ("id", "slug", "countrySlug", "citySlug", "name", "country", "city", "lat", "lng",
             "address", "website", "instagram", "led", "state", "boards")
 # Key order of every entry of `boards`: one board at one angle. The same board type at two
@@ -46,8 +47,9 @@ BOARD_STATES = (REPORTED, CONFIRMED)
 # The boards the app has, by layout id, as web/src/board/boards.ts has them: the name, the
 # angles with a catalog, and the hold sets a climber can switch on and off, as (id, name) in
 # id order. A set that owns no grid hold (Screw-on Feet) is not a choice in the app and is
-# left out. web/src/gyms/gymData.test.ts compares this table with that registry through
-# gym-data/boards.generated.json, so a slip here cannot ship.
+# left out. scripts/publish_board_table.py writes this table's committed copies
+# (gym-data/boards.generated.json and site/lib/boards.generated.json); its test fails when a
+# copy is stale.
 Board = collections.namedtuple("Board", "layout_id name angles hold_sets")
 
 BOARDS = {b.layout_id: b for b in (
@@ -119,7 +121,7 @@ def safe(text):
 
 
 def label(gym):
-    """A gym in a line of output, from a file record or a table row: `gym-0042 (Name)`."""
+    """A gym in a line of output, from a record or a table row: `gym-0042 (Name)`."""
     return f"{safe(str(gym.get('id', '<no id>')))} ({safe(str(gym.get('name', '<no name>')))})"
 
 
@@ -168,8 +170,8 @@ def known_hold_sets(layout_id, ids):
     return own if own or not ids else None
 
 
-# The keys of one board in a `gyms` row's `boards`. The file's entry has the same four in camel
-# case plus `boardName`, which the table does not store.
+# The keys of one board in a `gyms` row's `boards`. A record's entry (`BOARD_ENTRY_KEYS`) has
+# the same four in camel case plus `boardName`, which the table does not store.
 ROW_BOARD_KEYS = ("layout_id", "angle", "hold_sets", "state")
 
 
@@ -203,7 +205,7 @@ def hold_set_names(layout_id, ids):
 
 def board_order(layout_id, angle):
     """The sort key of a board in a gym's list: layout id rising, then angle falling. The one
-    order of the list, in the file and in the table, so two equal lists are the same text."""
+    order of the list in the table, so two equal lists are the same text."""
     return (layout_id, -angle)
 
 
@@ -243,7 +245,8 @@ def parse_setup(board, angle):
 
 
 def boards_table():
-    """The board table as plain records, for gym-data/boards.generated.json."""
+    """The board table as plain records, for gym-data/boards.generated.json (written by
+    scripts/publish_board_table.py)."""
     return [{"layoutId": b.layout_id, "name": b.name, "angles": list(b.angles),
              "holdSets": [{"id": i, "name": n} for i, n in b.hold_sets]} for b in BOARDS.values()]
 
@@ -405,7 +408,10 @@ def boards_errors(state, boards):
 
 
 def validate(gyms):
-    """Every problem in the list as a sentence naming the gym. Empty means valid."""
+    """Every problem in these gym records as a sentence naming the gym, the duplicate ids and
+    address paths among them included. Empty means valid. A script checks a gym with it before
+    writing it. The table checks the same rules itself, except the decimals of a pin
+    (COORD_DECIMALS), which only the scripts hold to."""
     errors = []
     seen_ids, seen_paths = set(), {}
     for g in gyms:
@@ -466,26 +472,6 @@ def validate(gyms):
     return errors
 
 
-class InvalidGyms(ValueError):
-    def __init__(self, errors):
-        super().__init__("gym list is not valid:\n  " + "\n  ".join(errors))
-        self.errors = errors
-
-
-def render_gyms(gyms):
-    """The canonical text of the list: sorted by id, keys in GYM_KEYS order and each board's in
-    BOARD_ENTRY_KEYS order, one gym per line. The boards stay in the order given: validation
-    refuses a list that is not in its one order, so nothing here needs to sort it.
-    Raises InvalidGyms instead of rendering a list that does not validate."""
-    errors = validate(gyms)
-    if errors:
-        raise InvalidGyms(errors)
-    ordered = sorted(({**{k: g[k] for k in GYM_KEYS},
-                       "boards": [{k: b[k] for k in BOARD_ENTRY_KEYS} for b in g["boards"]]}
-                      for g in gyms), key=id_number)
-    return render_lines(ordered)
-
-
 def render_lines(records):
     """A JSON array with one record per line. Byte-identical for equal input."""
     lines = ["["]
@@ -506,15 +492,3 @@ def write_text_atomic(path, text):
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
-
-
-def write_gyms(path, gyms):
-    """Validate, then write the list in canonical form. Nothing is written when it is invalid."""
-    text = render_gyms(gyms)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    write_text_atomic(path, text)
-
-
-def load_gyms(path=GYMS_PATH):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)

@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-The owner's tool for gym states, boards, climbers' reports and flags (the Supabase tables
-`gyms`, `gym_reports`, `gym_flags` and `gym_report_settings`).
+The owner's tool for gyms, their states and boards, climbers' reports and flags (the Supabase
+tables `gyms`, `gym_reports`, `gym_flags` and `gym_report_settings`).
 
   Look
     python3 scripts/gym_admin.py flags                    # open flags, grouped by gym
     python3 scripts/gym_admin.py reports [--limit N]      # recent reports, and today's use of the limits
+
+  Add a gym
+    python3 scripts/gym_admin.py add-gym --name NAME --country COUNTRY --city CITY --lat LAT --lng LNG
+                                         [--address TEXT] [--website URL] [--instagram HANDLE] [--led yes|no]
+                                                          # a new gym, unconfirmed, with no board
 
   Change one gym (GYM is an id such as gym-0042)
     python3 scripts/gym_admin.py add-board GYM --board 2024 --angle 40 [--hold-sets 5,6,7]
@@ -42,6 +47,18 @@ confirmed. --board takes 2016, Masters 2017, Masters 2019, 2024, Mini 2020 or Mi
 
 WHAT EACH CHANGE DOES
 ---------------------
+  add-gym       Adds a gym to the table, unconfirmed and with no board. Its id is the one after
+                the highest the table holds, closed gyms included, so no id is ever used twice.
+                Its address on the site, /gyms/COUNTRY/CITY/NAME, is made from the country,
+                the city and the name as they are typed, and is frozen from then on: a second
+                gym with that address in the same city gets -2, -3 and so on. The dry run
+                shows the id and the address, and says when the gym is the first in its city
+                or country, which is how a misspelt place shows. Refused, before anything is
+                read, for a blank name, country or city, a pin out of range, at 0, 0 or with
+                more than seven decimals, a website that is not an http:// or https:// address,
+                and an Instagram handle that is not the bare account name in lower case.
+                Once it is in, correct the name, place, pin, address, website or handle in
+                the Supabase table editor; give it a board with add-board.
   add-board     Adds a confirmed board to the gym. When the gym already lists that board at
                 that angle, it confirms that one instead. --hold-sets takes the board's
                 hold-set ids, or `unknown`. Left out, a listed board keeps its hold sets and a
@@ -81,9 +98,8 @@ Running it prints the commands above that replace it and changes nothing.
 TIME is a date or a date and time, read as UTC unless it carries an offset
 (2026-12-14, 2026-12-14T09:30, 2026-12-14T10:30+01:00), or a span back from now (90m, 3h, 2d).
 
-The table is the master of state and boards (scripts/sync_gyms.py says who owns what). After a
-change here, `python3 scripts/sync_gyms.py pull --apply` copies it into gym-data/gyms.json and
-scripts/publish_gym_data.py carries it to the site.
+The `gyms` table is the only place gym data lives (docs/gym-directory.md). The site reads it
+and refreshes once a day, so nothing else needs running after a change here.
 
 A change to a gym writes the gym's whole list of boards, and only if the gym is still as this
 script read it: every write to a gym changes its `updated_at`, a climber's report included, and
@@ -124,8 +140,7 @@ ADDITION_PREFIX = "This gym also has this board."
 # Longer than gym_cli.WHY_SERVICE_KEY: this tool reads the logs and the switch as well.
 WHY_SERVICE_KEY = ("closed gyms, the report and flag logs and the pause switch are visible only to the "
                    "service-role key, so the dry run needs it too")
-NEXT = ("Next: python3 scripts/sync_gyms.py pull --apply, then scripts/publish_gym_data.py, to bring the "
-        "file and the site in line.")
+NEXT = "The site reads the gyms table and shows this after its next daily refresh: nothing else to run."
 RETIRED_SET = (
     "`set` is retired: nothing was read and nothing was written.\n"
     "A gym lists every board it has, so \"set the gym's board\" no longer says what happens to the others. Use:\n"
@@ -293,8 +308,7 @@ def check_gym_id(gym_id):
 def read_gym(base_url, key, gym_id):
     rows = rest.table_rows(base_url, key, GYMS, columns=GYM_COLUMNS, filters=[("id", "eq", gym_id)])
     if not rows:
-        sys.exit(f"No gym {gym_id} in the gyms table. Gyms are added in gym-data/gyms.json and pushed "
-                 f"(scripts/sync_gyms.py push).")
+        sys.exit(f"No gym {gym_id} in the gyms table. A new gym is added with `gym_admin.py add-gym`.")
     return rows[0]
 
 
@@ -383,8 +397,8 @@ def switch_line(settings):
 def as_read(row):
     """Filters that hold only while the gym is as `row` was read: its id, and `updated_at`
     exactly as it came back. The table changes `updated_at` on every write to the row, a
-    climber's report and a push included, so an update behind these cannot land on a gym
-    anyone changed in between. An equality, not "no later than": the value is the start of
+    climber's report and a table-editor edit included, so an update behind these cannot land
+    on a gym anyone changed in between. An equality, not "no later than": the value is the start of
     the writing transaction, which is not always later than the one before."""
     return [("id", "eq", row["id"]), ("updated_at", "eq", row["updated_at"])]
 
@@ -567,6 +581,96 @@ def write_one(args, base_url, key, row, after, dry, done, closed=False):
         sys.exit("\n" + changed_underneath(row))
     print(f"\nDone: {done}")
     flags_reminder(base_url, key, gym_id)
+    print(NEXT)
+
+
+# ── add-gym ───────────────────────────────────────────────────────────────────────────
+
+# The id a new gym is checked under before the table is read: any id of the right form does.
+STAND_IN_ID = "gym-0000"
+LED = {"yes": True, "no": False}
+
+
+def parse_coordinate(text, which):
+    """--lat or --lng as a number. ValueError when it is not one. Range, (0, 0) and the
+    number of decimals are `lib.validate`'s to check."""
+    try:
+        return float(str(text).strip())
+    except ValueError:
+        raise ValueError(f"{which} {text!r} is not a number (use a full stop for the decimals)") from None
+
+
+def gym_record(args, lat, lng, gym_id, taken):
+    """The new gym as a `gym_lib` record, the shape `lib.validate` checks: unconfirmed, no
+    board, its slugs made from the country, city and name as typed. `taken` holds the gym slugs
+    already used in that city, so a second gym of one name there gets -2, -3 and so on."""
+    text = lambda value: None if value is None else value.strip()  # noqa: E731
+    record = lib.new_gym(gym_id, text(args.name), lat, lng, text(args.country), text(args.city))
+    record.update(address=text(args.address), website=text(args.website), instagram=text(args.instagram),
+                  led=LED.get(args.led))
+    record["countrySlug"], record["citySlug"] = lib.slugify(record["country"]), lib.slugify(record["city"])
+    record["slug"] = lib.gym_slug(record["name"], gym_id, taken)
+    return record
+
+
+def record_errors(record):
+    """What `lib.validate` finds wrong with the one record, without the gym's name in front."""
+    who = lib.label(record)
+    return [e[len(who) + 2:] if e.startswith(who + ": ") else e for e in lib.validate([record])]
+
+
+def as_new_row(record):
+    """The record as the `gyms` row to insert; `updated_at` is the table's to set."""
+    return {"id": record["id"], "slug": record["slug"], "country_slug": record["countrySlug"],
+            "city_slug": record["citySlug"], **{k: record[k] for k in (
+                "name", "country", "city", "lat", "lng", "address", "website", "instagram", "led")},
+            "state": lib.UNCONFIRMED, "boards": []}
+
+
+def cmd_add_gym(args):
+    try:
+        lat, lng = parse_coordinate(args.lat, "lat"), parse_coordinate(args.lng, "lng")
+    except ValueError as err:
+        sys.exit(f"REFUSING: {err}. Nothing read, nothing written.")
+    # Every value is checked before anything is read: the id and the slug's suffix, which only
+    # the table can give, cannot make a good record bad.
+    errors = record_errors(gym_record(args, lat, lng, STAND_IN_ID, set()))
+    if errors:
+        sys.exit("REFUSING: " + "; ".join(errors) + ". Nothing read, nothing written.")
+
+    base_url, key = credentials()
+    # Every gym, closed ones included (only the service-role key sees them): ids are never
+    # used twice, and a closed gym's address is still taken.
+    rows = rest.table_rows(base_url, key, GYMS, columns=("id", "slug", "country_slug", "city_slug"))
+    gym_id = lib.next_id(rows)
+    plain = gym_record(args, lat, lng, gym_id, set())
+    place = (plain["countrySlug"], plain["citySlug"])
+    taken = {r["slug"] for r in rows if (r["country_slug"], r["city_slug"]) == place}
+    record = gym_record(args, lat, lng, gym_id, taken)
+    errors = record_errors(record)
+    if errors:
+        sys.exit("REFUSING: " + "; ".join(errors) + ". Nothing written.")
+
+    banner(args.apply, "writing to the gyms table")
+    print(f"add-gym  {safe(gym_id)} ({safe(record['name'])}, {safe(record['city'])}, {safe(record['country'])}): "
+          f"{safe(lib.address_path(record))}")
+    print(f"    pin {record['lat']}, {record['lng']}; address {safe(record['address']) or 'none'}; "
+          f"website {safe(record['website']) or 'none'}; instagram {safe(record['instagram']) or 'none'}; "
+          f"LED {'not known' if record['led'] is None else 'yes' if record['led'] else 'no'}")
+    print("    unconfirmed, no board")
+    if record["slug"] != plain["slug"]:
+        print(f"    {safe(lib.address_path(plain))} is another gym's, so this one gets {safe(record['slug'])}")
+    if not any(r["country_slug"] == place[0] for r in rows):
+        print(f"    the first gym in the country {safe(place[0])}: check its spelling against the gyms listed")
+    elif not any((r["country_slug"], r["city_slug"]) == place for r in rows):
+        print(f"    the first gym in the city {safe(place[0])}/{safe(place[1])}: check its spelling against "
+              f"the gyms listed")
+    if not args.apply:
+        print("\nDry run: 1 gym would be added.")
+        return
+    rest.sb_insert(base_url, key, GYMS, [as_new_row(record)])
+    print(f"\nDone: {safe(gym_id)} added, unconfirmed. Give it a board with "
+          f"`add-board {safe(gym_id)} --board B --angle A`.")
     print(NEXT)
 
 
@@ -1045,6 +1149,16 @@ def build_parser():
     p.add_argument("--limit", type=int, default=DEFAULT_RECENT, metavar="N",
                    help=f"how many recent reports to list (default {DEFAULT_RECENT})")
 
+    p = command("add-gym", cmd_add_gym, "add a gym to the table, unconfirmed and with no board")
+    p.add_argument("--name", required=True, help="the gym's name, as the site shows it")
+    p.add_argument("--country", required=True, help="the country, in English: Sweden, United States")
+    p.add_argument("--city", required=True, help="the city or town, as the gyms near it have it")
+    p.add_argument("--lat", required=True, metavar="LAT", help="latitude, at most 7 decimals: 59.3105432")
+    p.add_argument("--lng", required=True, metavar="LNG", help="longitude, at most 7 decimals: 18.1638812")
+    p.add_argument("--address", metavar="TEXT", help="the street address (default: none)")
+    p.add_argument("--website", metavar="URL", help="the gym's own site, http:// or https:// (default: none)")
+    p.add_argument("--instagram", metavar="HANDLE", help="the account name in lower case, no @ (default: none)")
+    p.add_argument("--led", choices=sorted(LED), help="whether the board has LED lights (default: not known)")
     p = board(gym(command("add-board", cmd_add_board, "add a confirmed board to a gym, or confirm a listed one")),
               True, "the board")
     p.add_argument("--hold-sets", metavar="IDS", help="the board's hold-set ids, 5,6,7, or `unknown` "

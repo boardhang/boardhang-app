@@ -4,7 +4,6 @@ pages are given as text, and where the cache is used the page fetch is replaced.
 
     python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 """
-import json
 import os
 import sys
 import tempfile
@@ -15,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import find_gym_addresses as addresses  # noqa: E402
 import find_gym_instagram as find  # noqa: E402
 import gym_lib as lib  # noqa: E402
+from catalog_fakes import GYMS_COLUMNS, ClampingServer  # noqa: E402
 
 
 def gym(name="Blocschmiede", website="https://www.blocschmiede.example/", gym_id="gym-0001",
@@ -22,11 +22,6 @@ def gym(name="Blocschmiede", website="https://www.blocschmiede.example/", gym_id
     g = lib.new_gym(gym_id, name, 49.0, 8.4, country, city)
     g.update(website=website, instagram=instagram)
     return g
-
-
-def read(path):
-    with open(path, encoding="utf-8") as f:
-        return f.read()
 
 
 def link(handle_url, text="Instagram"):
@@ -283,40 +278,85 @@ class CacheReadsFailedPagesAgain(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
 
 
-class Run(unittest.TestCase):
-    def test_find_writes_one_row_per_gym_with_a_website_and_takes_nothing(self):
-        with tempfile.TemporaryDirectory() as folder:
-            gyms_path = os.path.join(folder, "gyms.json")
-            gyms = [gym(gym_id="gym-0001"), gym("Granite Climbing", "https://granite.example/", "gym-0002"),
-                    gym("No Site", None, "gym-0003")]
-            lib.write_gyms(gyms_path, lib.assign_slugs(gyms))
-            before = read(gyms_path)
-            site = {HOME: (HOME, FOOTER),
-                    "https://granite.example/": ("https://granite.example/", link("https://instagram.com/moonclimbing"))}
-            sheet = os.path.join(folder, "sheet.csv")
-            with mock.patch.object(addresses, "fetch_page", side_effect=lambda url: site.get(url, ("", ""))):
-                find.run(gyms_path, os.path.join(folder, "cache"), sheet, log=lambda *_: None)
-            rows = addresses.read_sheet(sheet)
-            self.assertEqual([(r["id"], r["import"], r["handle"]) for r in rows],
-                             [("gym-0001", "yes", "blocschmiede"), ("gym-0002", "", "moonclimbing")])
-            self.assertEqual(read(gyms_path), before)
-
-    def test_the_address_runs_cache_is_refused(self):
-        with tempfile.TemporaryDirectory() as folder:
-            open(os.path.join(folder, "photon.json"), "w").close()
-            with self.assertRaises(SystemExit) as stop:
-                find.run(os.path.join(folder, "gyms.json"), folder, os.path.join(folder, "s.csv"), log=lambda *_: None)
-            self.assertIn("folder of its own", str(stop.exception))
+BASE = "https://x.supabase.co"
+STAMP = "2026-12-01T10:00:00.123456+00:00"
 
 
-class Take(unittest.TestCase):
+def row(n, name=None, website=None, instagram=None, **over):
+    """A `gyms` row as the service-role key reads it."""
+    return {"id": lib.format_id(n), "slug": f"gym-{n}", "country_slug": "germany", "city_slug": "karlsruhe",
+            "name": name or f"Gym {n}", "country": "Germany", "city": "Karlsruhe", "lat": 49.0, "lng": 8.4,
+            "address": None, "website": website, "instagram": instagram, "led": None,
+            "state": lib.UNCONFIRMED, "boards": [], "updated_at": STAMP, **over}
+
+
+def server(rows):
+    """A project whose `gyms` table has its real columns and a stamped `updated_at`."""
+    return ClampingServer([], tables={"gyms": rows}, stamped=("gyms",), columns={"gyms": GYMS_COLUMNS})
+
+
+class TableCase(unittest.TestCase):
+    """Every request goes to a fake: nothing here can reach a real project."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.gyms_path = os.path.join(self.dir.name, "gyms.json")
-        gyms = [gym(gym_id="gym-0001"), gym("Granite Climbing", "https://granite.example/", "gym-0002",
-                                            instagram="granite_climbing")]
-        lib.write_gyms(self.gyms_path, lib.assign_slugs(gyms))
+        env = mock.patch.dict(os.environ, {"SUPABASE_URL": "", "SUPABASE_SERVICE_ROLE_KEY": "",
+                                           "SUPABASE_ANON_KEY": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def serve(self, fake, before_patch=None):
+        """Route the script's requests to `fake`; `before_patch` runs just before a write lands."""
+        def answer(req, timeout=None):
+            if before_patch and req.get_method() == "PATCH":
+                before_patch()
+            return fake(req, timeout)
+        patcher = mock.patch.object(addresses.rest, "urlopen", answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+
+class Run(TableCase):
+    def test_find_writes_one_row_per_gym_with_a_website_and_writes_nothing_to_the_table(self):
+        fake = self.serve(server([row(1, "Blocschmiede", HOME), row(2, "Granite Climbing", "https://granite.example/"),
+                                  row(3, "No Site")]))
+        site = {HOME: (HOME, FOOTER),
+                "https://granite.example/": ("https://granite.example/", link("https://instagram.com/moonclimbing"))}
+        sheet = os.path.join(self.dir.name, "sheet.csv")
+        with mock.patch.object(addresses, "fetch_page", side_effect=lambda url: site.get(url, ("", ""))):
+            find.run(BASE, "service", os.path.join(self.dir.name, "cache"), sheet, log=lambda *_: None)
+        rows = addresses.read_sheet(sheet)
+        self.assertEqual([(r["id"], r["import"], r["handle"]) for r in rows],
+                         [("gym-0001", "yes", "blocschmiede"), ("gym-0002", "", "moonclimbing")])
+        self.assertEqual(fake.writes, [])
+
+    def test_find_reads_past_the_1000_row_clamp(self):
+        rows = [row(n) for n in range(1, 1201)]
+        rows[1149] = row(1150, "Blocschmiede", HOME)  # the one gym with a website, past the first answer
+        fake = self.serve(server(rows))
+        sheet = os.path.join(self.dir.name, "sheet.csv")
+        with mock.patch.object(addresses, "fetch_page", side_effect=lambda url: (HOME, FOOTER)):
+            out = find.run(BASE, "service", os.path.join(self.dir.name, "cache"), sheet, log=lambda *_: None)
+        self.assertEqual([(r["id"], r["handle"]) for r in out], [("gym-1150", "blocschmiede")])
+        self.assertGreater(len(fake.gets()), 1)  # paged
+
+    def test_the_address_runs_cache_is_refused_before_the_table_is_read(self):
+        fake = self.serve(server([row(1)]))
+        open(os.path.join(self.dir.name, "photon.json"), "w").close()
+        with self.assertRaises(SystemExit) as stop:
+            find.run(BASE, "service", self.dir.name, os.path.join(self.dir.name, "s.csv"), log=lambda *_: None)
+        self.assertIn("folder of its own", str(stop.exception))
+        self.assertEqual(fake.requests, [])
+
+
+class Take(TableCase):
+    def setUp(self):
+        super().setUp()
+        self.server = self.serve(server([row(1, "Blocschmiede", HOME),
+                                         row(2, "Granite Climbing", "https://granite.example/",
+                                             instagram="granite_climbing")]))
 
     def sheet(self, *rows):
         """A sheet as `find` writes it, from (id, yes or "", handle) rows."""
@@ -326,58 +366,76 @@ class Take(unittest.TestCase):
                                 for gid, mark, handle in rows])
         return path
 
-    def text(self):
-        with open(self.gyms_path, encoding="utf-8") as f:
-            return f.read()
-
-    def gyms(self):
-        return {g["id"]: g for g in json.loads(self.text())}
-
     def quiet(self, sheet, apply=False):
-        return find.take(sheet, self.gyms_path, apply=apply, log=lambda *_: None)
+        return find.take(sheet, BASE, "service", apply=apply, log=lambda *_: None)
+
+    def handle(self, n):
+        return self.server.row(lib.format_id(n), "gyms")["instagram"]
 
     def test_a_dry_run_writes_nothing(self):
-        before = self.text()
         self.assertEqual(self.quiet(self.sheet(("gym-0001", "yes", "blocschmiede"))),
                          {"gym-0001": {"instagram": "blocschmiede"}})
-        self.assertEqual(self.text(), before)
+        self.assertTrue(self.server.gets())
+        self.assertEqual(self.server.writes, [])
 
-    def test_apply_writes_the_yes_rows_and_only_those(self):
+    def test_apply_writes_the_yes_rows_with_the_updated_at_read_and_only_those(self):
         sheet = self.sheet(("gym-0001", "yes", "blocschmiede"), ("gym-0002", "", "somebody_else"))
         self.quiet(sheet, apply=True)
-        gyms = self.gyms()
-        self.assertEqual(gyms["gym-0001"]["instagram"], "blocschmiede")
-        self.assertEqual(gyms["gym-0002"]["instagram"], "granite_climbing")
+        ((method, url, body),) = self.server.writes
+        self.assertEqual((method, body), ("PATCH", {"instagram": "blocschmiede"}))
+        self.assertIn("id=eq.gym-0001", url)
+        self.assertIn("updated_at=eq." + addresses.rest.quote(STAMP, safe=""), url)
+        self.assertEqual(self.handle(1), "blocschmiede")
+        self.assertEqual(self.handle(2), "granite_climbing")
 
     def test_the_same_handle_again_changes_nothing(self):
-        self.assertEqual(self.quiet(self.sheet(("gym-0002", "yes", "granite_climbing"))), {})
+        self.assertEqual(self.quiet(self.sheet(("gym-0002", "yes", "granite_climbing")), apply=True), {})
+        self.assertEqual(self.server.writes, [])
 
     def test_a_handle_set_by_hand_is_never_overwritten(self):
-        before = self.text()
         sheet = self.sheet(("gym-0001", "yes", "blocschmiede"), ("gym-0002", "yes", "moonclimbing"))
         with self.assertRaises(SystemExit) as stop:
             self.quiet(sheet, apply=True)
         self.assertIn("already has another handle", str(stop.exception))
-        self.assertEqual(self.text(), before)
+        self.assertEqual(self.server.writes, [])
+
+    def test_a_gym_that_changed_underneath_is_named_and_the_load_stops(self):
+        self.serve(self.server, before_patch=lambda: self.server.change_row("gym-0001", "gyms", instagram="bloc_ka"))
+        with self.assertRaises(SystemExit) as stop:
+            self.quiet(self.sheet(("gym-0001", "yes", "blocschmiede")), apply=True)
+        self.assertIn("gym-0001", str(stop.exception))
+        self.assertIn("changed while this ran", str(stop.exception))
+        self.assertEqual(self.handle(1), "bloc_ka")
+
+    def test_a_gym_that_changed_but_already_holds_the_handle_counts_as_written(self):
+        self.serve(self.server, before_patch=lambda: self.server.change_row("gym-0001", "gyms", name="Bloc",
+                                                                            instagram="blocschmiede"))
+        self.assertEqual(self.quiet(self.sheet(("gym-0001", "yes", "blocschmiede")), apply=True),
+                         {"gym-0001": {"instagram": "blocschmiede"}})
+        self.assertEqual(self.handle(1), "blocschmiede")
+
+    def test_take_reads_past_the_1000_row_clamp(self):
+        fake = self.serve(server([row(n) for n in range(1, 1201)]))
+        self.assertEqual(self.quiet(self.sheet(("gym-1150", "yes", "gym_1150")), apply=True),
+                         {"gym-1150": {"instagram": "gym_1150"}})
+        self.assertEqual(fake.row("gym-1150", "gyms")["instagram"], "gym_1150")
 
     def test_bad_rows_stop_the_whole_load(self):
-        before = self.text()
-        for row, why in ((("gym-9999", "yes", "blocschmiede"), "no such gym"),
-                         (("gym-0001", "yes", ""), "no handle"),
-                         (("gym-0001", "yes", "@blocschmiede"), "not a plain handle"),
-                         (("gym-0001", "yes", "BlocSchmiede"), "not a plain handle"),
-                         (("gym-0001", "yes", "bloc.schmiede."), "not a plain handle"),
-                         (("gym-0001", "yes", "https://instagram.com/blocschmiede"), "not a plain handle")):
+        for sheet_row, why in ((("gym-9999", "yes", "blocschmiede"), "no such gym"),
+                               (("gym-0001", "yes", ""), "no handle"),
+                               (("gym-0001", "yes", "@blocschmiede"), "not a plain handle"),
+                               (("gym-0001", "yes", "BlocSchmiede"), "not a plain handle"),
+                               (("gym-0001", "yes", "bloc.schmiede."), "not a plain handle"),
+                               (("gym-0001", "yes", "https://instagram.com/blocschmiede"), "not a plain handle")):
             with self.assertRaises(SystemExit) as stop:
-                self.quiet(self.sheet(row), apply=True)
+                self.quiet(self.sheet(sheet_row), apply=True)
             self.assertIn(why, str(stop.exception))
         with self.assertRaises(SystemExit) as stop:
             self.quiet(self.sheet(("gym-0001", "yes", "blocschmiede"), ("gym-0001", "yes", "blocschmiede")), apply=True)
         self.assertIn("two rows", str(stop.exception))
-        self.assertEqual(self.text(), before)
+        self.assertEqual(self.server.writes, [])
 
     def test_r8_the_address_sheet_is_not_taken_as_it_is(self):
-        before = self.text()
         path = os.path.join(self.dir.name, "address-review.csv")
         addresses.write_sheet(path, [{**{key: "" for key, _ in addresses.SHEET_COLUMNS}, "id": "gym-0001",
                                       "import": "yes", "instagram": "blocschmiede", "name": "x", "city": "x",
@@ -385,7 +443,7 @@ class Take(unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             self.quiet(path, apply=True)
         self.assertIn("no handle", str(stop.exception))
-        self.assertEqual(self.text(), before)
+        self.assertEqual(self.server.writes, [])
 
 
 if __name__ == "__main__":

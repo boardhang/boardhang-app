@@ -1,18 +1,17 @@
-"""Unit tests for scripts/gym_lib.py and the one-off scripts/import_gyms.py (no network).
+"""Unit tests for scripts/gym_lib.py (no network), and the check that no script reads or
+writes a gym list file: the `gyms` table is the only place gym data lives.
 
 Run:  python3 scripts/tests/test_gym_lib.py
 """
 import importlib.util
 import json
-import os
 import pathlib
 import re
 import sys
-import tempfile
 import unittest
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(_SCRIPTS))  # import_gyms imports gym_lib as a sibling
+sys.path.insert(0, str(_SCRIPTS))
 
 
 def _load(name):
@@ -22,8 +21,7 @@ def _load(name):
     return module
 
 
-imp = _load("import_gyms")
-lib = imp.lib  # the one gym_lib the script itself imported
+lib = _load("gym_lib")
 
 
 def gym(n=1, **over):
@@ -50,14 +48,6 @@ def reported(n=1, boards=None, **entry):
                boards=[board(**{"state": lib.REPORTED, **entry})] if boards is None else boards)
 
 
-def entry(name="Klätterhallen", lat=59.3, lng=18.0, commercial=True):
-    return {"Name": name, "Latitude": lat, "Longitude": lng, "IsCommercial": commercial, "IsLed": True}
-
-
-def photon(city="Stockholm", country="Sweden", **props):
-    return {"features": [{"properties": {"city": city, "country": country, **props}}]}
-
-
 class SlugTests(unittest.TestCase):
     def test_accented_names_give_ascii_slugs(self):
         self.assertEqual(lib.slugify("Östersunds Klättercenter"), "ostersunds-klattercenter")
@@ -71,17 +61,13 @@ class SlugTests(unittest.TestCase):
         self.assertEqual(lib.gym_slug("闷头家的月亮板", "gym-0042", set()), "gym-0042")
         self.assertEqual(lib.gym_slug("ΟΑΛΠ", "gym-0007", set()), "gym-0007")
 
-    def test_place_without_latin_letters_gives_an_empty_slug_and_stops_the_write(self):
+    def test_place_without_latin_letters_gives_an_empty_slug_that_validation_refuses(self):
         g = lib.new_gym("gym-0001", "Climb Lab", 55.75, 37.61, "Россия", "Москва")
         lib.assign_slugs([g])
         self.assertEqual((g["countrySlug"], g["citySlug"]), ("", ""))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "gyms.json")
-            with self.assertRaises(lib.InvalidGyms) as ctx:
-                lib.write_gyms(path, [g])
-            self.assertFalse(os.path.exists(path))
-        self.assertIn("gym-0001 (Climb Lab)", str(ctx.exception))
-        self.assertIn("citySlug", str(ctx.exception))
+        errors = "\n".join(lib.validate([g]))
+        self.assertIn("gym-0001 (Climb Lab)", errors)
+        self.assertIn("citySlug", errors)
 
     def test_same_name_in_one_city_gets_distinct_slugs_first_keeps_plain(self):
         a = lib.new_gym("gym-0001", "Vertical World", 47.6, -122.3, "United States", "Seattle")
@@ -444,147 +430,38 @@ class MigrationBoardTests(unittest.TestCase):
             self.assertIn(said, str(caught.exception))
 
 
-class WriterTests(unittest.TestCase):
-    def test_output_is_sorted_one_per_line_and_byte_identical_twice(self):
-        gyms = [gym(3), confirmed(1), gym(2, name="Östersunds Klättercenter")]
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "gym-data", "gyms.json")
-            lib.write_gyms(path, gyms)
-            first = pathlib.Path(path).read_bytes()
-            lib.write_gyms(path, lib.load_gyms(path))
-            self.assertEqual(pathlib.Path(path).read_bytes(), first)
-        lines = first.decode("utf-8").splitlines()
-        self.assertEqual((lines[0], lines[-1]), ("[", "]"))
-        self.assertEqual(len(lines), 5)
-        self.assertEqual([json.loads(line.rstrip(","))["id"] for line in lines[1:-1]],
-                         ["gym-0001", "gym-0002", "gym-0003"])
-        self.assertIn("Östersunds", lines[2])
-        self.assertEqual(list(json.loads(lines[1].rstrip(","))), list(lib.GYM_KEYS))
-
-    def test_the_writer_keeps_the_key_order_of_the_gym_and_of_each_board(self):
-        # keys given out of order, as a script that built the record by hand might
-        b1 = dict(reversed(list(board(4, 25, [11, 12], lib.REPORTED).items())))
-        b2 = dict(reversed(list(board(5, 40).items())))
-        g = dict(reversed(list(confirmed(1, boards=[b1, b2]).items())))
-        (written,) = json.loads(lib.render_gyms([g]))
-        self.assertEqual(list(written), list(lib.GYM_KEYS))
-        self.assertEqual([list(b) for b in written["boards"]], [list(lib.BOARD_ENTRY_KEYS)] * 2)
-        self.assertEqual([(b["layoutId"], b["angle"]) for b in written["boards"]], [(4, 25), (5, 40)])
-
-    def test_the_writer_does_not_reorder_boards_it_refuses_them(self):
-        with self.assertRaises(lib.InvalidGyms) as ctx:
-            lib.render_gyms([confirmed(1, boards=[board(5, 40), board(4, 25)])])
-        self.assertIn("boards out of order", str(ctx.exception))
+class LinesTests(unittest.TestCase):
+    def test_one_record_per_line_byte_identical_twice(self):
+        records = [{"id": 1, "name": "Östersund"}, {"id": 2, "name": "B"}]
+        text = lib.render_lines(records)
+        self.assertEqual(text, lib.render_lines(records))
+        self.assertEqual(text.splitlines(), ["[", '{"id": 1, "name": "Östersund"},', '{"id": 2, "name": "B"}', "]"])
+        self.assertEqual(json.loads(text), records)
 
 
-    def test_ids_past_9999_sort_by_number(self):
-        gyms = [gym(10000), gym(9999), gym(2)]
-        ids = [g["id"] for g in json.loads(lib.render_gyms(gyms))]
-        self.assertEqual(ids, ["gym-0002", "gym-9999", "gym-10000"])
+class OneSourceTests(unittest.TestCase):
+    """R6: the `gyms` table is the only place gym data lives. No script reads or writes a gym
+    list file, and gym_lib has no reader or writer for one."""
+    # Built in two pieces, so that this file does not name what it looks for.
+    LIST_FILE = "gyms" + ".json"
 
+    def test_gym_lib_has_no_list_file_reader_or_writer(self):
+        for name in ("GYMS_PATH", "load_gyms", "write_gyms", "render_gyms", "InvalidGyms"):
+            self.assertFalse(hasattr(lib, name), name)
 
-class ImportTests(unittest.TestCase):
-    def run_import(self, d, entries, answers, corrections=None):
-        source = os.path.join(d, "list.json")
-        with open(source, "w", encoding="utf-8") as f:
-            json.dump({"gyms": entries}, f)
-        corrections_path = None
-        if corrections is not None:
-            corrections_path = os.path.join(d, "corrections.json")
-            with open(corrections_path, "w", encoding="utf-8") as f:
-                json.dump(corrections, f)
-        self.calls = []
+    def test_no_script_names_a_gym_list_file(self):
+        named = []
+        for path in sorted(_SCRIPTS.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if self.LIST_FILE in line:
+                    named.append(f"{path.relative_to(_SCRIPTS.parent)}:{n}: {line.strip()}")
+        self.assertEqual(named, [])
 
-        def fetch(lat, lng):
-            self.calls.append((lat, lng))
-            answer = answers[(lat, lng)]
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-
-        out = os.path.join(d, "gym-data", "gyms.json")
-        gyms = imp.run(source, out, os.path.join(d, "cache.json"), corrections_path, delay=0,
-                       report_path=os.path.join(d, "report.tsv"), fetch=fetch,
-                       sleep=lambda s: None, log=lambda *a: None)
-        return out, gyms
-
-    def test_refuses_to_run_when_the_list_exists(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "gym-data"))
-            out = os.path.join(d, "gym-data", "gyms.json")
-            pathlib.Path(out).write_text("[]\n")
-            with self.assertRaises(SystemExit) as ctx:
-                imp.run(os.path.join(d, "missing.json"), out, os.path.join(d, "cache.json"))
-            self.assertIn("already exists", str(ctx.exception))
-            self.assertEqual(pathlib.Path(out).read_text(), "[]\n")
-
-    def test_home_boards_other_makers_and_unplaced_entries_are_left_out(self):
-        entries = [
-            entry("Home wall", 1.0, 1.0, commercial=False),
-            {"gym_uuid": "abc", "name": "Other maker's gym", "latitude": 2.0, "longitude": 2.0, "walls": []},
-            entry("No position", 0, 0),
-            entry("  Klättercentret  Telefonplan ", 59.3, 18.0),
-        ]
-        with tempfile.TemporaryDirectory() as d:
-            out, gyms = self.run_import(d, entries, {(59.3, 18.0): photon()})
-            self.assertEqual(self.calls, [(59.3, 18.0)])
-            written = lib.load_gyms(out)
-        self.assertEqual(len(written), 1)
-        self.assertEqual(written[0], {
-            "id": "gym-0001", "slug": "klattercentret-telefonplan", "countrySlug": "sweden",
-            "citySlug": "stockholm", "name": "Klättercentret Telefonplan", "country": "Sweden",
-            "city": "Stockholm", "lat": 59.3, "lng": 18.0, "address": None, "website": None,
-            "instagram": None, "led": True, "state": "unconfirmed", "boards": [],
-        })
-
-    def test_failed_lookup_marks_the_city_unknown_and_stops_the_write(self):
-        entries = [entry("Good", 59.3, 18.0), entry("Lost Gym", 10.0, 10.0), entry("Empty", 20.0, 20.0)]
-        answers = {(59.3, 18.0): photon(), (10.0, 10.0): OSError("timed out"), (20.0, 20.0): {"features": []}}
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(SystemExit) as ctx:
-                self.run_import(d, entries, answers)
-            self.assertFalse(os.path.exists(os.path.join(d, "gym-data", "gyms.json")))
-            report = pathlib.Path(d, "report.tsv").read_text()
-            cache = json.loads(pathlib.Path(d, "cache.json").read_text())
-        message = str(ctx.exception)
-        self.assertIn("Nothing written", message)
-        self.assertIn("gym-0002 (Lost Gym): unknown city", message)
-        self.assertIn("gym-0003 (Empty): unknown city", message)
-        self.assertIn(f"gym-0002\t10.0,10.0\t{lib.UNKNOWN_PLACE}\t{lib.UNKNOWN_PLACE}\tnone\tLost Gym", report)
-        self.assertNotIn("10.0,10.0", cache)  # a failed request is retried next run
-        self.assertIn("59.3,18.0", cache)
-
-    def test_cached_answers_are_not_fetched_again(self):
-        entries = [entry("Good", 59.3, 18.0)]
-        with tempfile.TemporaryDirectory() as d:
-            out, _ = self.run_import(d, entries, {(59.3, 18.0): photon()})
-            os.remove(out)
-            self.run_import(d, entries, {})
-            self.assertEqual(self.calls, [])
-
-    def test_corrections_replace_looked_up_names_before_slugs_are_made(self):
-        entries = [entry("Climb Lab", 55.75, 37.61), entry("Kletterhalle", 48.1, 11.5)]
-        answers = {(55.75, 37.61): photon("Москва", "Россия"), (48.1, 11.5): photon("Sendling", "Germany")}
-        corrections = {"55.75,37.61": {"city": "Moscow", "country": "Russia"}, "48.1,11.5": {"city": "Munich"}}
-        with tempfile.TemporaryDirectory() as d:
-            _, gyms = self.run_import(d, entries, answers, corrections)
-        self.assertEqual([(g["countrySlug"], g["citySlug"]) for g in gyms],
-                         [("russia", "moscow"), ("germany", "munich")])
-
-    def test_a_skipped_entry_is_left_out_and_takes_no_id(self):
-        entries = [entry("Midpoint Pin", 49.8, 6.1), entry("Real Gym", 59.3, 18.0)]
-        answers = {(49.8, 6.1): {"features": []}, (59.3, 18.0): photon()}
-        with tempfile.TemporaryDirectory() as d:
-            _, gyms = self.run_import(d, entries, answers, {"49.8,6.1": {"skip": True}})
-        self.assertEqual([(g["id"], g["name"]) for g in gyms], [("gym-0001", "Real Gym")])
-
-    def test_place_from_photon_fallbacks(self):
-        self.assertEqual(imp.place_from_photon(photon("Umeå", "Sweden")), ("Umeå", "Sweden", "city"))
-        town = {"features": [{"properties": {"type": "city", "name": "Graz", "country": "Austria"}}]}
-        self.assertEqual(imp.place_from_photon(town), ("Graz", "Austria", "name"))
-        rural = {"features": [{"properties": {"type": "house", "name": "Shed", "county": "Kerry", "country": "Ireland"}}]}
-        self.assertEqual(imp.place_from_photon(rural), ("Kerry", "Ireland", "county"))
-        self.assertEqual(imp.place_from_photon(None), (lib.UNKNOWN_PLACE, lib.UNKNOWN_PLACE, "none"))
+    def test_the_scripts_that_copied_the_file_are_gone(self):
+        for name in ("sync_gyms.py", "import_gyms.py", "publish_gym_data.py", "tests/test_sync_gyms.py"):
+            self.assertFalse((_SCRIPTS / name).exists(), name)
 
 
 if __name__ == "__main__":
