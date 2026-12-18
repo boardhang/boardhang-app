@@ -3,14 +3,17 @@ import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { credits, GYM_PHOTOS, PHOTO_TYPES, photoSrc, photosFor } from './gym-photos'
-import { directory } from './gyms'
 
 const entries = Object.entries(GYM_PHOTOS)
 
 describe('the hand-kept photo table', () => {
-  it('names only gyms of the gym list', () => {
-    const ids = new Set(directory.gyms.map((gym) => gym.id))
-    expect(entries.map(([id]) => id).filter((id) => !ids.has(id))).toEqual([])
+  // The gym list is the gyms table, read when the site builds, so a test here can check an id's
+  // shape only. That each id names a gym in the table is checked by the nightly export
+  // (scripts/export_gyms.py), which refuses to write when one does not.
+  it('names gyms by ids of the table’s shape, each once', () => {
+    const ids = entries.map(([id]) => id)
+    expect(ids.filter((id) => !/^gym-\d{4,}$/.test(id))).toEqual([])
+    expect(new Set(ids).size).toBe(ids.length)
   })
 
   it('points only at files that exist in public/gym-photos, of a type a browser shows', () => {

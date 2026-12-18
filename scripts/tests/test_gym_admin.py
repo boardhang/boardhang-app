@@ -1195,6 +1195,127 @@ class BulkUndoTests(AdminCase):
         self.assertEqual(server.requests, [])
 
 
+class AddGymTests(AdminCase):
+    """`add-gym`: the table is the only place a gym is added (KTD8)."""
+    NEW = ["add-gym", "--name", "Klätterverket Nacka", "--country", "Sweden", "--city", "Nacka",
+           "--lat", "59.3105432", "--lng", "18.1638812"]
+
+    def many(self, highest_closed=1100):
+        """Gyms 1 to `highest_closed`, the last closed: more rows than one answer holds."""
+        return [gym(n) for n in range(1, highest_closed)] + [gym(highest_closed, lib.CLOSED)]
+
+    def test_dry_run_mints_the_id_after_the_highest_a_closed_gym_included_and_writes_nothing(self):
+        server = self.server(gyms=self.many())
+        out, code = self.run_cli(self.NEW, server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRY RUN", out)
+        self.assertIn("gym-1101", out)  # gym-1100 is closed, past the first 1000 rows, and still counts
+        self.assertIn("/gyms/sweden/nacka/klatterverket-nacka", out)
+        self.assertIn("Dry run: 1 gym would be added.", out)
+        self.assertEqual(server.writes, [])
+
+    def test_apply_inserts_that_row_unconfirmed_with_no_board(self):
+        server = self.server(gyms=self.many())
+        out, code = self.run_cli([*self.NEW, "--address", "Augustendalsvägen 7, 131 52 Nacka",
+                                  "--website", "https://klatterverket.se/", "--instagram", "klatterverket",
+                                  "--led", "yes", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DRY RUN", out)
+        (write,) = server.writes
+        method, url, body = write
+        self.assertEqual(method, "POST")
+        self.assertEqual(body, [{"id": "gym-1101", "slug": "klatterverket-nacka", "country_slug": "sweden",
+                                 "city_slug": "nacka", "name": "Klätterverket Nacka", "country": "Sweden",
+                                 "city": "Nacka", "lat": 59.3105432, "lng": 18.1638812,
+                                 "address": "Augustendalsvägen 7, 131 52 Nacka",
+                                 "website": "https://klatterverket.se/", "instagram": "klatterverket",
+                                 "led": True, "state": "unconfirmed", "boards": []}])
+        row = server.row("gym-1101", "gyms")
+        self.assertEqual((row["state"], row["boards"]), ("unconfirmed", []))
+        self.assertIn("gym-1101", out)
+        self.assertNotIn("sync_gyms", out)
+        self.assertNotIn("publish_gym_data", out)
+
+    def test_optional_fields_left_out_are_null(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli([*self.NEW, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        row = server.row("gym-0002", "gyms")
+        self.assertEqual((row["address"], row["website"], row["instagram"], row["led"]), (None, None, None, None))
+
+    def test_a_name_that_slugs_to_a_listed_address_in_the_same_city_gets_a_2(self):
+        # gym(1) is "Gym 1" at /gyms/sweden/stockholm/gym-1
+        server = self.server(gyms=[gym(1), gym(2)])
+        argv = ["add-gym", "--name", "Gym 1", "--country", "Sweden", "--city", "Stockholm",
+                "--lat", "59.31", "--lng", "18.07"]
+        out, code = self.run_cli(argv, server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("/gyms/sweden/stockholm/gym-1-2", out)
+        out, code = self.run_cli([*argv, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.row("gym-0003", "gyms")["slug"], "gym-1-2")
+
+    def test_the_same_name_in_another_city_keeps_the_plain_slug(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli(["add-gym", "--name", "Gym 1", "--country", "Sweden", "--city", "Uppsala",
+                                  "--lat", "59.86", "--lng", "17.64", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.row("gym-0002", "gyms")["slug"], "gym-1")
+
+    def test_bad_values_are_refused_before_any_request(self):
+        def with_(flag, value):
+            argv = list(self.NEW)
+            argv[argv.index(flag) + 1] = value
+            return argv
+        for argv, said in ((with_("--lat", "59.31054321"), "more than 7 decimals"),
+                           (with_("--lng", "18.163881234"), "more than 7 decimals"),
+                           (with_("--name", "   "), "empty name"),
+                           ([*self.NEW, "--website", "www.klatterverket.se"], "website must start with http"),
+                           (with_("--lat", "91"), "out of range"),
+                           (with_("--lat", "0"), None),
+                           (with_("--lat", "59,31"), "is not a number"),
+                           (with_("--city", "?"), "unknown city"),
+                           ([*self.NEW, "--instagram", "@Klatterverket"], "instagram"),
+                           ([*self.NEW, "--address", " "], "address")):
+            server = self.server(gyms=[gym(1)])
+            out, code = self.run_cli([*argv, "--apply"], server)
+            if said is None:  # (0, 18.16) is a real place: only (0, 0) is refused
+                self.assertEqual(code, 0, out)
+                continue
+            self.assertEqual(code, 1, f"{argv}: {out}")
+            self.assertIn("REFUSING", out, argv)
+            self.assertIn(said, out, argv)
+            self.assertIn("Nothing read, nothing written", out, argv)
+            self.assertEqual(server.requests, [], argv)
+
+    def test_a_pin_at_0_0_is_refused(self):
+        server = self.server(gyms=[gym(1)])
+        argv = list(self.NEW)
+        argv[argv.index("--lat") + 1], argv[argv.index("--lng") + 1] = "0", "0"
+        out, code = self.run_cli([*argv, "--apply"], server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("0, 0", out)
+        self.assertEqual(server.requests, [])
+
+    def test_a_new_city_or_country_is_named_so_a_typo_shows(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli(["add-gym", "--name", "Bloc", "--country", "Sverige", "--city", "Stockholm",
+                                  "--lat", "59.31", "--lng", "18.07"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("first gym in the country sverige", out)
+        out, code = self.run_cli(["add-gym", "--name", "Bloc", "--country", "Sweden", "--city", "Solna",
+                                  "--lat", "59.36", "--lng", "18.0"], server)
+        self.assertIn("first gym in the city sweden/solna", out)
+        self.assertNotIn("first gym in the country", out)
+
+    def test_it_needs_the_service_role_key(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli(self.NEW, server, env=ANON_ENV)
+        self.assertEqual(code, 1)
+        self.assertIn("SUPABASE_SERVICE_ROLE_KEY", out)
+        self.assertEqual(server.requests, [])
+
+
 class CloseReopenResolveTests(AdminCase):
     def test_close_empties_the_list_and_sets_closed(self):
         for row in (gym(1, R, hold_sets=[5]), gym(1, C, boards=[board(3, 40, [5]), board(5, 40, state=R)]), gym(1)):
@@ -1318,9 +1439,12 @@ class DryRunAndKeyTests(AdminCase):
               ["undo", "--since", "2d"], ["undo", "--device", DEV_A], ["undo", "--user", USER_A],
               ["undo", "--since", "2d", "--further"],
               ["close", "gym-0001"], ["reopen", "gym-0003"], ["resolve", "gym-0001"],
-              ["pause"], ["pause", "--reports"], ["resume", "--flags"])
+              ["pause"], ["pause", "--reports"], ["resume", "--flags"],
+              ["add-gym", "--name", "New Gym", "--country", "Sweden", "--city", "Stockholm",
+               "--lat", "59.31", "--lng", "18.07"])
     READS = (["flags"], ["reports"])
-    GYM_WRITES = tuple(argv for argv in WRITES if argv[0] not in ("resolve", "pause", "resume"))
+    # The commands that update a listed gym (add-gym inserts one).
+    GYM_WRITES = tuple(argv for argv in WRITES if argv[0] not in ("resolve", "pause", "resume", "add-gym"))
 
     def full(self, **kw):
         return self.server(gyms=[gym(1, R), gym(2), gym(3, lib.CLOSED),
@@ -1365,7 +1489,7 @@ class DryRunAndKeyTests(AdminCase):
         for req in server.requests:
             self.assertEqual(req.get_header("Apikey"), "service")
 
-    def test_gym_updates_send_the_state_and_the_whole_list_and_never_a_file_owned_field(self):
+    def test_gym_updates_send_the_state_and_the_whole_list_and_nothing_else(self):
         for argv in self.GYM_WRITES:
             server = self.full()
             before = {g["id"]: g["updated_at"] for g in server.tables["gyms"]}
@@ -1406,8 +1530,8 @@ class CommandListTests(unittest.TestCase):
     def test_the_help_text_lists_set_as_retired(self):
         text = mod.build_parser().format_help()
         self.assertIn("retired: use add-board and remove-board", text)
-        self.assertEqual(self.commands(), {"flags", "reports", "add-board", "remove-board", "promote", "undo", "set",
-                                           "close", "reopen", "resolve", "pause", "resume"})
+        self.assertEqual(self.commands(), {"flags", "reports", "add-gym", "add-board", "remove-board", "promote",
+                                           "undo", "set", "close", "reopen", "resolve", "pause", "resume"})
 
     def test_the_file_header_names_every_command(self):
         for name in self.commands():

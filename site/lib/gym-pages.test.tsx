@@ -1,6 +1,6 @@
 // The gym directory's pages, rendered to HTML over a fixture with one gym of each state and
-// three gyms with two boards. The committed list has no reported gym and no hold sets yet,
-// so only a fixture can show what those pages say, and what they tell search engines.
+// three gyms with two boards. The pages read the gyms table through `getDirectory()`, which
+// is mocked here to build the directory from the fixture, so no test reaches the network.
 
 import type { Metadata } from 'next'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -30,6 +30,9 @@ function withAppMapLive(): void {
     appMap.live = null
   })
 }
+
+/** The gyms `getDirectory()` serves: the fixture below, which a test may add a gym to. */
+const table = vi.hoisted(() => ({ gyms: [] as Gym[] }))
 
 vi.mock('./gyms', async (importOriginal) => {
   const real = await importOriginal<typeof import('./gyms')>()
@@ -156,7 +159,9 @@ vi.mock('./gyms', async (importOriginal) => {
       boards: [board('reported', { ...m2016, angle: 40 }), board('reported', { ...m2016, angle: 25 })],
     },
   ]
-  return { ...real, directory: real.createDirectory(fixture) }
+  table.gyms = fixture
+  // Not cached, unlike the real one: a gym a test adds is read on the next render.
+  return { ...real, getDirectory: async () => real.createDirectory(table.gyms) }
 })
 
 vi.mock('./gym-photos', async (importOriginal) => {
@@ -184,7 +189,9 @@ const cityPage = await import('@/app/gyms/[country]/[city]/page')
 const countryPage = await import('@/app/gyms/[country]/page')
 const frontPage = await import('@/app/gyms/page')
 const { gymSitemapPaths } = await import('./gym-indexing')
-const { directory } = await import('./gyms')
+const sitemap = await import('@/app/sitemap')
+const { getDirectory } = await import('./gyms')
+const directory = await getDirectory()
 const { hasAppleMaps } = await import('@/components/gym-directions')
 const { pinsFor } = await import('@/components/gym-parts')
 
@@ -470,7 +477,7 @@ describe('the list pages', () => {
     expect(at('Göteborg')).toBeGreaterThan(-1)
     expect(at('Göteborg')).toBeLessThan(at('Stockholm'))
     expect(at('Stockholm')).toBeLessThan(at('Umeå'))
-    const front = text(renderToStaticMarkup(frontPage.default()))
+    const front = text(renderToStaticMarkup(await frontPage.default()))
     // The front page lists each country under its continent, with its number of gyms.
     expect(front).toContain('Europe 9 gyms Sweden 9')
   })
@@ -495,11 +502,98 @@ describe('the list pages', () => {
   })
 })
 
+describe('pages over the gyms table', () => {
+  /** What `notFound()` throws, which Next turns into the not-found page. */
+  const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' }
+
+  it('a gym page renders the gym’s name, its boards and their hold sets', async () => {
+    const page = await gym('two-boards-gym', 'goteborg')
+    expect(page.html).toContain('<h1 class="text-3xl font-semibold">Two Boards Gym</h1>')
+    expect(page.text).toContain('MoonBoard Masters 2017')
+    expect(page.text).toContain('MoonBoard Masters 2019')
+    expect(page.text).toContain('Hold sets: Hold Set D, Wooden Holds')
+  })
+
+  it('an address the table does not hold is not found, on every level', async () => {
+    const gymParams = Promise.resolve({ country: 'sweden', city: 'stockholm', gym: 'no-such-gym' })
+    await expect(gymPage.default({ params: gymParams })).rejects.toMatchObject(NOT_FOUND)
+    expect(await gymPage.generateMetadata({ params: gymParams })).toEqual({})
+    const cityParams = Promise.resolve({ country: 'sweden', city: 'atlantis' })
+    await expect(cityPage.default({ params: cityParams })).rejects.toMatchObject(NOT_FOUND)
+    const countryParams = Promise.resolve({ country: 'atlantis' })
+    await expect(countryPage.default({ params: countryParams })).rejects.toMatchObject(NOT_FOUND)
+  })
+
+  it('a closed gym keeps its page, which says it is closed, and its city page leaves it out', async () => {
+    const page = await gym('closed-gym')
+    expect(page.text).toContain('Closed Gym')
+    expect(text(ownBlock(page.html))).toContain('This gym has closed, or its MoonBoard is gone.')
+    const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
+    const city = renderToStaticMarkup(await cityPage.default({ params }))
+    expect(city).not.toContain('Closed Gym')
+    expect(city).not.toContain('/gyms/sweden/stockholm/closed-gym')
+  })
+
+  it('builds a page for every gym the table holds, closed ones included', async () => {
+    const params = await gymPage.generateStaticParams()
+    expect(params).toHaveLength(directory.gyms.length)
+    expect(params).toContainEqual({ country: 'sweden', city: 'stockholm', gym: 'closed-gym' })
+    expect(await cityPage.generateStaticParams()).toContainEqual({ country: 'sweden', city: 'umea' })
+    expect(await countryPage.generateStaticParams()).toEqual([{ country: 'sweden' }])
+  })
+
+  it('renders a gym added to the table after the build, on its first visit', async () => {
+    const built = await gymPage.generateStaticParams()
+    const added: Gym = {
+      ...directory.gyms[0],
+      id: 'gym-0099',
+      slug: 'new-gym',
+      name: 'New Gym',
+      state: 'unconfirmed',
+      boards: [],
+    }
+    table.gyms = [...table.gyms, added]
+    try {
+      const params = { country: 'sweden', city: 'stockholm', gym: 'new-gym' }
+      expect(built).not.toContainEqual(params)
+      const page = await gym('new-gym')
+      expect(page.html).toContain('<h1 class="text-3xl font-semibold">New Gym</h1>')
+      expect(page.text).toContain('Not confirmed')
+    } finally {
+      table.gyms = table.gyms.filter((g) => g.id !== added.id)
+    }
+  })
+
+  it('the sitemap lists the confirmed gyms’ pages and nothing the index keeps out', async () => {
+    const urls = (await sitemap.default()).map((entry) => entry.url)
+    const gymUrls = urls.filter((url) => new URL(url).pathname.split('/').length === 5)
+    expect(gymUrls.map((url) => new URL(url).pathname)).toEqual([
+      '/gyms/sweden/goteborg/mixed-gym',
+      '/gyms/sweden/goteborg/two-boards-gym',
+      '/gyms/sweden/stockholm/bare-confirmed-gym',
+      '/gyms/sweden/stockholm/confirmed-gym',
+    ])
+    for (const slug of ['unconfirmed-gym', 'reported-gym', 'closed-gym', 'bare-reported-gym']) {
+      expect(urls.some((url) => url.endsWith(`/${slug}`))).toBe(false)
+    }
+    expect(urls.map((url) => new URL(url).pathname)).toEqual(
+      expect.arrayContaining(['/gyms', '/gyms/sweden', '/gyms/sweden/stockholm', '/gyms/sweden/umea']),
+    )
+  })
+
+  it('every page and the sitemap refresh once a day, and an unlisted address may render', () => {
+    for (const mod of [gymPage, cityPage, countryPage, frontPage, sitemap]) {
+      expect(mod.revalidate).toBe(86400)
+      expect(mod).not.toHaveProperty('dynamicParams', false)
+    }
+  })
+})
+
 describe('links into the app, while the app map is not live', () => {
   it('no page links to the app map or the add-board flow', async () => {
     const params = { country: 'sweden', city: 'stockholm' }
     const pages = [
-      renderToStaticMarkup(frontPage.default()),
+      renderToStaticMarkup(await frontPage.default()),
       renderToStaticMarkup(await countryPage.default({ params: Promise.resolve({ country: 'sweden' }) })),
       renderToStaticMarkup(await cityPage.default({ params: Promise.resolve(params) })),
       ...(await Promise.all(

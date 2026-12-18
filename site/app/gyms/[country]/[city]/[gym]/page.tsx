@@ -12,7 +12,8 @@ import {
   boardTypeCount,
   boardUrl,
   directionsUrls,
-  directory,
+  getDirectory,
+  gymPath,
   holdSetLine,
   instagramUrl,
   shownBoards,
@@ -26,11 +27,12 @@ import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
 type Params = { country: string; city: string; gym: string }
 
-// Only the gyms in the data file have a page; anything else is not found.
-export const dynamicParams = false
+// Every gym in the table has a page: read when the site builds and refreshed once a day, so a
+// gym added since gets its page within a day. An address the read lacks is not found.
+export const revalidate = 86400
 
-export function generateStaticParams(): Params[] {
-  return directory.gyms.map((gym) => ({ country: gym.countrySlug, city: gym.citySlug, gym: gym.slug }))
+export async function generateStaticParams(): Promise<Params[]> {
+  return (await getDirectory()).gyms.map((gym) => ({ country: gym.countrySlug, city: gym.citySlug, gym: gym.slug }))
 }
 
 function describe(gym: Gym): string {
@@ -47,11 +49,11 @@ function describe(gym: Gym): string {
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
   const p = await params
-  const gym = directory.gym(p.country, p.city, p.gym)
+  const gym = (await getDirectory()).gym(p.country, p.city, p.gym)
   if (!gym) return {}
   return gymMetadata(
     { kind: 'gym', state: gym.state },
-    directory.gymPath(gym),
+    gymPath(gym),
     `${gym.name}, ${gym.city}`,
     describe(gym),
   )
@@ -189,6 +191,7 @@ function BoardBlock({ gym }: { gym: Gym }) {
 
 export default async function GymPage({ params }: { params: Promise<Params> }) {
   const p = await params
+  const directory = await getDirectory()
   const gym = directory.gym(p.country, p.city, p.gym)
   if (!gym) notFound()
   const city = directory.city(gym.countrySlug, gym.citySlug)

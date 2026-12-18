@@ -220,7 +220,9 @@ class CliTests(unittest.TestCase):
         # conditional on the row exactly as it was read
         self.assertIn("updated_at=eq." + rest.quote(STAMP, safe=""), url)
         self.assertIn("confirm  gym-0002  Gym 2, Stockholm: MoonBoard 2016 at 40°", out)
-        self.assertIn("sync_gyms.py pull", out)
+        self.assertIn("next daily refresh", out)
+        self.assertNotIn("sync_gyms", out)
+        self.assertNotIn("publish_gym_data", out)
 
     def test_two_rows_for_one_gym_with_different_boards_add_both_in_one_write(self):
         self.write_sheet("gym-0001;Gym 1;;yes;Masters 2019;40", "gym-0001;Gym 1;;yes;Masters 2017;25",
@@ -250,15 +252,11 @@ class CliTests(unittest.TestCase):
             self.assertEqual(server.writes, [])
             self.assertEqual(self.listed(server, 1), ("unconfirmed", []))
 
-    def test_it_no_longer_writes_the_gym_file(self):
+    def test_it_writes_no_file_only_the_table(self):
         self.write_sheet("gym-0001;Gym 1;;yes;2024;40")
-        before = pathlib.Path(lib.GYMS_PATH).read_bytes() if os.path.exists(lib.GYMS_PATH) else None
-        with mock.patch.object(lib, "write_gyms", side_effect=AssertionError("the file must not be written")), \
-                mock.patch.object(lib, "write_text_atomic", side_effect=AssertionError("no file write")):
+        with mock.patch.object(lib, "write_text_atomic", side_effect=AssertionError("no file write")):
             out, code = self.run_cli(["--apply"], self.server([gym(1)]))
         self.assertEqual(code, 0, out)
-        after = pathlib.Path(lib.GYMS_PATH).read_bytes() if os.path.exists(lib.GYMS_PATH) else None
-        self.assertEqual(before, after)
         self.assertEqual(os.listdir(self.dir), ["sheet.csv"])
 
     def test_without_apply_it_writes_nothing(self):

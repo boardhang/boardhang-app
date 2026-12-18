@@ -416,7 +416,8 @@ def sb_upsert(base_url, key, rows):
 
 # ── Supabase REST, any table ──────────────────────────────────────────────────────────
 # The helpers above are tied to catalog_problems. These take the table as an argument; the
-# gym scripts (sync_gyms.py, gym_admin.py) are built on them, and so is `live_rows`.
+# gym scripts (gym_admin.py, confirm_gyms.py and the two sheet finders) are built on them, and
+# so is `live_rows`.
 
 _NAME_RE = re.compile(r"\A[a-z_][a-z0-9_]*\Z")
 FILTER_OPS = ("eq", "neq", "gt", "gte", "lt", "lte", "is", "in")

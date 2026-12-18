@@ -5,7 +5,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { APP_MAP_LIVE, robotsFor, type DirectoryPage } from '@/lib/gym-indexing'
-import { appAddBoardUrl, boardKnown, boardLine, directory, shownBoards, type Gym, type GymBoard } from '@/lib/gyms'
+import { appAddBoardUrl, boardKnown, boardLine, gymPath, shownBoards, type Gym, type GymBoard } from '@/lib/gyms'
 import { og } from '@/lib/og'
 import type { MapPin } from './gym-map'
 
@@ -131,7 +131,7 @@ function GymRow({ gym }: { gym: Gym }) {
     >
       <div className="min-w-0 flex-1">
         <Link
-          href={directory.gymPath(gym)}
+          href={gymPath(gym)}
           className="text-lg leading-snug font-semibold !text-[var(--foreground)] no-underline after:absolute after:inset-0 hover:!no-underline"
         >
           {gym.name}
@@ -205,6 +205,6 @@ export function pinsFor(gyms: Gym[], link = true): MapPin[] {
       lat: gym.lat,
       lng: gym.lng,
       filled: boardKnown(gym),
-      href: link ? directory.gymPath(gym) : undefined,
+      href: link ? gymPath(gym) : undefined,
     }))
 }

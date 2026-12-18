@@ -3,19 +3,20 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { GymMap } from '@/components/gym-map'
 import { Crumbs, gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
-import { appMapRegionUrl, directory, plural } from '@/lib/gyms'
+import { appMapRegionUrl, getDirectory, plural } from '@/lib/gyms'
 
 type Params = { country: string }
 
-// Only the countries in the data file have a page; anything else is not found.
-export const dynamicParams = false
+// Every gym in the table has a page: read when the site builds and refreshed once a day, so a
+// gym added since gets its page within a day. An address the read lacks is not found.
+export const revalidate = 86400
 
-export function generateStaticParams(): Params[] {
-  return directory.countries.map((country) => ({ country: country.slug }))
+export async function generateStaticParams(): Promise<Params[]> {
+  return (await getDirectory()).countries.map((country) => ({ country: country.slug }))
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
-  const country = directory.country((await params).country)
+  const country = (await getDirectory()).country((await params).country)
   if (!country) return {}
   const n = country.listed.length
   return gymMetadata(
@@ -27,7 +28,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 }
 
 export default async function CountryPage({ params }: { params: Promise<Params> }) {
-  const country = directory.country((await params).country)
+  const country = (await getDirectory()).country((await params).country)
   if (!country) notFound()
   // A to Z: a visitor looks for their own town, and the map above shows where gyms cluster.
   const cities = country.cities

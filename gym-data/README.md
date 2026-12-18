@@ -1,34 +1,22 @@
 # gym-data
 
-`gyms.json` is the list behind the gym directory: gyms with a MoonBoard, one per line,
-sorted by id. How it is used, and the runbook for correcting, confirming and closing a gym,
-are in [`docs/gym-directory.md`](../docs/gym-directory.md).
+The list of gyms with a MoonBoard lives in one place: the `gyms` table in Supabase. Names,
+addresses, pins, websites and Instagram handles are edited there, in the table editor or with
+the owner's scripts; a new gym is added with `python3 scripts/gym_admin.py add-gym`. The
+runbook is in [`docs/gym-directory.md`](../docs/gym-directory.md).
 
-- **Identity, place and pin are edited here by hand.** `id`, the slugs, `name`, `country`,
-  `city`, `lat`, `lng`, `address`, `website`, `instagram` and `led` have this file as their
-  master, and git is the record of every change. `python3 scripts/sync_gyms.py push` carries
-  them to the database. `lat` and `lng` have at most seven decimals, about a centimetre: the
-  database reads a longer number back changed, and every push would then list the gym as
-  to update. The list was imported once (`scripts/import_gyms.py`, which refuses to run
-  again).
-- **State and boards are mastered in the database.** `state` and `boards` in this file are
-  a copy, refreshed by `python3 scripts/sync_gyms.py pull`. Do not edit them here: a push
-  does not send them for a gym the database already has, and the next pull overwrites them.
-  Change them with `scripts/gym_admin.py`.
-- **`boards` is the list of every board a gym has**, empty for a gym without one. An entry
-  is one board at one angle, with its hold sets when known and its own status (`reported` by
-  a climber, or `confirmed`). The entries are ordered by layout id, then by angle from steep
-  to shallow.
-- **Nothing is ever deleted.** A gym that has closed, or whose board is gone, is closed
-  with `gym_admin.py close`. Its line stays and its id is never reused.
-- **`id`, `slug`, `countrySlug` and `citySlug` are frozen.** They are the gym's address on
-  the content site. Change `name`, `city` or `country` freely; never change these four.
-- **After every edit or pull**, run `python3 scripts/publish_gym_data.py` and commit the
-  two copies it writes (`site/lib/gyms.generated.json`, `web/public/gyms.json`).
-- **`boards.generated.json`** is the scripts' board table (`BOARDS` in
-  `scripts/gym_lib.py`) as JSON, written by the publish script. Nothing ships it: a web test,
-  which lands with the app's gym code, reads it to check that table against the app's
-  board registry.
+- **The history is the `gym-data-backup` branch.** A nightly job exports the table there, one
+  gym per line, and commits only when something changed, so each day's commit shows what
+  changed. Nobody edits that branch by hand. To put an old value back, find it in the branch's
+  history and set it again in the table editor.
+- **The table keeps the rules this folder's list used to enforce** (migration
+  `0020_gyms_identity.sql`): ids and slugs have one shape and never change, two gyms never
+  share a page address, a pin is on the map, and no gym is ever deleted. A gym that has closed
+  is closed with `gym_admin.py close`, and its id is never reused.
+- **`boards.generated.json`** is the scripts' board table (`BOARDS` in `scripts/gym_lib.py`)
+  as JSON, written by `python3 scripts/publish_board_table.py` together with the site's copy
+  (`site/lib/boards.generated.json`). It is code, not gym data: run the script after every
+  edit of `BOARDS`, and a test fails while a copy is stale.
 
 ## Where the data comes from
 
@@ -45,7 +33,7 @@ The `city` and `country` fields were looked up from each gym's position with
 [Photon](https://photon.komoot.io), which serves OpenStreetMap data. They are
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and are made
 available here under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/).
-Names corrected by hand afterwards are part of the same file.
+Names corrected by hand afterwards are part of the same data.
 
 Most `address` and `website` values were read from OpenStreetMap in December 2026 with
 `scripts/find_gym_addresses.py`, each one checked against the gym's own website before it

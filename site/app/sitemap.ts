@@ -1,11 +1,15 @@
 import type { MetadataRoute } from 'next'
 import { gymSitemapPaths } from '@/lib/gym-indexing'
-import { directory } from '@/lib/gyms'
+import { getDirectory } from '@/lib/gyms'
 import { SITE_URL } from '@/lib/urls'
 
 const base = SITE_URL
 
-export default function sitemap(): MetadataRoute.Sitemap {
+// The gym pages come from the gyms table, so the sitemap refreshes with them, once a day.
+export const revalidate = 86400
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const directory = await getDirectory()
   return [
     { url: `${base}/` },
     { url: `${base}/about`, lastModified: '2026-07-26' },

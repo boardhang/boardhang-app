@@ -1,5 +1,5 @@
-"""What the gym scripts that work on the Supabase `gyms` table (sync_gyms.py, gym_admin.py,
-confirm_gyms.py) say the same way: the dry-run banner, counts, a board or a gym's boards in
+"""What the gym scripts that work on the Supabase `gyms` table (gym_admin.py, confirm_gyms.py,
+find_gym_addresses.py, find_gym_instagram.py) say the same way: the dry-run banner, counts, a board or a gym's boards in
 words, and why they need the service-role key. Nothing here reads or writes anything.
 """
 import os

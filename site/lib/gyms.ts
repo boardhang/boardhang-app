@@ -1,9 +1,11 @@
 // The gym directory's data layer: look-ups by country, city and gym, and the links the
-// pages share. Pure functions over the generated copy of gym-data/gyms.json
-// (docs/gym-directory.md). Addresses come from the frozen slugs on each record, never from
-// the display names, so a rename or a corrected city does not move a page.
+// pages share. Pure functions over the gym list, which `getDirectory()` reads from the `gyms`
+// table through lib/gyms-source.ts (docs/gym-directory.md). Addresses come from the frozen
+// slugs on each record, never from the display names, so a rename or a corrected city does
+// not move a page.
 
-import raw from './gyms.generated.json'
+import { cache } from 'react'
+import { fetchGyms } from './gyms-source'
 import { APP_MAP_LIVE } from './gym-indexing'
 import { APP_URL, CONTACT_EMAIL } from './urls'
 
@@ -101,6 +103,11 @@ function groupBy(gyms: Gym[], key: (g: Gym) => string): Map<string, Gym[]> {
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'en')
 
+/** The gym's page address, from its frozen slugs. */
+export function gymPath(gym: Gym): string {
+  return `/gyms/${gym.countrySlug}/${gym.citySlug}/${gym.slug}`
+}
+
 export function createDirectory(all: Gym[]): GymDirectory {
   const gyms = [...all].sort(byName)
   const countries: Country[] = [...groupBy(gyms, (g) => g.countrySlug).entries()]
@@ -121,7 +128,6 @@ export function createDirectory(all: Gym[]): GymDirectory {
     })
     .sort(byName)
 
-  const gymPath = (g: Gym) => `/gyms/${g.countrySlug}/${g.citySlug}/${g.slug}`
   const country = (slug: string) => countries.find((c) => c.slug === slug)
   const city = (countrySlug: string, citySlug: string) =>
     country(countrySlug)?.cities.find((c) => c.slug === citySlug)
@@ -136,7 +142,10 @@ export function createDirectory(all: Gym[]): GymDirectory {
   }
 }
 
-export const directory = createDirectory(raw as Gym[])
+/** The directory over every gym in the table, read once per render: React's `cache()` shares
+ *  one read between a page and its metadata, and the fetch beneath it is cached for a day
+ *  (lib/gyms-source.ts). Throws when the read fails, so a page never renders from a bad one. */
+export const getDirectory = cache(async (): Promise<GymDirectory> => createDirectory(await fetchGyms()))
 
 /** Whether we can say which board the gym has: a climber reported it, or it is confirmed. */
 export function boardKnown(gym: Gym): boolean {
@@ -145,8 +154,8 @@ export function boardKnown(gym: Gym): boolean {
 
 /** The boards a page shows for the gym: none unless its board is known, and a confirmed
  *  gym's confirmed boards only. A confirmed gym's page is indexed, and a board a climber
- *  reported for it waits for the owner. The site copy already leaves such a board out
- *  (scripts/publish_gym_data.py); this holds the same line on the page. */
+ *  reported for it waits for the owner. The read of the table already leaves such a board
+ *  out (lib/gyms-source.ts); this holds the same line on the page. */
 export function shownBoards(gym: Gym): GymBoard[] {
   if (!boardKnown(gym)) return []
   return gym.state === 'confirmed' ? gym.boards.filter((board) => board.state === 'confirmed') : gym.boards
@@ -196,7 +205,7 @@ export function tellUsLabel(gym: Gym): string {
 }
 
 /** A mail draft to the contact address. The subject is the gym's id followed by its name,
- *  so a message can be matched to its line in gym-data/gyms.json. */
+ *  so a message can be matched to its row in the gyms table. */
 export function tellUsHref(gym: Gym): string {
   const subject = `${gym.id} ${gym.name}`
   const head = `Gym: ${gym.name}, ${gym.city}, ${gym.country} (${gym.id})\n\n`
@@ -224,9 +233,9 @@ export function boardUrl(board: GymBoard): string {
   return `${APP_URL}/board/${board.layoutId}/catalog${query}`
 }
 
-// The shape of a gym's handle, as gym-data's check and the table's have it: Instagram's
-// characters in lower case, 1 to 30, no dot at either end. Without the `m` flag `$` is the
-// end of the text, so a line break after the handle is refused too.
+// The shape of a gym's handle, as scripts/gym_lib.py's check and the table's have it:
+// Instagram's characters in lower case, 1 to 30, no dot at either end. Without the `m` flag
+// `$` is the end of the text, so a line break after the handle is refused too.
 const INSTAGRAM_HANDLE = /^[a-z0-9_]([a-z0-9._]{0,28}[a-z0-9_])?$/
 
 /** The gym's Instagram profile, or null when it has no handle or one of another shape, so

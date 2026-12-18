@@ -4,15 +4,16 @@ Photon, OpenStreetMap or a website are not run here.
 
     python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 """
-import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import find_gym_addresses as find  # noqa: E402
 import gym_lib as lib  # noqa: E402
+from catalog_fakes import GYMS_COLUMNS, ClampingServer  # noqa: E402
 
 
 def gym(name="Eifelblock Trier", city="Trier", country="Germany", lat=49.75, lng=6.64):
@@ -271,15 +272,51 @@ class ContactLinks(unittest.TestCase):
                          ["https://www.eifelblock.example/kontakt", "https://www.eifelblock.example/impressum.html"])
 
 
-class Take(unittest.TestCase):
+BASE = "https://x.supabase.co"
+STAMP = "2026-12-01T10:00:00.123456+00:00"
+
+
+def row(n, name=None, **over):
+    """A `gyms` row as the service-role key reads it."""
+    return {"id": lib.format_id(n), "slug": f"gym-{n}", "country_slug": "germany", "city_slug": "trier",
+            "name": name or f"Gym {n}", "country": "Germany", "city": "Trier", "lat": 49.75, "lng": 6.64,
+            "address": None, "website": None, "instagram": None, "led": None, "state": lib.UNCONFIRMED,
+            "boards": [], "updated_at": STAMP, **over}
+
+
+def server(rows):
+    """A project whose `gyms` table has its real columns and a stamped `updated_at`."""
+    return ClampingServer([], tables={"gyms": rows}, stamped=("gyms",), columns={"gyms": GYMS_COLUMNS})
+
+
+class TableCase(unittest.TestCase):
+    """Every request goes to a fake: nothing here can reach a real project."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.gyms_path = os.path.join(self.dir.name, "gyms.json")
-        gyms = [lib.new_gym("gym-0001", "Eifelblock Trier", 49.75, 6.64, "Germany", "Trier"),
-                lib.new_gym("gym-0002", "Gaia Boulderhalle", 50.8, 8.77, "Germany", "Marburg")]
-        gyms[1]["address"] = "Tom-Mutters-Straße 8, 35041 Marburg"
-        lib.write_gyms(self.gyms_path, lib.assign_slugs(gyms))
+        env = mock.patch.dict(os.environ, {"SUPABASE_URL": "", "SUPABASE_SERVICE_ROLE_KEY": "",
+                                           "SUPABASE_ANON_KEY": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def serve(self, fake, before_patch=None):
+        """Route the script's requests to `fake`; `before_patch` runs just before a write lands."""
+        def answer(req, timeout=None):
+            if before_patch and req.get_method() == "PATCH":
+                before_patch()
+            return fake(req, timeout)
+        patcher = mock.patch.object(find.rest, "urlopen", answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+
+class Take(TableCase):
+    def setUp(self):
+        super().setUp()
+        self.server = self.serve(server([row(1, "Eifelblock Trier"),
+                                         row(2, "Gaia Boulderhalle", address="Tom-Mutters-Straße 8, 35041 Marburg")]))
 
     def sheet(self, *rows):
         """A sheet as `find` writes it, from (id, yes or "", address, website) rows."""
@@ -290,48 +327,101 @@ class Take(unittest.TestCase):
                                 for gid, mark, address, site in rows])
         return path
 
-    def text(self):
-        with open(self.gyms_path, encoding="utf-8") as f:
-            return f.read()
+    def take(self, sheet, apply=False):
+        return find.take(sheet, BASE, "service", apply=apply, log=lambda *_: None)
 
-    def gyms(self):
-        return {g["id"]: g for g in json.loads(self.text())}
+    def gym(self, n):
+        return self.server.row(lib.format_id(n), "gyms")
 
-    def test_a_dry_run_writes_nothing(self):
-        before = self.text()
+    def test_a_dry_run_reads_the_table_and_writes_nothing(self):
         sheet = self.sheet(("gym-0001", "yes", "Niederkircher Straße 10, 54294 Trier", "https://eifelblock.example"))
-        changes = find.take(sheet, self.gyms_path, log=lambda *_: None)
+        changes = self.take(sheet)
         self.assertEqual(changes, {"gym-0001": {"address": "Niederkircher Straße 10, 54294 Trier",
                                                 "website": "https://eifelblock.example"}})
-        self.assertEqual(self.text(), before)
+        self.assertTrue(self.server.gets())
+        self.assertEqual(self.server.writes, [])
 
-    def test_apply_writes_the_yes_rows_and_only_those(self):
+    def test_apply_writes_the_yes_rows_with_the_updated_at_read_and_only_those(self):
         sheet = self.sheet(("gym-0001", "yes", "Niederkircher Straße 10, 54294 Trier", "https://eifelblock.example"),
                            ("gym-0002", "", "Somewhere Else 1", "https://gaia.example"))
-        find.take(sheet, self.gyms_path, apply=True, log=lambda *_: None)
-        gyms = self.gyms()
-        self.assertEqual(gyms["gym-0001"]["address"], "Niederkircher Straße 10, 54294 Trier")
-        self.assertEqual(gyms["gym-0001"]["website"], "https://eifelblock.example")
-        self.assertEqual(gyms["gym-0002"]["address"], "Tom-Mutters-Straße 8, 35041 Marburg")
-        self.assertIsNone(gyms["gym-0002"]["website"])
+        self.take(sheet, apply=True)
+        ((method, url, body),) = self.server.writes
+        self.assertEqual(method, "PATCH")
+        self.assertIn("id=eq.gym-0001", url)
+        self.assertIn("updated_at=eq." + find.rest.quote(STAMP, safe=""), url)  # compare-and-set
+        self.assertEqual(body, {"address": "Niederkircher Straße 10, 54294 Trier",
+                                "website": "https://eifelblock.example"})
+        self.assertEqual(self.gym(1)["address"], "Niederkircher Straße 10, 54294 Trier")
+        self.assertEqual(self.gym(1)["website"], "https://eifelblock.example")
+        self.assertEqual(self.gym(2)["address"], "Tom-Mutters-Straße 8, 35041 Marburg")
+        self.assertIsNone(self.gym(2)["website"])
 
     def test_an_address_written_by_hand_is_never_overwritten(self):
-        before = self.text()
         sheet = self.sheet(("gym-0001", "yes", "Niederkircher Straße 10, 54294 Trier", ""),
                            ("gym-0002", "yes", "Somewhere Else 1", ""))
         with self.assertRaises(SystemExit) as stop:
-            find.take(sheet, self.gyms_path, apply=True, log=lambda *_: None)
+            self.take(sheet, apply=True)
         self.assertIn("already has another address", str(stop.exception))
-        self.assertEqual(self.text(), before)
+        self.assertEqual(self.server.writes, [])
 
     def test_bad_rows_stop_the_whole_load(self):
-        for row, why in ((("gym-9999", "yes", "A 1", ""), "no such gym"),
-                         (("gym-0001", "yes", "", ""), "no address"),
-                         (("gym-0001", "yes", "A 1", "eifelblock.example"), "must start with http")):
+        for sheet_row, why in ((("gym-9999", "yes", "A 1", ""), "no such gym"),
+                               (("gym-0001", "yes", "", ""), "no address"),
+                               (("gym-0001", "yes", "A 1", "eifelblock.example"), "must start with http")):
             with self.assertRaises(SystemExit) as stop:
-                find.take(self.sheet(row), self.gyms_path, apply=True, log=lambda *_: None)
+                self.take(self.sheet(sheet_row), apply=True)
             self.assertIn(why, str(stop.exception))
-        self.assertIsNone(self.gyms()["gym-0001"]["address"])
+        self.assertEqual(self.server.writes, [])
+        self.assertIsNone(self.gym(1)["address"])
+
+    def test_a_gym_that_changed_but_already_holds_the_value_counts_as_written(self):
+        new = "Niederkircher Straße 10, 54294 Trier"
+        self.serve(self.server, before_patch=lambda: self.server.change_row("gym-0001", "gyms", address=new))
+        lines = []
+        changes = find.take(self.sheet(("gym-0001", "yes", new, "")), BASE, "service", apply=True, log=lines.append)
+        self.assertEqual(changes, {"gym-0001": {"address": new}})
+        self.assertIn("1 gym(s) written", "\n".join(lines))
+        self.assertEqual(self.gym(1)["address"], new)
+
+    def test_a_gym_that_changed_underneath_is_named_and_the_load_stops(self):
+        sheet = self.sheet(("gym-0001", "yes", "Niederkircher Straße 10, 54294 Trier", ""),
+                           ("gym-0002", "yes", "Tom-Mutters-Straße 8, 35041 Marburg", "https://gaia.example"))
+        changed = []
+
+        def someone_else():
+            if not changed:  # the first write: gym-0001, in id order
+                changed.append(self.server.change_row("gym-0001", "gyms", address="Somewhere Else 1"))
+        self.serve(self.server, before_patch=someone_else)
+        with self.assertRaises(SystemExit) as stop:
+            self.take(sheet, apply=True)
+        self.assertIn("gym-0001", str(stop.exception))
+        self.assertIn("changed while this ran", str(stop.exception))
+        self.assertIn("0 gym(s) written", str(stop.exception))
+        self.assertEqual(self.gym(1)["address"], "Somewhere Else 1")  # the other change stands
+        self.assertIsNone(self.gym(2)["website"])                      # and nothing after it is written
+
+    def test_take_reads_past_the_1000_row_clamp(self):
+        fake = self.serve(server([row(n) for n in range(1, 1201)]))
+        changes = self.take(self.sheet(("gym-1150", "yes", "Hauptstraße 5, 54290 Trier", "")), apply=True)
+        self.assertEqual(changes, {"gym-1150": {"address": "Hauptstraße 5, 54290 Trier"}})
+        self.assertEqual(fake.row("gym-1150", "gyms")["address"], "Hauptstraße 5, 54290 Trier")
+
+
+class Run(TableCase):
+    def test_find_reads_past_the_1000_row_clamp_and_skips_closed_gyms_and_gyms_with_an_address(self):
+        rows = [row(n, address="Somewhere 1") for n in range(1, 1201)]
+        rows[1149] = row(1150, "Eifelblock Trier")                      # past the first answer
+        rows[1159] = row(1160, "Closed Gym", state=lib.CLOSED)
+        fake = self.serve(server(rows))
+        asked = []
+        with mock.patch.object(find, "photon_places", side_effect=lambda g: asked.append(g["id"]) or []):
+            sheet = os.path.join(self.dir.name, "sheet.csv")
+            out = find.run(BASE, "service", os.path.join(self.dir.name, "cache"), sheet, log=lambda *_: None)
+        self.assertEqual(asked, ["gym-1150"])
+        self.assertEqual([r["id"] for r in out], ["gym-1150"])
+        self.assertEqual([r["id"] for r in find.read_sheet(sheet)], ["gym-1150"])
+        self.assertEqual(fake.writes, [])
+        self.assertGreater(len(fake.gets()), 1)  # paged
 
 
 if __name__ == "__main__":

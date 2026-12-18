@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """
-Find street addresses for the gyms in gym-data/gyms.json and write a review sheet.
+Find street addresses for the gyms in the Supabase `gyms` table and write a review sheet.
 
     python3 scripts/find_gym_addresses.py find --cache DIR --sheet SHEET.csv
     python3 scripts/find_gym_addresses.py take SHEET.csv            # show what would change
-    python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # write gym-data/gyms.json
+    python3 scripts/find_gym_addresses.py take SHEET.csv --apply    # write the gyms table
 
-`find` writes nothing in the repository: its result is the sheet, for the owner to go
+`find` reads the table and writes nothing to it: its result is the sheet, for the owner to go
 through. Every network answer is kept in --cache, so a second run costs nothing and a
 stopped run carries on where it was.
 
 `take` reads the sheet back and, for every row with a yes in IMPORT?, puts the row's address
 and website on a gym that has none. A gym that already has another address stops the load:
-nothing here overwrites what was written by hand. Then push and publish as after any edit of
-the file (docs/gym-directory.md).
+nothing here overwrites what was written by hand. Each gym is written only if it is still as
+it was read (its `updated_at`), so an edit made while this runs is not overwritten: when a
+gym changed and does not already hold the sheet's value, the load stops there and names it.
+Run it again: gyms already written are skipped. The site picks the change up at its next
+daily refresh (docs/gym-directory.md).
+
+Both need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, the dry run too: closed gyms are
+invisible to any other key, and a write needs it.
 
 HOW AN ADDRESS IS FOUND
 -----------------------
@@ -65,6 +71,8 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catalog_lib as rest  # noqa: E402
+import gym_cli as cli  # noqa: E402
 import gym_lib as lib  # noqa: E402
 
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -73,7 +81,7 @@ OSM_API_URL = "https://api.openstreetmap.org/api/0.6"
 HEADERS = {"User-Agent": "gym-list-import/1.0"}
 BROWSER_AGENT = "Mozilla/5.0 (compatible; gym-list-check/1.0)"
 
-PIN_RADIUS_M = 300      # a place this close to the pin is where the list says the gym is
+PIN_RADIUS_M = 300      # a place this close to the pin is where the gym is said to be
 SEARCH_RADIUS_M = 15000 # how far from the pin a place of the gym's name is looked for
 SAME_PLACE_M = 150      # two finds this close together are one place
 NEARBY_RADIUS_M = 60    # how far from the place a tagged address may be and still be a candidate
@@ -766,8 +774,8 @@ def write_sheet(path, rows):
             out.writerow([r[key] for key, _ in SHEET_COLUMNS])
 
 
-def run(gyms_path, cache_dir, sheet_path, limit=None, log=print):
-    gyms = [g for g in lib.load_gyms(gyms_path) if g["state"] != lib.CLOSED and not g.get("address")]
+def run(base_url, key, cache_dir, sheet_path, limit=None, log=print):
+    gyms = [g for g in read_gyms(base_url, key) if g["state"] != lib.CLOSED and not g.get("address")]
     if limit:
         gyms = gyms[:limit]
     cache = Cache(cache_dir)
@@ -799,6 +807,50 @@ def run(gyms_path, cache_dir, sheet_path, limit=None, log=print):
     return rows
 
 
+# ───────────────────────────── the gyms table ─────────────────────────────
+# The sheet scripts here and in find_gym_instagram.py read the gyms from the table and write
+# each value they take back to it, as gym_admin.py writes a gym's boards.
+
+GYMS = "gyms"
+# What the sheets read of a gym, and `updated_at`, which every write is conditional on.
+GYM_COLUMNS = ("id", "name", "city", "country", "lat", "lng", "address", "website", "instagram", "state",
+               "updated_at")
+
+
+def credentials():
+    return rest.read_service_credentials(cli.WHY_SERVICE_KEY)
+
+
+def read_gyms(base_url, key):
+    """Every gym, closed ones included, in id order: `table_rows` pages past the 1000 rows the
+    hosted project answers at most."""
+    return rest.table_rows(base_url, key, GYMS, columns=GYM_COLUMNS)
+
+
+def write_changes(base_url, key, gyms, changes, log=print):
+    """Write each gym's `changes` ({gym id: {column: value}}), in id order, each only if the gym
+    is still as it was read: its id and its `updated_at` exactly as `gyms` holds them. Returns
+    how many gyms are written.
+
+    A write that matches no row means the gym changed since it was read, or that this very
+    request landed and was sent again after its answer was lost. The gym is read once more: one
+    that holds every value sent counts as written; any other stops the load, naming the gym,
+    so that nothing is written over an edit made in between."""
+    by_id = {g["id"]: g for g in gyms}
+    written = 0
+    for gym_id in sorted(changes):
+        gym, change = by_id[gym_id], changes[gym_id]
+        as_read = [("id", "eq", gym_id), ("updated_at", "eq", gym["updated_at"])]
+        if not rest.sb_patch(base_url, key, GYMS, as_read, change, returning=True):
+            now = rest.table_rows(base_url, key, GYMS, columns=GYM_COLUMNS, filters=[("id", "eq", gym_id)])
+            if not (now and all(now[0].get(column) == value for column, value in change.items())):
+                raise SystemExit(f"{lib.label(gym)} changed while this ran, and was not written. "
+                                 f"Stopped there, {written} gym(s) written. Look at it, then run the same "
+                                 f"command again: gyms already written are skipped.")
+        written += 1
+    return written
+
+
 # ───────────────────────────── taking a reviewed sheet ─────────────────────────────
 
 def read_sheet(path):
@@ -816,7 +868,7 @@ def read_sheet(path):
 
 
 def plan_take(rows, gyms):
-    """What the rows marked yes change in the list: ({gym id: {key: new value}}, log lines,
+    """What the rows marked yes change in the table: ({gym id: {column: new value}}, log lines,
     problems). Nothing is changed in place, and any problem means the caller must not write."""
     by_id = {g["id"]: g for g in gyms}
     changes, log, problems = {}, [], []
@@ -827,7 +879,7 @@ def plan_take(rows, gyms):
         gym = by_id.get(gym_id)
         who = lib.label({"id": gym_id, "name": row.get("name", "")})
         if gym is None:
-            problems.append(f"{who}: no such gym in the list")
+            problems.append(f"{who}: no such gym in the gyms table")
             continue
         if gym_id in changes:
             problems.append(f"{who}: marked yes on two rows")
@@ -854,24 +906,20 @@ def plan_take(rows, gyms):
     return {gid: c for gid, c in changes.items() if c}, log, problems
 
 
-def take(sheet_path, gyms_path, apply=False, log=print):
-    gyms = lib.load_gyms(gyms_path)
-    changes, lines, problems = plan_take(read_sheet(sheet_path), gyms)
+def take(sheet_path, base_url, key, apply=False, log=print):
+    rows = read_sheet(sheet_path)
+    gyms = read_gyms(base_url, key)
+    changes, lines, problems = plan_take(rows, gyms)
     for line in lines:
         log(line)
     if problems:
         raise SystemExit("Nothing written.\n  " + "\n  ".join(problems))
     log(f"{len(changes)} gym(s) to change")
     if not apply:
-        log("Dry run. Add --apply to write the file.")
+        log("Dry run. Add --apply to write the gyms table.")
         return changes
-    for g in gyms:
-        g.update(changes.get(g["id"], {}))
-    try:
-        lib.write_gyms(gyms_path, gyms)
-    except lib.InvalidGyms as err:
-        raise SystemExit(f"Nothing written. {err}")
-    log(f"wrote {gyms_path}. Next: scripts/sync_gyms.py push --apply, then scripts/publish_gym_data.py")
+    written = write_changes(base_url, key, gyms, changes, log)
+    log(f"{written} gym(s) written to the gyms table. The site shows them after its next daily refresh.")
     return changes
 
 
@@ -882,16 +930,15 @@ def main():
     f.add_argument("--cache", required=True, help="folder that keeps every network answer")
     f.add_argument("--sheet", required=True, help="the review sheet to write (CSV)")
     f.add_argument("--limit", type=int, help="only the first N gyms, for a trial run")
-    t = sub.add_parser("take", help="put the addresses of the rows marked yes into the list")
+    t = sub.add_parser("take", help="put the addresses of the rows marked yes into the gyms table")
     t.add_argument("sheet", help="the reviewed sheet (CSV)")
-    t.add_argument("--apply", action="store_true", help="write gym-data/gyms.json")
-    for p in (f, t):
-        p.add_argument("--gyms", default=lib.GYMS_PATH, help=argparse.SUPPRESS)
+    t.add_argument("--apply", action="store_true", help="write the gyms table (default: dry run)")
     args = ap.parse_args()
+    base_url, key = credentials()
     if args.command == "find":
-        run(args.gyms, args.cache, args.sheet, args.limit)
+        run(base_url, key, args.cache, args.sheet, args.limit)
     else:
-        take(args.sheet, args.gyms, args.apply)
+        take(args.sheet, base_url, key, args.apply)
 
 
 if __name__ == "__main__":

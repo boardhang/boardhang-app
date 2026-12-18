@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """
-Find the Instagram account of the gyms in gym-data/gyms.json and write a review sheet.
+Find the Instagram account of the gyms in the Supabase `gyms` table and write a review sheet.
 
     python3 scripts/find_gym_instagram.py find --cache DIR --sheet SHEET.csv
     python3 scripts/find_gym_instagram.py take SHEET.csv            # show what would change
-    python3 scripts/find_gym_instagram.py take SHEET.csv --apply    # write gym-data/gyms.json
+    python3 scripts/find_gym_instagram.py take SHEET.csv --apply    # write the gyms table
 
-`find` writes nothing in the repository: its result is the sheet, for the owner to go
+`find` reads the table and writes nothing to it: its result is the sheet, for the owner to go
 through. Every page read is kept in --cache, so a second run costs little. Give it a folder
 of its own, not the address run's: a page that came back empty is read again on the next
 run, and the address run's cache holds many of those.
 
 `take` reads the sheet back and, for every row with a yes in IMPORT?, puts the row's handle
 on a gym that has none. A gym that already has another handle stops the load: nothing here
-overwrites what was written by hand. Then push and publish as after any edit of the file
-(docs/gym-directory.md).
+overwrites what was written by hand. Each gym is written only if it is still as it was read,
+as find_gym_addresses.py writes an address: a gym changed in between stops the load there,
+named, unless it already holds the handle. The site picks the change up at its next daily
+refresh (docs/gym-directory.md).
+
+Both need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, the dry run too.
 
 WHICH GYMS ARE LOOKED AT
 ------------------------
-Every gym in the list that is not closed, with a `website` and no `instagram`. The handles in the old address
+Every gym in the table that is not closed, with a `website` and no `instagram`. The handles in the old address
 sheet (gym-data/address-review.csv) are not used: they came from OpenStreetMap tags or from
 the first Instagram link on a page, and neither says the account is the gym's.
 
@@ -260,10 +264,10 @@ def write_sheet(path, rows):
             out.writerow([r[key] for key, _ in SHEET_COLUMNS])
 
 
-def run(gyms_path, cache_dir, sheet_path, limit=None, log=print):
+def run(base_url, key, cache_dir, sheet_path, limit=None, log=print):
     if os.path.exists(os.path.join(cache_dir, "photon.json")):
         raise SystemExit(f"{cache_dir} is the address run's cache. Give the finder a folder of its own.")
-    gyms = gyms_to_check(lib.load_gyms(gyms_path))
+    gyms = gyms_to_check(addresses.read_gyms(base_url, key))
     if limit:
         gyms = gyms[:limit]
     cache = Cache(cache_dir)
@@ -283,7 +287,7 @@ def run(gyms_path, cache_dir, sheet_path, limit=None, log=print):
 # ───────────────────────────── taking a reviewed sheet ─────────────────────────────
 
 def plan_take(rows, gyms):
-    """What the rows marked yes change in the list: ({gym id: {"instagram": handle}}, log
+    """What the rows marked yes change in the table: ({gym id: {"instagram": handle}}, log
     lines, problems). Nothing is changed in place, and any problem means the caller must not
     write."""
     by_id = {g["id"]: g for g in gyms}
@@ -295,7 +299,7 @@ def plan_take(rows, gyms):
         gym = by_id.get(gym_id)
         who = lib.label({"id": gym_id, "name": row.get("name", "")})
         if gym is None:
-            problems.append(f"{who}: no such gym in the list")
+            problems.append(f"{who}: no such gym in the gyms table")
             continue
         if gym_id in changes:
             problems.append(f"{who}: marked yes on two rows")
@@ -318,24 +322,20 @@ def plan_take(rows, gyms):
     return {gid: c for gid, c in changes.items() if c}, log, problems
 
 
-def take(sheet_path, gyms_path, apply=False, log=print):
-    gyms = lib.load_gyms(gyms_path)
-    changes, lines, problems = plan_take(addresses.read_sheet(sheet_path), gyms)
+def take(sheet_path, base_url, key, apply=False, log=print):
+    rows = addresses.read_sheet(sheet_path)
+    gyms = addresses.read_gyms(base_url, key)
+    changes, lines, problems = plan_take(rows, gyms)
     for line in lines:
         log(line)
     if problems:
         raise SystemExit("Nothing written.\n  " + "\n  ".join(problems))
     log(f"{len(changes)} gym(s) to change")
     if not apply:
-        log("Dry run. Add --apply to write the file.")
+        log("Dry run. Add --apply to write the gyms table.")
         return changes
-    for g in gyms:
-        g.update(changes.get(g["id"], {}))
-    try:
-        lib.write_gyms(gyms_path, gyms)
-    except lib.InvalidGyms as err:
-        raise SystemExit(f"Nothing written. {err}")
-    log(f"wrote {gyms_path}. Next: scripts/sync_gyms.py push --apply, then scripts/publish_gym_data.py")
+    written = addresses.write_changes(base_url, key, gyms, changes, log)
+    log(f"{written} gym(s) written to the gyms table. The site shows them after its next daily refresh.")
     return changes
 
 
@@ -346,16 +346,15 @@ def main():
     f.add_argument("--cache", required=True, help="a folder of the finder's own that keeps every page read")
     f.add_argument("--sheet", required=True, help="the review sheet to write (CSV)")
     f.add_argument("--limit", type=int, help="only the first N gyms, for a trial run")
-    t = sub.add_parser("take", help="put the handles of the rows marked yes into the list")
+    t = sub.add_parser("take", help="put the handles of the rows marked yes into the gyms table")
     t.add_argument("sheet", help="the reviewed sheet (CSV)")
-    t.add_argument("--apply", action="store_true", help="write gym-data/gyms.json")
-    for p in (f, t):
-        p.add_argument("--gyms", default=lib.GYMS_PATH, help=argparse.SUPPRESS)
+    t.add_argument("--apply", action="store_true", help="write the gyms table (default: dry run)")
     args = ap.parse_args()
+    base_url, key = addresses.credentials()
     if args.command == "find":
-        run(args.gyms, args.cache, args.sheet, args.limit)
+        run(base_url, key, args.cache, args.sheet, args.limit)
     else:
-        take(args.sheet, args.gyms, args.apply)
+        take(args.sheet, base_url, key, args.apply)
 
 
 if __name__ == "__main__":

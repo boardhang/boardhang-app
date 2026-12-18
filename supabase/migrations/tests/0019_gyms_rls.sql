@@ -558,14 +558,25 @@ begin
 end $$;
 reset role;
 
--- Exactly three checks on gyms, and they are the three above.
+-- Exactly three checks on gyms, and they are the three above. run_rls_test.sh also runs this
+-- file on the 0019 → 0020 chain, to show 0020 leaves 0019's behaviour as it was; there the
+-- table carries 0020's six identity checks too (tests/0020_gyms_identity.sql pins those), and
+-- still nothing else.
 do $$
+declare
+    v_expected text[] := array['gyms_boards_valid', 'gyms_instagram_valid', 'gyms_state_fits_boards'];
 begin
+    if exists (select 1 from pg_trigger
+               where tgrelid = 'public.gyms'::regclass and tgname = 'gyms_keep_identity') then
+        v_expected := array['gyms_address_valid', 'gyms_boards_valid', 'gyms_id_valid', 'gyms_instagram_valid',
+                            'gyms_names_valid', 'gyms_pin_valid', 'gyms_slugs_valid', 'gyms_state_fits_boards',
+                            'gyms_website_valid'];
+    end if;
     assert (select array_agg(conname::text order by conname) from pg_constraint
             where conrelid = 'public.gyms'::regclass and contype = 'c')
-           = array['gyms_boards_valid', 'gyms_instagram_valid', 'gyms_state_fits_boards'],
-        'FAIL: the check constraints on gyms are not exactly gyms_boards_valid, gyms_instagram_valid and gyms_state_fits_boards';
-    raise notice 'PASS: gyms has exactly its three checks';
+           = v_expected,
+        'FAIL: the check constraints on gyms are not exactly ' || array_to_string(v_expected, ', ');
+    raise notice 'PASS: gyms has exactly its three checks (and 0020''s six, when 0020 is applied)';
 end $$;
 
 -- The moves the owner makes are all allowed by the checks, and updated_at follows each one.
@@ -699,7 +710,14 @@ begin
     begin
         delete from public.gyms where id = 'gym-0052';
         raise exception 'FAIL: a gym with log rows was deleted';
-    exception when foreign_key_violation then null;
+    exception
+        when foreign_key_violation then null;
+        -- On the 0019 → 0020 chain, 0020's trigger refuses every delete before the foreign key
+        -- is reached. Accepted there only.
+        when restrict_violation then
+            assert exists (select 1 from pg_trigger
+                           where tgrelid = 'public.gyms'::regclass and tgname = 'gyms_refuse_delete'),
+                'FAIL: a gym delete was refused by something other than its foreign key, without 0020';
     end;
 
     -- Leave no trace: later sections count rows.

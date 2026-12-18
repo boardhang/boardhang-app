@@ -1,6 +1,6 @@
 # Content Site (`site/`) — SEO Surface on the Apex
 
-The static Next.js App Router site in `site/` is Boardhang's **only indexable web
+The Next.js App Router site in `site/` is Boardhang's **only indexable web
 surface**, served on the apex `https://boardhang.app` as its own Vercel project
 (`boardhang-site`). The PWA in `web/` stays on `https://www.boardhang.app` and is
 **deliberately non-indexable**. Strategy background:
@@ -202,10 +202,10 @@ disclaimer; keep it.
 
 ## The gym directory (`/gyms`)
 
-The site's first programmatic layer: about a thousand statically generated pages (front,
-country, city, gym) built from a committed data file. Everything about it, including the
-runbook for changing a gym, is in [gym-directory.md](gym-directory.md). What it changes
-for the site as a whole:
+The site's first programmatic layer: about a thousand pages (front, country, city, gym)
+built from the Supabase `gyms` table and refreshed from it once a day, so a gym change
+needs no deploy. Everything about it, including the runbook for changing a gym, is in
+[gym-directory.md](gym-directory.md). What it changes for the site as a whole:
 
 - **A one-deploy noindex switch.** `GYM_PAGES_INDEXABLE` in `site/lib/gym-indexing.ts`
   takes every directory page out of search engines and out of the sitemap. The same
@@ -217,10 +217,13 @@ for the site as a whole:
   that opens a chooser of map apps on an Apple device. Both are
   enhancements only: the page's facts and links are server-rendered, so the "readable in
   raw HTML" rule below still holds.
+- **A server-only secret.** The build reads the table with the service-role key, so
+  `boardhang-site` needs two Production variables (`site/CLAUDE.md`); a build without them
+  fails.
 - **A test runner.** `npm run test` in `site/` runs Vitest over the pure functions in
   `site/lib/`, and renders the gym directory's pages over a fixture with one gym of each
   state (`site/lib/gym-pages.test.tsx`). That the real pages build is proved by
-  `npm run build`.
+  `npm run build` with the two variables set.
 
 ## Editorial conventions (`/guides`)
 

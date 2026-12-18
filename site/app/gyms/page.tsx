@@ -1,18 +1,31 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { GymMap } from '@/components/gym-map'
 import { gymMetadata, MapLink, PlaceCredit, pinsFor } from '@/components/gym-parts'
 import { byContinent } from '@/lib/continents'
-import { appMapUrl, directory, plural } from '@/lib/gyms'
+import { appMapUrl, getDirectory, plural, type GymDirectory } from '@/lib/gyms'
 
-const countries = directory.countries.filter((country) => country.listed.length > 0)
-const continents = byContinent(countries, (country) => country.listed.length)
+// Read from the gyms table when the site builds, and refreshed once a day.
+export const revalidate = 86400
 
 const title = 'Gyms with a MoonBoard'
-const description = `${directory.listed.length} climbing gyms with a MoonBoard in ${countries.length} countries, on a map and by country and city. Find the nearest one and, where its board is known, open it in Boardhang.`
 
-export const metadata = gymMetadata({ kind: 'front' }, '/gyms', title, description)
+/** The countries that list a gym, the only ones the page names. */
+function listedCountries(directory: GymDirectory) {
+  return directory.countries.filter((country) => country.listed.length > 0)
+}
 
-export default function GymsIndex() {
+export async function generateMetadata(): Promise<Metadata> {
+  const directory = await getDirectory()
+  const countries = listedCountries(directory)
+  const description = `${directory.listed.length} climbing gyms with a MoonBoard in ${countries.length} countries, on a map and by country and city. Find the nearest one and, where its board is known, open it in Boardhang.`
+  return gymMetadata({ kind: 'front' }, '/gyms', title, description)
+}
+
+export default async function GymsIndex() {
+  const directory = await getDirectory()
+  const countries = listedCountries(directory)
+  const continents = byContinent(countries, (country) => country.listed.length)
   return (
     <>
       <h1 className="text-3xl font-semibold">{title}</h1>
