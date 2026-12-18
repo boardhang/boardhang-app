@@ -7,8 +7,8 @@ import { appMapRegionUrl, getDirectory, plural } from '@/lib/gyms'
 
 type Params = { country: string }
 
-// Every gym in the table has a page: read when the site builds, refreshed once a day, and a
-// gym added since renders on its first visit. An address the table lacks is not found.
+// Every gym in the table has a page: read when the site builds and refreshed once a day, so a
+// gym added since gets its page within a day. An address the read lacks is not found.
 export const revalidate = 86400
 
 export async function generateStaticParams(): Promise<Params[]> {

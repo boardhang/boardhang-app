@@ -57,9 +57,16 @@
 
 do $$
 declare
+    -- The characters that count as space: exactly the ones Python's str.isspace() knows, so
+    -- the table and gym_lib.validate() (which the owner's scripts and the nightly export run)
+    -- agree on what is blank. Spelled out, not [:space:], whose reach depends on the server's
+    -- locale and misses the no-break space a paste from a web page brings along.
+    v_space constant text :=
+        '\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000';
     -- Each rule: the constraint's name, what the owner is told when a gym fails it, and the
-    -- condition a row must meet. A condition that is null passes, in the check and in the
-    -- pre-check alike (all columns tested here but address and website are not null).
+    -- condition a row must meet (SPACE stands for v_space). A condition that is null passes,
+    -- in the check and in the pre-check alike (all columns tested here but address and
+    -- website are not null).
     v_rules constant text[][] := array[
         array['gyms_id_valid',
               'id is not gym- and four or more digits',
@@ -74,13 +81,13 @@ declare
               $c$lat between -90 and 90 and lng between -180 and 180 and not (lat = 0 and lng = 0)$c$],
         array['gyms_names_valid',
               'name, country or city is blank or ?',
-              $c$name ~ '[^[:space:]?]' and country ~ '[^[:space:]?]' and city ~ '[^[:space:]?]'$c$],
+              $c$name ~ '[^SPACE?]' and country ~ '[^SPACE?]' and city ~ '[^SPACE?]'$c$],
         array['gyms_address_valid',
               'address is blank (it must be null or text)',
-              $c$address is null or address ~ '[^[:space:]]'$c$],
+              $c$address is null or address ~ '[^SPACE]'$c$],
         array['gyms_website_valid',
               'website is not an http:// or https:// link without spaces',
-              $c$website is null or website ~ '^https?://[^[:space:]]+$'$c$]
+              $c$website is null or website ~ '^https?://[^SPACE]+$'$c$]
     ];
     v_gyms     regclass := to_regclass('public.gyms');
     v_problems text[]   := '{}';
@@ -100,7 +107,7 @@ begin
     -- The pre-check: every gym against every rule, and no two at one address.
     for i in 1 .. array_length(v_rules, 1) loop
         execute format('select array_agg(id || %L order by id) from public.gyms where not (%s)',
-                       ': ' || v_rules[i][2], v_rules[i][3])
+                       ': ' || v_rules[i][2], replace(v_rules[i][3], 'SPACE', v_space))
             into v_found;
         v_problems := v_problems || coalesce(v_found, '{}');
     end loop;
@@ -123,7 +130,8 @@ begin
     -- The checks, from the same text the pre-check just ran.
     for i in 1 .. array_length(v_rules, 1) loop
         execute format('alter table public.gyms drop constraint if exists %I', v_rules[i][1]);
-        execute format('alter table public.gyms add constraint %I check (%s)', v_rules[i][1], v_rules[i][3]);
+        execute format('alter table public.gyms add constraint %I check (%s)',
+                       v_rules[i][1], replace(v_rules[i][3], 'SPACE', v_space));
     end loop;
 
     alter table public.gyms drop constraint if exists gyms_address_path_key;

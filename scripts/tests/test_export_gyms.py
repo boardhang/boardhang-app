@@ -221,6 +221,26 @@ class ChangeTests(ExportCase):
         self.assertEqual([n for n, (a, b) in enumerate(zip(first, second)) if a != b], [42])
 
 
+class ShortReadTests(ExportCase):
+    """The table refuses a delete, so its count only grows: a read with fewer gyms than the
+    backup already holds is a broken one, however far above MIN_GYMS it is."""
+
+    def test_fewer_gyms_than_the_last_export_writes_nothing(self):
+        self.run_cli(self.server(gyms(lib.MIN_GYMS + 50)))
+        before = self.written()
+        output, code = self.run_cli(self.server(gyms(lib.MIN_GYMS + 49)))
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.written(), before, "the last export must be left as it was")
+        self.assertIn(str(lib.MIN_GYMS + 49), output)
+        self.assertIn(str(lib.MIN_GYMS + 50), output)
+
+    def test_more_gyms_than_the_last_export_is_written(self):
+        self.run_cli(self.server(gyms()))
+        output, code = self.run_cli(self.server(gyms(lib.MIN_GYMS + 1)))
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"wrote {lib.MIN_GYMS + 1} gyms", output)
+
+
 class RefusalTests(ExportCase):
     def setUp(self):
         super().setUp()

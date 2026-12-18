@@ -100,7 +100,7 @@ export async function fetchGyms(): Promise<Gym[]> {
     throw new Error(`gyms: read ${rows.length} rows but the table counts ${total}`)
   }
 
-  const gyms = rows.map(gymFromRow).filter((gym): gym is Gym => gym !== null)
+  const gyms = rows.map(gymFromRow)
   if (gyms.length < MIN_GYMS) {
     throw new Error(`gyms: only ${gyms.length} gyms, fewer than the ${MIN_GYMS} a good read holds`)
   }
@@ -113,33 +113,30 @@ function requireEnv(name: string): string {
   return value
 }
 
-/** A row as the site's `Gym`, or null, with a build log line, for a row the site cannot show:
- *  a state it does not know, or a board or angle the board table lacks. The table's own
- *  checks refuse those, so one means the board table is behind the database. The whole gym
- *  is left out, as the publish script refused such a row, rather than shown with a board
- *  missing: a confirmed gym without its board would say something untrue. */
-function gymFromRow(row: GymRow): Gym | null {
+/** A row as the site's `Gym`. Throws, like every other bad read, on a row the site cannot
+ *  show: a state it does not know, or a board it would show whose layout or angle the board
+ *  table lacks. The table's own checks refuse those, so one means lib/boards.generated.json
+ *  is behind the database. Leaving the gym out would turn its page into a 404 on the next
+ *  refresh; a throw keeps the last good pages and fails the next deploy, naming the gym. */
+function gymFromRow(row: GymRow): Gym {
   if (!STATES.includes(row.state)) {
-    console.warn(`gyms: left out ${row.id}: state ${JSON.stringify(row.state)} is not one the site knows`)
-    return null
+    throw new Error(`gyms: ${row.id} has state ${JSON.stringify(row.state)}, which the site does not know`)
   }
   if (!Array.isArray(row.boards)) {
-    console.warn(`gyms: left out ${row.id}: its boards are not a list`)
-    return null
+    throw new Error(`gyms: ${row.id} has boards that are not a list`)
   }
   const boards: GymBoard[] = []
   for (const entry of row.boards) {
+    // A confirmed gym's page is indexed, so it shows the confirmed boards only: a board a
+    // climber reported for it waits for the owner, and is not looked up at all.
+    if (row.state === 'confirmed' && entry.state !== 'confirmed') continue
     const board = Object.hasOwn(BOARDS, String(entry.layout_id)) ? BOARDS[String(entry.layout_id)] : undefined
     if (!board || !board.angles.includes(entry.angle)) {
-      console.warn(
-        `gyms: left out ${row.id}: ${board ? `${board.name} at ${entry.angle}°` : `layout ${entry.layout_id}`}` +
-          ' is not in lib/boards.generated.json',
+      throw new Error(
+        `gyms: ${row.id} lists ${board ? `${board.name} at ${entry.angle}°` : `layout ${entry.layout_id}`},` +
+          ' which lib/boards.generated.json lacks: run scripts/publish_board_table.py',
       )
-      return null
     }
-    // A confirmed gym's page is indexed, so it shows the confirmed boards only: a board a
-    // climber reported for it waits for the owner.
-    if (row.state === 'confirmed' && entry.state !== 'confirmed') continue
     const holdSets = knownHoldSets(board.holdSets, entry.hold_sets)
     boards.push({
       layoutId: entry.layout_id,

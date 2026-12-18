@@ -142,9 +142,13 @@ begin
         ('gyms_names_valid', $q$update public.gyms set city = '?' where id = 'gym-0100'$q$),
         ('gyms_names_valid', $q$update public.gyms set country = ' ? ' where id = 'gym-0100'$q$),
         ('gyms_names_valid', $q$update public.gyms set country = '  ' where id = 'gym-0100'$q$),
+        -- spaces Python counts but [:space:] misses: a no-break space, an ideographic space
+        ('gyms_names_valid', $q$update public.gyms set name = E'\u00a0' where id = 'gym-0100'$q$),
+        ('gyms_names_valid', $q$update public.gyms set city = E'\u3000\u2009' where id = 'gym-0100'$q$),
         -- the address: null or text
         ('gyms_address_valid', $q$update public.gyms set address = '' where id = 'gym-0100'$q$),
         ('gyms_address_valid', $q$update public.gyms set address = '   ' where id = 'gym-0100'$q$),
+        ('gyms_address_valid', $q$update public.gyms set address = E'\u00a0\u202f' where id = 'gym-0100'$q$),
         -- the website: null or a web link, the site links it as it is
         ('gyms_website_valid', $q$update public.gyms set website = 'www.x.com' where id = 'gym-0100'$q$),
         ('gyms_website_valid', $q$update public.gyms set website = 'javascript:alert(1)' where id = 'gym-0100'$q$),
@@ -153,7 +157,8 @@ begin
         ('gyms_website_valid', $q$update public.gyms set website = E'https://a.com\n' where id = 'gym-0100'$q$),
         ('gyms_website_valid', $q$update public.gyms set website = 'HTTPS://a.com' where id = 'gym-0100'$q$),
         ('gyms_website_valid', $q$update public.gyms set website = 'ftp://a.com' where id = 'gym-0100'$q$),
-        ('gyms_website_valid', $q$update public.gyms set website = '' where id = 'gym-0100'$q$)
+        ('gyms_website_valid', $q$update public.gyms set website = '' where id = 'gym-0100'$q$),
+        ('gyms_website_valid', $q$update public.gyms set website = E'https://a.com\u00a0' where id = 'gym-0100'$q$)
     ) as t(check_name, sql) loop
         begin
             execute c.sql;

@@ -573,8 +573,8 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'   # fails while a c
 Commit the copies with the edit. A board or angle new to the app also needs a migration
 that replaces `gym_setup_is_valid` (see [The two functions](#the-two-functions)). The site
 takes the new copy only when it is deployed by hand ([`site/CLAUDE.md`](../site/CLAUDE.md));
-until then a gym listing the new board is left out of the site, with a line in the build
-log.
+until then a gym that shows the new board stops the site's read: no table change reaches
+the site, and a build fails, naming the gym. Deploy the site soon after the edit.
 
 ### The backup
 
@@ -870,38 +870,64 @@ The database is changed by hand. The rollout comes in three parts, in this order
 Merging this part redeploys the app without `/gyms.json`, which nothing reads; the site
 deploys only by hand.
 
-1. Apply `supabase/migrations/0020_gyms_identity.sql` in the SQL Editor, from the release's
+1. Check that the table holds everything the list file does, since the merge removes the
+   file. From latest `main`, before the merge, run `python3 scripts/sync_gyms.py push` (a dry
+   run; it reads the table with the shell's production key). It must list nothing to insert
+   or update. Gyms listed as "not pushed, use gym_admin.py" are fine: those are reports the
+   table holds and the file lacks. If it lists anything to insert or update, run
+   `python3 scripts/sync_gyms.py push --apply` and run the dry run again.
+2. Keep a copy of the table as it is, from the release's branch:
+   `python3 scripts/export_gyms.py --out ~/gyms-before-0020.json`. It only reads, and it
+   prints how many gyms it wrote. Keep the file until the first backup (step 7) has run.
+3. Apply `supabase/migrations/0020_gyms_identity.sql` in the SQL Editor, from the release's
    branch. It first checks every gym against the new rules. If one fails it stops, lists
    each gym and what is wrong with it, and changes nothing: fix each named gym in the table
-   editor and apply it again. Once it has applied, check that a delete and a slug change are
-   refused. Run this in the SQL Editor: it ends in `rollback`, so it changes nothing even if a
-   rule were missing.
+   editor and apply it again. Once it has applied, check its rules. Run this in the SQL
+   Editor: every write ends in `rollback`, so it changes nothing even if a rule were missing.
 
    ```sql
+   -- the seven new rules and three new triggers are there
+   select count(*) from pg_constraint where conrelid = 'public.gyms'::regclass
+     and conname in ('gyms_id_valid', 'gyms_slugs_valid', 'gyms_pin_valid', 'gyms_names_valid',
+                     'gyms_address_valid', 'gyms_website_valid', 'gyms_address_path_key');  -- 7
+   select count(*) from pg_trigger where tgrelid = 'public.gyms'::regclass
+     and tgname in ('gyms_keep_identity', 'gyms_refuse_delete', 'gyms_refuse_truncate');  -- 3
+   select count(*) from public.gyms;            -- the number step 2 printed
+
+   begin;
+   update public.gyms set slug = slug where id = 'gym-0001';           -- must pass: same value
+   rollback;
    begin;
    update public.gyms set slug = slug || '-x' where id = 'gym-0001';  -- must fail: slug never changes
    rollback;
    begin;
+   update public.gyms set lat = 0, lng = 0 where id = 'gym-0001';     -- must fail: pin at 0, 0
+   rollback;
+   begin;
    delete from public.gyms where id = 'gym-0001';                      -- must fail: gym is never deleted
+   rollback;
+   begin;
+   truncate public.gyms;                                               -- must fail: never emptied
    rollback;
    ```
 
-   Each `begin … rollback` must stop with an error naming the rule ("slug never changes once
-   a gym exists", "gym gym-0001 is never deleted").
-2. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the `boardhang-site` Vercel project
+   The first `begin … rollback` must pass. Each of the others must stop with an error naming
+   its rule ("slug never changes once a gym exists", `gyms_pin_valid`, "gym gym-0001 is never
+   deleted", "the gyms table is never emptied").
+4. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the `boardhang-site` Vercel project
    for Production, the key as a sensitive variable (see [`site/CLAUDE.md`](../site/CLAUDE.md)).
-3. Merge the PR.
-4. Deploy the site by hand from latest `main` with `npx vercel deploy --cwd site --prod --yes`
+5. Merge the PR.
+6. Deploy the site by hand from latest `main` with `npx vercel deploy --cwd site --prod --yes`
    from the repo root (see [`site/CLAUDE.md`](../site/CLAUDE.md)). Check a confirmed gym's
    page, a closed gym's page and `/sitemap.xml`.
-5. Run the first backup: Actions → "Gym data backup" → Run workflow, on `main`. Check that
-   the `gym-data-backup` branch exists with three files (`gyms.json`, `README.md`,
-   `web/vercel.json`) and that the run's log says how many gyms it wrote. Check that the
-   `boardly` Vercel project started no deployment for that branch; if one started and
-   cannot be switched off, stop. Optionally compare the export with the list file the merge
-   removed (`git show <merge-commit>~1:gym-data/gyms.json`): the table must equal it or be
-   ahead of it (it already holds a board for gym-0283 that the file lacked). A second run by
-   hand must say that nothing changed.
+7. Check that the repository has the secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
+   (Settings → Secrets and variables → Actions): without them the backup only warns and
+   still shows green. Then run the first backup: Actions → "Gym data backup" → Run workflow,
+   on `main`. Check that the `gym-data-backup` branch exists with three files (`gyms.json`,
+   `README.md`, `web/vercel.json`) and that the run's log says it wrote as many gyms as
+   step 2 did. Check that the `boardly` Vercel project started no deployment for that
+   branch; if one started and cannot be switched off, stop. A second run by hand must say
+   that nothing changed.
 
 #### Part three: the app's gym screens
 
@@ -1006,12 +1032,17 @@ change in `site/` still needs the manual deploy.
 - **A bad read never replaces good pages.** The read throws on an answer that is not OK, on
   a count that does not add up, and on fewer than 600 gyms. A build then fails, and a daily
   refresh keeps the last good page and tries again later.
-- **A new gym gets its page on its first visit** after the read that holds it. An address
-  that is not in the table is a 404.
-- **A gym whose board or angle is not in `site/lib/boards.generated.json`** is left out of
-  the site, with a line in the build log, rather than shown without its board. That happens
-  only while the site's board copy is behind the database: see [Change the board
-  table](#change-the-board-table).
+- **A new gym gets its page within a day.** The cached read is a day old at most, and a
+  gym's page renders on its first visit after a read that holds it. An address that is not
+  in the read is a 404, and that 404 is kept for a day too: a new gym's address opened
+  before the read held it can take up to two days to show its page. A gym that should be
+  seen sooner needs a deploy.
+- **A gym whose board or angle is not in `site/lib/boards.generated.json`** fails the read,
+  naming the gym, rather than showing it without its board or leaving it out. A build then
+  fails, and the daily refreshes keep the last good pages, so no change in the table reaches
+  the site until the board copy is deployed. That happens only while the site's board copy
+  is behind the database: see [Change the board table](#change-the-board-table). A board a
+  confirmed gym's page would not show (one a climber reported) is never looked up.
 
 - A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
   under its board box, as a strip to swipe through, each photo a link to the full file,

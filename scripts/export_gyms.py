@@ -16,8 +16,8 @@ table write the same bytes, so a day's diff shows exactly the gyms that changed.
 
 Nothing is written, the file already there is left as it was, and the exit is non-zero, when:
   * the read fails,
-  * it holds fewer than `gym_lib.MIN_GYMS` gyms (the table refuses a delete, so a short read
-    is a broken one),
+  * it holds fewer than `gym_lib.MIN_GYMS` gyms, or fewer than the export already in the file
+    (the table refuses a delete, so its count only grows and a short read is a broken one),
   * `gym_lib.validate` refuses a gym as exported, or
   * a gym id in site/lib/gym-photos.ts is not in the table (the site's own photo test checks
     only the ids' shape; it cannot see the table).
@@ -27,6 +27,7 @@ one. Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY: closed gyms are invisible
 key. Writes nothing but the one file.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -118,6 +119,18 @@ def current_text(path):
         return None
 
 
+def gym_count(text):
+    """How many gyms an earlier export holds, or None for no file or one that is not an
+    export (it is then replaced, not compared)."""
+    if text is None:
+        return None
+    try:
+        records = json.loads(text)
+    except ValueError:
+        return None
+    return len(records) if isinstance(records, list) else None
+
+
 def refuse(errors, out):
     for error in errors:
         print(f"REFUSING: {error}", file=sys.stderr)
@@ -143,9 +156,14 @@ def main():
     except Refusal as refusal:
         refuse(refusal.args[0], out)
 
-    if current_text(out) == text:
+    current = current_text(out)
+    if current == text:
         print(f"unchanged: {out} already holds this export of {count} gyms")
         return
+    before = gym_count(current)
+    if before is not None and count < before:
+        refuse([f"read {count} gyms, fewer than the {before} the last export holds "
+                "(the table refuses a delete, so a short read is a broken one)"], out)
     lib.write_text_atomic(out, text)
     print(f"wrote {count} gyms to {out}")
 

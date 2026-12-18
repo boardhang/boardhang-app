@@ -78,8 +78,6 @@ function serve(table: GymRow[], opts: Served = {}) {
   })
 }
 
-let warn: ReturnType<typeof vi.spyOn>
-
 beforeEach(() => {
   vi.stubEnv('SUPABASE_URL', URL_BASE)
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', KEY)
@@ -90,7 +88,6 @@ beforeEach(() => {
       throw new Error('unexpected fetch')
     }),
   )
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
 afterEach(() => {
@@ -247,25 +244,15 @@ describe('fetchGyms mapping', () => {
     expect(gym).toMatchObject({ id: 'gym-0001', state: 'closed' })
   })
 
-  it('leaves out a gym with a board of an unknown layout or angle, logs it, and returns the rest', async () => {
-    const unknownLayout = row(1, { state: 'confirmed', boards: [rowBoard({ layout_id: 99 })] })
-    const unknownAngle = row(2, { state: 'confirmed', boards: [rowBoard({ layout_id: 6, angle: 25 })] })
-    const fine = row(3, { state: 'confirmed', boards: [rowBoard()] })
-    vi.stubGlobal('fetch', serve([unknownLayout, unknownAngle, fine, ...filler()]))
-    const gyms = await fetchGyms()
-    expect(gyms).toHaveLength(MIN_GYMS + 1)
-    expect(gyms[0].id).toBe('gym-0003')
-    expect(gyms.some((g) => g.id === 'gym-0001' || g.id === 'gym-0002')).toBe(false)
-    expect(warn).toHaveBeenCalledTimes(2)
-    expect(String(warn.mock.calls[0][0])).toContain('gym-0001')
-    expect(String(warn.mock.calls[1][0])).toContain('gym-0002')
-  })
-
-  it('leaves out a gym with a state the site does not know', async () => {
-    vi.stubGlobal('fetch', serve([row(1, { state: 'gone' as GymRow['state'] }), ...filler()]))
-    const gyms = await fetchGyms()
-    expect(gyms.some((g) => g.id === 'gym-0001')).toBe(false)
-    expect(warn).toHaveBeenCalledTimes(1)
+  it("keeps a confirmed gym whose board the site lacks is only a reported one it would not show", async () => {
+    const confirmed = row(1, {
+      state: 'confirmed',
+      boards: [rowBoard({ state: 'confirmed' }), rowBoard({ layout_id: 99, state: 'reported' })],
+    })
+    vi.stubGlobal('fetch', serve([confirmed, ...filler()]))
+    const [gym] = await fetchGyms()
+    expect(gym.id).toBe('gym-0001')
+    expect(gym.boards).toHaveLength(1)
   })
 })
 
@@ -310,10 +297,24 @@ describe('fetchGyms refuses a bad read', () => {
     expect((await failure()).message).toMatch(String(MIN_GYMS))
   })
 
-  it('counts the floor after leaving rows out', async () => {
-    const bad = row(1, { state: 'confirmed', boards: [rowBoard({ layout_id: 99 })] })
-    vi.stubGlobal('fetch', serve([bad, ...rows(MIN_GYMS).slice(1)]))
-    await failure()
+  // A gym the site cannot show means lib/boards.generated.json is behind the table. Leaving
+  // the gym out would turn its page into a 404 on the next refresh; throwing keeps the last
+  // good pages and fails the next deploy, naming the gym.
+  it('throws on a shown board of a layout the board table lacks, naming the gym', async () => {
+    const bad = row(7, { state: 'confirmed', boards: [rowBoard({ layout_id: 99 })] })
+    vi.stubGlobal('fetch', serve([bad, ...filler()]))
+    expect((await failure()).message).toMatch(/gym-0007.*layout 99/)
+  })
+
+  it("throws on a shown board at an angle the board table lacks, a reported gym's included", async () => {
+    const bad = row(7, { state: 'reported', boards: [rowBoard({ layout_id: 6, angle: 25, state: 'reported' })] })
+    vi.stubGlobal('fetch', serve([bad, ...filler()]))
+    expect((await failure()).message).toMatch(/gym-0007.*25°/)
+  })
+
+  it('throws on a state the site does not know', async () => {
+    vi.stubGlobal('fetch', serve([row(7, { state: 'gone' as GymRow['state'] }), ...filler()]))
+    expect((await failure()).message).toMatch(/gym-0007.*gone/)
   })
 
   it('throws on an empty table', async () => {
