@@ -21,6 +21,11 @@ REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file
 # that write pins do, so the nightly export of the table, which rounds to this, stays stable.
 COORD_DECIMALS = 7
 
+# The fewest gyms a good read of the whole table holds, safely below the 682 it held when the
+# site first read it. The table refuses a delete (a gym is retired by closing it), so the count
+# only grows: fewer means a broken read. site/lib/gyms-source.ts has the same floor.
+MIN_GYMS = 600
+
 # Key order of a gym record as `validate` checks it: the `gyms` table's columns, with the slugs
 # in camel case and each board as `BOARD_ENTRY_KEYS`. `boards` is the list of every board the
 # gym has, empty for a gym with none.
