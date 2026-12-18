@@ -145,8 +145,8 @@ function computeSnapshot(): StoreSnapshot {
     .map((id) => boardByLayoutId(id))
     .filter((b): b is CatalogBoardDef => b !== undefined)
   // The active board is always shown as one the user owns: prefer the stored
-  // active board when it's owned, else fall back to the MRU front (mirrors the
-  // cold-launch redirect in router.tsx). Guards legacy state where the stored
+  // active board when it's owned, else fall back to the MRU front, so callers
+  // (Home, the Search tab) can use it as-is whenever a board is added. Guards legacy state where the stored
   // active board predates the added list. Empty added list → first-run screen,
   // so the DEFAULT_ACTIVE fallback is never actually surfaced there.
   const activeId = getActiveBoardId()

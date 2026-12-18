@@ -1,12 +1,15 @@
 // Client-side route tree for the PWA (code-based, no file-route codegen).
 //
-// The URL is the sole source of truth for every explicit route — localStorage is
-// consulted only to build the bare-`/` redirect on a cold launch (see
-// `catalogNavTarget`). History routing gives clean, shareable URLs; the deploy
+// The URL is the sole source of truth for every explicit route — localStorage only
+// seeds the catalog target that Home and the Search tab open (see `catalogNavTarget`).
+// History routing gives clean, shareable URLs; the deploy
 // host serves index.html for unknown paths (vite PWA navigateFallback).
 //
-//   /                        → redirect: no boards → /boards, else last catalog
-//   /boards                  → MyBoards (global, not board-scoped)
+//   /                        → HomeScreen (the Home tab); no boards → redirect to /boards
+//   /boards                  → FirstBoard (first-run page); with boards → redirect to /
+//   /boards/add              → AddBoardPick  (add a board, step 1: which board)
+//   /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
+//   /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 //   /logbook                 → LogbookScreen
 //   /logbook/import          → ImportFromMoonBoardScreen (guided GDPR data request)
 //   /lists                   → ListsScreen  (Saved Lists index; requires sign-in)
@@ -24,11 +27,13 @@ import {
   createRouter,
   redirect,
   stripSearchParams,
-  useNavigate,
   type RouterHistory,
 } from '@tanstack/react-router'
 import { AppLayout } from './shell/AppLayout'
-import { MyBoards } from './shell/MyBoards'
+import { FirstBoard } from './boards/FirstBoard'
+import { HomeScreen } from './home/HomeScreen'
+import { AddBoardPick } from './boards/AddBoardPick'
+import { AddBoardSetupRoute, EditBoardRoute } from './boards/boardRoutes'
 import { SettingsScreen } from './shell/SettingsScreen'
 import { LogbookScreen } from './logbook/LogbookScreen'
 import { ImportFromMoonBoardScreen } from './logbook/ImportFromMoonBoardScreen'
@@ -37,23 +42,10 @@ import { ListDetailScreen } from './lists/ListDetailScreen'
 import { CatalogScreen } from './catalog/CatalogScreen'
 import { JoinSession } from './sessions/JoinSession'
 import { boardByLayoutId } from './board/boards'
-import { getActiveBoardId, getAddedBoardIds } from './board/boardStore'
-import { catalogNavTarget } from './catalog/catalogNav'
+import { getAddedBoardIds } from './board/boardStore'
 import { CATALOG_SEARCH_DEFAULTS, validateCatalogSearch } from './catalog/catalogSearch'
 import { LOGBOOK_SEARCH_DEFAULTS, validateLogbookSearch } from './logbook/logbookSearch'
 import { IMPORT_SEARCH_DEFAULTS, validateImportSearch } from './logbook/importSearch'
-
-function BoardsRoute() {
-  const navigate = useNavigate()
-  return (
-    <MyBoards
-      onActivated={(layoutId) => {
-        const board = boardByLayoutId(layoutId)
-        if (board) void navigate(catalogNavTarget(board))
-      }}
-    />
-  )
-}
 
 function buildRouteTree() {
   const rootRoute = createRootRoute({
@@ -64,24 +56,59 @@ function buildRouteTree() {
     ),
   })
 
-  // Bare `/` — the only place localStorage seeds a route. Cold launch lands here.
+  // Home, where a cold launch lands. With no board added there is nothing to show, so
+  // it sends on to the first-run page.
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
     beforeLoad: () => {
-      const added = getAddedBoardIds()
-      if (added.length === 0) throw redirect({ to: '/boards' })
-      // Prefer the active board when it's actually added, else the MRU front.
-      const activeId = getActiveBoardId()
-      const targetId = added.includes(activeId) ? activeId : added[0]
-      throw redirect(catalogNavTarget(boardByLayoutId(targetId)!))
+      if (getAddedBoardIds().length === 0) throw redirect({ to: '/boards' })
     },
+    component: HomeScreen,
   })
 
+  // The first-run page. With a board added there is nothing to show here, so it sends
+  // on to `/` (Home) — which also keeps every "fall back to /boards" caller landing
+  // somewhere useful.
   const boardsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/boards',
-    component: BoardsRoute,
+    beforeLoad: () => {
+      if (getAddedBoardIds().length > 0) throw redirect({ to: '/' })
+    },
+    component: FirstBoard,
+  })
+
+  const addBoardRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/boards/add',
+    component: AddBoardPick,
+  })
+
+  const addBoardSetupRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/boards/add/$layoutId',
+    beforeLoad: ({ params }) => {
+      const id = Number(params.layoutId)
+      if (boardByLayoutId(id) === undefined) throw redirect({ to: '/boards/add' })
+      // Already added: there is nothing to add, so open its edit page instead.
+      if (getAddedBoardIds().includes(id)) {
+        throw redirect({ to: '/boards/$layoutId/edit', params })
+      }
+    },
+    component: AddBoardSetupRoute,
+  })
+
+  const editBoardRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/boards/$layoutId/edit',
+    beforeLoad: ({ params }) => {
+      // Not added (or not a board at all): the add flow sorts out which.
+      if (!getAddedBoardIds().includes(Number(params.layoutId))) {
+        throw redirect({ to: '/boards/add/$layoutId', params })
+      }
+    },
+    component: EditBoardRoute,
   })
 
   const logbookRoute = createRoute({
@@ -123,8 +150,14 @@ function buildRouteTree() {
     path: '/board/$layoutId/catalog',
     validateSearch: validateCatalogSearch,
     search: { middlewares: [stripSearchParams(CATALOG_SEARCH_DEFAULTS)] },
+    // A different board or angle is a different slab, so the screen starts fresh. Without
+    // this an in-place switch (a tile tapped in the boards drawer, browser Back between
+    // two boards' catalogs) renders once with the previous slab's loaded problems under
+    // the new board, and effects that wait for "loaded" act on the wrong data.
+    remountDeps: ({ params, search }) => ({ layoutId: params.layoutId, angle: search.angle }),
     beforeLoad: ({ params }) => {
-      // Unknown board (not in the registry) → bounce to My Boards. A registry-valid
+      // Unknown board (not in the registry) → bounce to /boards, which lands on Home
+      // or the first-run page. A registry-valid
       // but un-added board is allowed through: the screen shows a read-only preview
       // with an "Add this board" affordance (plan §3).
       if (boardByLayoutId(Number(params.layoutId)) === undefined) {
@@ -144,6 +177,9 @@ function buildRouteTree() {
   return rootRoute.addChildren([
     indexRoute,
     boardsRoute,
+    addBoardRoute,
+    addBoardSetupRoute,
+    editBoardRoute,
     logbookRoute,
     logbookImportRoute,
     settingsRoute,

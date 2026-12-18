@@ -53,8 +53,8 @@ export function initAnalytics(router: AnyRouter): void {
 
   // Report from the router instead of the script's own pushState tracking: the
   // router knows the route template (so `/board/7/catalog` and `/board/9/catalog`
-  // group as one screen), and it reports where a navigation resolved — the bare
-  // `/` always redirects, and the script would count that hop as a view of `/`.
+  // group as one screen), and it reports where a navigation resolved — a redirect hop
+  // (such as `/boards` -> `/` once a board is added) is not counted as a view.
   inject({ beforeSend, disableAutoTrack: true })
 
   router.subscribe('onResolved', ({ toLocation, pathChanged }) => {

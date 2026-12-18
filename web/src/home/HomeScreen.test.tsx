@@ -1,0 +1,258 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { addBoard, setActiveHoldSetsRaw, setAngle } from '../board/boardStore'
+import { boardByLayoutId } from '../board/boards'
+import type { Ascent } from '../logbook/ascents'
+import type { Session, SessionMember } from '../sessions/sessionsTypes'
+
+const h = vi.hoisted(() => ({
+  status: 'signedInWithProfile' as string,
+  selfId: 'me' as string | null,
+  activeSession: null as unknown,
+  liveSessions: [] as unknown[],
+  rosters: {} as Record<string, unknown[]>,
+  ascents: [] as unknown[],
+  unseen: {} as Record<string, number>,
+  navigate: vi.fn(),
+  markSeen: vi.fn(),
+  resumeSession: vi.fn(),
+  navigateToSessionBoard: vi.fn(),
+}))
+vi.mock('@tanstack/react-router', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  useNavigate: () => h.navigate,
+}))
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({ status: h.status, profile: h.status === 'signedOut' ? null : { id: 'me' } }),
+}))
+vi.mock('../sessions/sessionsStore', () => ({
+  useSessions: () => ({ activeSession: h.activeSession, selfId: h.selfId }),
+  listMyLiveSessions: async () => h.liveSessions,
+  resumeSession: (...a: unknown[]) => h.resumeSession(...a),
+}))
+vi.mock('../sessions/sessionNav', () => ({
+  navigateToSessionBoard: (...a: unknown[]) => h.navigateToSessionBoard(...a),
+}))
+vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
+vi.mock('../logbook/ascents', () => ({
+  useEnsureAscentsLoaded: () => ({ status: 'loaded', ascents: h.ascents, error: null }),
+}))
+vi.mock('../catalog/benchmarkNewsStore', () => ({
+  refreshBenchmarkNews: async () => {},
+  unseenCount: (layoutId: number, angle: number) => h.unseen[`${layoutId}:${angle}`] ?? 0,
+  useBenchmarkNewsVersion: () => 0,
+  getWatermark: () => '2026-12-01T00:00:00.000Z',
+  markSeen: (...a: unknown[]) => h.markSeen(...a),
+}))
+
+import { HomeScreen } from './HomeScreen'
+import { lastSessionDay } from './lastSessionDay'
+
+const MB2024 = 3
+
+const session = (id: string, name = 'Tuesday crew'): Session => ({
+  id,
+  ownerId: 'me',
+  name,
+  boardLayoutId: MB2024,
+  expiresAt: '2026-12-19T00:00:00Z',
+  createdAt: '2026-12-18T19:12:00Z',
+  updatedAt: '2026-12-18T19:12:00Z',
+  deleted: false,
+  litProblemId: null,
+  litBy: null,
+  litAt: null,
+})
+
+const member = (userId: string, displayName: string): SessionMember => ({
+  userId,
+  joinedAt: '2026-12-18T19:12:00Z',
+  handle: null,
+  displayName,
+  avatarUrl: null,
+})
+
+const ascent = (id: string, date: string, over: Partial<Ascent> = {}): Ascent => ({
+  id,
+  date,
+  sourceCatalogId: `p-${id}`,
+  userProblemId: null,
+  problemName: `Problem ${id}`,
+  problemGrade: '6C+',
+  votedGrade: '6C+',
+  tries: 1,
+  stars: 0,
+  comment: '',
+  sent: true,
+  boardLayoutId: MB2024,
+  ...over,
+})
+
+beforeEach(() => {
+  h.status = 'signedInWithProfile'
+  h.selfId = 'me'
+  h.activeSession = null
+  h.liveSessions = []
+  h.rosters = {}
+  h.ascents = []
+  h.unseen = {}
+  h.navigate.mockClear()
+  h.markSeen.mockClear()
+  h.resumeSession.mockReset().mockResolvedValue({ live: true })
+  h.navigateToSessionBoard.mockClear()
+  localStorage.clear()
+  window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
+  addBoard(MB2024)
+})
+
+describe('HomeScreen — the board card', () => {
+  it('names the active board, its angle and hold sets, and the whole card browses its catalog', () => {
+    render(<HomeScreen />)
+    const card = within(screen.getByRole('region', { name: boardByLayoutId(MB2024)!.name }))
+    expect(card.getByRole('heading', { name: boardByLayoutId(MB2024)!.name })).toBeInTheDocument()
+    expect(card.getByText('40° · all hold sets')).toBeInTheDocument()
+    expect(card.getByText('Browse problems')).toBeInTheDocument()
+    fireEvent.click(card.getByRole('button', { name: 'Browse problems' }))
+    expect(h.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/board/$layoutId/catalog', params: { layoutId: String(MB2024) } }),
+    )
+  })
+
+  it('counts the hold sets on the wall when not all are', () => {
+    setActiveHoldSetsRaw(MB2024, String(boardByLayoutId(MB2024)!.holdSets[0].id))
+    render(<HomeScreen />)
+    expect(screen.getByText(/^40° · 1 of \d+ hold sets$/)).toBeInTheDocument()
+  })
+
+  it('shows no chip without unseen new benchmarks', () => {
+    render(<HomeScreen />)
+    expect(screen.queryByRole('button', { name: /new benchmark/ })).toBeNull()
+  })
+
+  it('the chip counts the unseen benchmarks at the board’s angle and opens them', () => {
+    setAngle(MB2024, 25)
+    h.unseen[`${MB2024}:25`] = 3
+    render(<HomeScreen />)
+    // The chip takes the place of the "Browse problems" line; the card still browses.
+    expect(screen.queryByText('Browse problems')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Browse problems' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'View 3 new benchmarks' }))
+    expect(h.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: '/board/$layoutId/catalog',
+        search: expect.objectContaining({ newSince: '2026-12-01T00:00:00.000Z', problem: '' }),
+      }),
+    )
+    expect(h.markSeen).toHaveBeenCalledWith(MB2024, 25)
+  })
+
+  it('says "1 new benchmark" for one', () => {
+    h.unseen[`${MB2024}:40`] = 1
+    render(<HomeScreen />)
+    expect(screen.getByRole('button', { name: 'View 1 new benchmark' })).toBeInTheDocument()
+  })
+})
+
+describe('HomeScreen — resume session', () => {
+  it('lists sessions to resume with their members’ names', async () => {
+    h.liveSessions = [session('s1')]
+    h.rosters = { s1: [member('me', 'Paul'), member('a', 'Anna'), member('l', 'Leo')] }
+    render(<HomeScreen />)
+    expect(await screen.findByRole('heading', { name: 'Resume session' })).toBeInTheDocument()
+    const row = screen.getByRole('button', { name: 'Resume Anna, Leo and you' })
+    expect(within(row).getByText(boardByLayoutId(MB2024)!.name)).toBeInTheDocument()
+  })
+
+  it('names the user "you" on a cold launch, before the sessions store knows their id', async () => {
+    h.selfId = null
+    h.liveSessions = [session('s1')]
+    h.rosters = { s1: [member('me', 'Paul'), member('a', 'Anna')] }
+    render(<HomeScreen />)
+    expect(await screen.findByRole('button', { name: 'Resume Anna and you' })).toBeInTheDocument()
+  })
+
+  it('a busy session shows its name, the climber count and +N', async () => {
+    h.liveSessions = [session('s1')]
+    h.rosters = { s1: ['me', 'a', 'b', 'c', 'd', 'e', 'f'].map((id) => member(id, id)) }
+    render(<HomeScreen />)
+    const row = await screen.findByRole('button', { name: 'Resume Tuesday crew' })
+    expect(within(row).getByText(`7 climbers · ${boardByLayoutId(MB2024)!.name}`)).toBeInTheDocument()
+    expect(within(row).getByText('+4')).toBeInTheDocument()
+  })
+
+  it('resumes the tapped session', async () => {
+    h.liveSessions = [session('s1')]
+    render(<HomeScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume Tuesday crew' }))
+    await waitFor(() => expect(h.navigateToSessionBoard).toHaveBeenCalled())
+    expect(h.resumeSession).toHaveBeenCalledWith(h.liveSessions[0])
+  })
+
+  it('hides while a session is active', async () => {
+    h.activeSession = session('s0')
+    h.liveSessions = [session('s1')]
+    render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: 'Resume session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Resume / })).toBeNull()
+  })
+})
+
+describe('HomeScreen — last session', () => {
+  it('lists the newest day on this board, at most three climbs', () => {
+    h.ascents = [
+      ascent('a', '2026-12-17T20:00:00Z', { tries: 1 }),
+      ascent('b', '2026-12-17T19:30:00Z', { tries: 3, sent: false }),
+      ascent('c', '2026-12-17T19:00:00Z', { tries: 2 }),
+      ascent('d', '2026-12-17T18:30:00Z'),
+      ascent('old', '2026-12-10T18:00:00Z'),
+      ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 }),
+    ]
+    render(<HomeScreen />)
+    expect(screen.getByRole('heading', { name: /^Last session · / })).toBeInTheDocument()
+    const rows = screen.getAllByRole('button', { name: /^Open Problem / })
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Open Problem a',
+      'Open Problem b',
+      'Open Problem c',
+    ])
+    expect(within(rows[0]).getByText('Sent · Flash')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('3 tries')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('Sent · 2 tries')).toBeInTheDocument()
+  })
+
+  it('a one-try send of a problem logged on an earlier day reads "Session flash", as in the Logbook', () => {
+    h.ascents = [
+      ascent('a', '2026-12-17T20:00:00Z', { sourceCatalogId: 'p-x' }),
+      ascent('b', '2026-12-10T18:00:00Z', { sourceCatalogId: 'p-x', tries: 4, sent: false }),
+    ]
+    render(<HomeScreen />)
+    expect(within(screen.getByRole('button', { name: 'Open Problem a' })).getByText('Sent · Session flash')).toBeInTheDocument()
+  })
+
+  it('a climb opens its problem in the Logbook', () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Problem a' }))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook', search: { problem: 'p-a' } })
+  })
+
+  it('hides when signed out or when nothing is logged on this board', () => {
+    h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
+    const { unmount } = render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+    unmount()
+    h.status = 'signedOut'
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+  })
+})
+
+describe('lastSessionDay', () => {
+  const now = new Date(2026, 11, 18, 21, 0)
+  it('reads today, yesterday, else the date', () => {
+    expect(lastSessionDay(new Date(2026, 11, 18, 9, 0), now)).toBe('today')
+    expect(lastSessionDay(new Date(2026, 11, 17, 23, 0), now)).toBe('yesterday')
+    expect(lastSessionDay(new Date(2026, 11, 10, 18, 0), now)).not.toMatch(/today|yesterday/)
+  })
+})
