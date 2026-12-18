@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../supabase/client'
 import { avatarPublicUrl } from '../auth/avatarStorage'
-import { fromSessionMemberRow, type SessionMember } from './sessionsTypes'
+import { fromSessionMemberRow, type Session, type SessionMember } from './sessionsTypes'
 
 /** Members per session id, oldest join first. Sessions with no readable members are absent. */
 export type SessionRosters = Record<string, SessionMember[]>
@@ -51,20 +51,21 @@ export async function fetchSessionRosters(sessionIds: string[]): Promise<Session
   return rosters
 }
 
-/** The rosters of the given sessions, refetched when the set of ids changes. Empty while
- *  loading or on failure. */
-export function useSessionRosters(sessionIds: string[]): SessionRosters {
-  const key = [...sessionIds].sort().join(',')
+/** The rosters of the given sessions. Refetched whenever the caller hands in a new list, so
+ *  pass a list that changes identity when it is reloaded (useResumableSessions' `resumable`
+ *  does, on every refetch): someone who joins shows up with the next list refresh. Empty
+ *  while loading or on failure. */
+export function useSessionRosters(sessions: Session[]): SessionRosters {
   const [rosters, setRosters] = useState<SessionRosters>({})
   useEffect(() => {
-    if (key === '') return
+    if (sessions.length === 0) return
     let alive = true
-    void fetchSessionRosters(key.split(',')).then((next) => {
+    void fetchSessionRosters(sessions.map((s) => s.id)).then((next) => {
       if (alive) setRosters(next)
     })
     return () => {
       alive = false
     }
-  }, [key])
-  return key === '' ? {} : rosters
+  }, [sessions])
+  return sessions.length === 0 ? {} : rosters
 }

@@ -178,11 +178,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
     else if (next === 'settings') void navigate({ to: '/settings' })
     else if (next === 'lists') void navigate({ to: '/lists' })
     else {
-      // Search button → the active board's catalog (falls back to the MRU front).
-      const board = addedBoards.some((b) => b.layoutId === activeBoard.layoutId)
-        ? activeBoard
-        : addedBoards[0]
-      if (board) void navigate(catalogNavTarget(board))
+      // Search button → the active board's catalog (with any board added, the store's
+      // active board is one of them).
+      if (addedBoards.length > 0) void navigate(catalogNavTarget(activeBoard))
     }
   }
 

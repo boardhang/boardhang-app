@@ -32,7 +32,6 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
   applyFilters,
-  DEFAULT_FILTERS,
   setterOptions,
   type FilterContext,
   type FilterState,
@@ -44,12 +43,12 @@ import { useFavorites } from './favoritesStore'
 import {
   fetchEventIdsSince,
   filterNewsIds,
-  getWatermark,
   markSeen,
   refreshBenchmarkNews,
   useBenchmarkNewsVersion,
 } from './benchmarkNewsStore'
 import { NewBenchmarksBanner } from './NewBenchmarksBanner'
+import { newBenchmarksSearch } from './catalogNav'
 import { loadLists, useSavedLists } from '../lists/listsStore'
 import { useListMemberIds } from '../lists/useListMemberIds'
 import { useSlab } from './useSlab'
@@ -395,17 +394,8 @@ export function CatalogScreen() {
   // Banner action: capture the current watermark (defines the URL's slab-scoped view), reset
   // other filters, then advance the watermark so the banner + dot clear in the same frame.
   const openNewBenchmarks = useCallback(() => {
-    const watermark = getWatermark(board.layoutId, angle) ?? new Date().toISOString()
-    void navigate({
-      search: (prev) => ({
-        ...prev,
-        ...filtersToSearch(DEFAULT_FILTERS),
-        angle: prev.angle,
-        problem: '',
-        newSince: watermark,
-      }),
-      replace: true,
-    })
+    const view = newBenchmarksSearch(board.layoutId, angle)
+    void navigate({ search: (prev) => ({ ...prev, ...view }), replace: true })
     markSeen(board.layoutId, angle)
   }, [board.layoutId, angle, navigate])
 

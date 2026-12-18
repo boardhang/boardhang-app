@@ -7,6 +7,7 @@ import type { Session, SessionMember } from '../sessions/sessionsTypes'
 
 const h = vi.hoisted(() => ({
   status: 'signedInWithProfile' as string,
+  selfId: 'me' as string | null,
   activeSession: null as unknown,
   liveSessions: [] as unknown[],
   rosters: {} as Record<string, unknown[]>,
@@ -21,9 +22,11 @@ vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
 }))
-vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: h.status }) }))
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({ status: h.status, profile: h.status === 'signedOut' ? null : { id: 'me' } }),
+}))
 vi.mock('../sessions/sessionsStore', () => ({
-  useSessions: () => ({ activeSession: h.activeSession, selfId: 'me' }),
+  useSessions: () => ({ activeSession: h.activeSession, selfId: h.selfId }),
   listMyLiveSessions: async () => h.liveSessions,
   resumeSession: (...a: unknown[]) => h.resumeSession(...a),
 }))
@@ -87,6 +90,7 @@ const ascent = (id: string, date: string, over: Partial<Ascent> = {}): Ascent =>
 
 beforeEach(() => {
   h.status = 'signedInWithProfile'
+  h.selfId = 'me'
   h.activeSession = null
   h.liveSessions = []
   h.rosters = {}
@@ -149,6 +153,14 @@ describe('HomeScreen — resume session', () => {
     expect(within(row).getByText(boardByLayoutId(MB2024)!.name)).toBeInTheDocument()
   })
 
+  it('names the user "you" on a cold launch, before the sessions store knows their id', async () => {
+    h.selfId = null
+    h.liveSessions = [session('s1')]
+    h.rosters = { s1: [member('me', 'Paul'), member('a', 'Anna')] }
+    render(<HomeScreen />)
+    expect(await screen.findByRole('button', { name: 'Resume Anna and you' })).toBeInTheDocument()
+  })
+
   it('a busy session shows its name, the climber count and +N', async () => {
     h.liveSessions = [session('s1')]
     h.rosters = { s1: ['me', 'a', 'b', 'c', 'd', 'e', 'f'].map((id) => member(id, id)) }
@@ -196,6 +208,15 @@ describe('HomeScreen — last session', () => {
     expect(within(rows[0]).getByText('Sent · Flash')).toBeInTheDocument()
     expect(within(rows[1]).getByText('3 tries')).toBeInTheDocument()
     expect(within(rows[2]).getByText('Sent · 2 tries')).toBeInTheDocument()
+  })
+
+  it('a one-try send of a problem logged on an earlier day reads "Session flash", as in the Logbook', () => {
+    h.ascents = [
+      ascent('a', '2026-12-17T20:00:00Z', { sourceCatalogId: 'p-x' }),
+      ascent('b', '2026-12-10T18:00:00Z', { sourceCatalogId: 'p-x', tries: 4, sent: false }),
+    ]
+    render(<HomeScreen />)
+    expect(within(screen.getByRole('button', { name: 'Open Problem a' })).getByText('Sent · Session flash')).toBeInTheDocument()
   })
 
   it('a climb opens its problem in the Logbook', () => {

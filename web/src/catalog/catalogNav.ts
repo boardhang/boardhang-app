@@ -1,14 +1,15 @@
-// Builds a navigation target for a board's catalog, seeded from its cold-launch
-// filters and persisted angle. Shared by Home, the boards drawer and the nav Search
-// button so both reproduce the last-active catalog identically.
-//
-// Lives here (not in router.tsx) so both the router and the AppLayout shell can
-// import it without a router <-> shell import cycle.
+// Navigation targets for a board's catalog. `catalogNavTarget` rebuilds the last-active
+// catalog from the board's persisted angle and cold-launch filters; every place that opens a
+// board's catalog (Home, the boards drawer, the nav Search button, a session landing) goes
+// through it, so they all reproduce it identically. `newBenchmarksSearch` is the search for the new-benchmarks view
+// that Home's chip and the catalog banner open.
 
 import { boardByLayoutId, defaultAngle, type CatalogBoardDef } from '../board/boards'
 import { getAngle } from '../board/boardStore'
 import { loadSeed } from './filterSeed'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from './catalogSearch'
+import { getWatermark } from './benchmarkNewsStore'
+import { DEFAULT_FILTERS } from './filters'
 
 export { boardByLayoutId }
 
@@ -32,5 +33,16 @@ export function catalogNavTarget(board: CatalogBoardDef) {
       ...filtersToSearch(loadSeed(board.layoutId, angle)),
       angle: angle === defaultAngle(board) ? 0 : angle,
     },
+  }
+}
+
+/** The search for a slab's new-benchmarks view: the other filters reset, no problem open,
+ *  and `newSince` = the slab's watermark as it stands. Build it BEFORE `markSeen` advances
+ *  the watermark, or the view comes up empty. */
+export function newBenchmarksSearch(layoutId: number, angle: number) {
+  return {
+    ...filtersToSearch(DEFAULT_FILTERS),
+    problem: '',
+    newSince: getWatermark(layoutId, angle) ?? new Date().toISOString(),
   }
 }

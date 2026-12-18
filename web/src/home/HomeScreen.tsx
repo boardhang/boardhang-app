@@ -17,17 +17,15 @@ import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
 import { BoardPicture } from '../boards/BoardPicture'
 import {
-  getWatermark,
   markSeen,
   refreshBenchmarkNews,
   unseenCount,
   useBenchmarkNewsVersion,
 } from '../catalog/benchmarkNewsStore'
-import { catalogNavTarget } from '../catalog/catalogNav'
-import { filtersToSearch } from '../catalog/catalogSearch'
-import { DEFAULT_FILTERS } from '../catalog/filters'
+import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { useAuth } from '../auth/AuthProvider'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
+import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
 import { triesLabel } from '../logbook/tryBucket'
 import { MemberAvatar } from '../sessions/MemberAvatar'
@@ -40,6 +38,8 @@ import { Button } from '@/components/ui/button'
 import { lastSessionDay } from './lastSessionDay'
 import { resumeRowText } from './resumeRowText'
 
+const NO_SESSIONS: Session[] = []
+
 const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
 
 /** Climbs shown under "Last session". */
@@ -47,12 +47,9 @@ const LAST_SESSION_ROWS = 3
 
 export function HomeScreen() {
   const { addedBoards, activeBoard } = useBoardStore()
-  // The store falls back to a default board that may not be added; Home is about a board
-  // the user chose, so use the front of their list in that case.
-  const board = addedBoards.some((b) => b.layoutId === activeBoard.layoutId)
-    ? activeBoard
-    : addedBoards[0]
-  if (!board) return null
+  // With any board added, the store's active board is always one of them.
+  if (addedBoards.length === 0) return null
+  const board = activeBoard
 
   return (
     <div className="flex flex-1 flex-col gap-5 pt-1">
@@ -80,15 +77,11 @@ function BoardCard({ board }: { board: CatalogBoardDef }) {
     return unseenCount(board.layoutId, angle)
   }, [newsVersion, board.layoutId, angle])
 
-  // The chip does what the catalog banner's "View" does: open the new-benchmarks view
-  // from the current watermark, with the other filters reset, and mark them seen.
+  // The chip does what the catalog banner's "View" does: open the new-benchmarks view,
+  // then mark them seen (the view's search is built first, from the old watermark).
   const openNew = () => {
     const target = catalogNavTarget(board)
-    const watermark = getWatermark(board.layoutId, angle) ?? new Date().toISOString()
-    void navigate({
-      ...target,
-      search: { ...target.search, ...filtersToSearch(DEFAULT_FILTERS), problem: '', newSince: watermark },
-    })
+    void navigate({ ...target, search: { ...target.search, ...newBenchmarksSearch(board.layoutId, angle) } })
     markSeen(board.layoutId, angle)
   }
 
@@ -128,9 +121,13 @@ function BoardCard({ board }: { board: CatalogBoardDef }) {
 // ── Sessions to resume ─────────────────────────────────────────────────────────
 
 function ResumeSessions() {
-  const { activeSession, selfId } = useSessions()
+  const { activeSession, selfId: storeSelfId } = useSessions()
+  const { profile } = useAuth()
+  // The sessions store learns the user's id only once a session is adopted, so on a cold
+  // launch with nothing active fall back to the signed-in profile's id.
+  const selfId = storeSelfId ?? profile?.id ?? null
   const { resumable, resumingId, endedNotice, onResume } = useResumableSessions()
-  const rosters = useSessionRosters(activeSession ? [] : resumable.map((s) => s.id))
+  const rosters = useSessionRosters(activeSession ? NO_SESSIONS : resumable)
 
   if (activeSession) return null
   if (resumable.length === 0) {
@@ -208,10 +205,13 @@ function LastSession({ board }: { board: CatalogBoardDef }) {
   const navigate = useNavigate()
   const { status } = useAuth()
   const { ascents } = useEnsureAscentsLoaded()
-  const last = useMemo(
-    () => daySessions(ascents.filter((a) => a.boardLayoutId === board.layoutId))[0],
+  const boardAscents = useMemo(
+    () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
     [ascents, board.layoutId],
   )
+  const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
+  // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
+  const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
   if (status === 'signedOut' || !last) return null
 
   return (
@@ -225,7 +225,7 @@ function LastSession({ board }: { board: CatalogBoardDef }) {
       <ul className="divide-y rounded-xl border">
         {last.ascents.slice(0, LAST_SESSION_ROWS).map((a) => (
           <li key={a.id}>
-            <LastSessionRow ascent={a} />
+            <LastSessionRow ascent={a} hasPriorHistory={historyIds.has(a.id)} />
           </li>
         ))}
       </ul>
@@ -233,9 +233,9 @@ function LastSession({ board }: { board: CatalogBoardDef }) {
   )
 }
 
-function LastSessionRow({ ascent }: { ascent: Ascent }) {
+function LastSessionRow({ ascent, hasPriorHistory }: { ascent: Ascent; hasPriorHistory: boolean }) {
   const navigate = useNavigate()
-  const tries = triesLabel(ascent.tries, ascent.sent)
+  const tries = triesLabel(ascent.tries, ascent.sent, hasPriorHistory)
   const meta = ascent.sent ? `Sent · ${tries}` : tries
   const open = () =>
     void navigate(

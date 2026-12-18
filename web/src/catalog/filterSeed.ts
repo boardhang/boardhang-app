@@ -2,8 +2,8 @@
 //
 // The URL is the source of truth for what the catalog shows (routing, back/forward,
 // shared links). This module keeps the per-(board, angle) filters in localStorage
-// ONLY so a cold PWA launch on bare `/` can rebuild the last-active catalog URL —
-// the redirect in router.tsx is the *sole* reader. It is write-through: CatalogScreen
+// ONLY so opening a board's catalog (from Home, the boards drawer or the Search tab) can
+// rebuild its last-active catalog URL — catalogNavTarget in catalogNav.ts is the *sole* reader. It is write-through: CatalogScreen
 // saves here on every filter change but never renders from it.
 //
 // The transient search query is deliberately not seeded: it does not survive a cold
