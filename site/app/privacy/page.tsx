@@ -18,7 +18,7 @@ export default function Privacy() {
     <>
       <h1 className="text-3xl font-semibold">Privacy</h1>
       <p className="mt-2 text-sm text-[var(--muted)]">
-        <time dateTime="2026-12-18">Last updated: December 18, 2026</time>
+        <time dateTime="2026-12-19">Last updated: December 19, 2026</time>
       </p>
 
       <p className="mt-4 text-lg text-[var(--muted)]">
@@ -26,15 +26,16 @@ export default function Privacy() {
         advertising and no tracking that follows you across sites, on this site or in the app.
       </p>
 
-      <h2 className="mt-10 text-xl font-semibold">Page-view counts in the app</h2>
+      <h2 className="mt-10 text-xl font-semibold">Page-view counts</h2>
       <p className="mt-3 text-[var(--muted)]">
-        The app counts page views with{' '}
+        The app and this site count page views with{' '}
         <a href="https://vercel.com/docs/analytics/privacy-policy">Vercel Web Analytics</a>, so
-        we can see which screens get used. It sets no cookies and does not identify you or
-        follow you between visits; we see totals, such as how many visits a screen had and from
-        which country and kind of device. We send only the screen’s address, with your filters,
-        the problem you have open, list ids and session invite codes removed. This content site
-        does not count page views at all.
+        we can see which screens and pages get used. It sets no cookies and does not identify
+        you or follow you between visits; we see totals, such as how many visits a page had,
+        which site sent you there, and from which country and kind of device. On this site we
+        send the address of the page you are reading. In the app we send only the screen’s
+        address, with your filters, the problem you have open, list ids and session invite
+        codes removed.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">The gym directory</h2>
