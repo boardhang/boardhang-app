@@ -13,12 +13,10 @@ import {
 } from '../board/boardStore'
 import { BottomSlotContext } from '../shell/bottomSlot'
 
-const h = vi.hoisted(() => ({ canGoBack: true, navigate: vi.fn(), historyBack: vi.fn() }))
+const h = vi.hoisted(() => ({ navigate: vi.fn() }))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
-  useCanGoBack: () => h.canGoBack,
-  useRouter: () => ({ history: { back: h.historyBack } }),
 }))
 
 import { AddBoardSetup } from './AddBoardSetup'
@@ -29,9 +27,7 @@ const MINI_2025 = boardByLayoutId(7)! // 40° only, sets 28–31
 let slot: HTMLElement
 
 beforeEach(() => {
-  h.canGoBack = true
   h.navigate.mockClear()
-  h.historyBack.mockClear()
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage')) // reset boardStore snapshot
   slot = document.createElement('div')
@@ -149,17 +145,10 @@ describe('AddBoardSetup', () => {
     expect(localStorage.getItem('angle_7')).toBe('40')
   })
 
-  it('the back arrow returns to step 1 through history', () => {
+  it('the back arrow puts step 1 in this step’s place in history', () => {
     renderSetup()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(h.historyBack).toHaveBeenCalledTimes(1)
-    expect(h.navigate).not.toHaveBeenCalled()
-  })
-
-  it('the back arrow opens step 1 directly when this step was deep-linked', () => {
-    h.canGoBack = false
-    renderSetup()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(h.navigate).toHaveBeenCalledTimes(1)
     expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add', replace: true })
   })
 })

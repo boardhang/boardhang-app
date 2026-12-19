@@ -203,6 +203,9 @@ manage boards. It renders nothing while no board is added.
   starting from the store's values for that board, with an "Add board" bar docked in the
   shell's bottom slot. Nothing is stored until that button is pressed; it then adds the
   board, stores the setup, makes the board active and replaces the step with its catalog.
+  The whole flow is one history entry: step 2 opens in step 1's place, and its back arrow
+  puts step 1 back there. So Back from the new catalog leaves the flow, to wherever it was
+  opened from, and browser Back from step 2 leaves it too.
 - **Editing** is `/boards/$layoutId/edit`: the same angle and hold-set controls
   (`BoardSetupFields`), each change written to `boardStore` at once, with no Save. Editing
   does not make a board active. "Remove board" asks first on the page itself; confirming

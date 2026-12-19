@@ -551,7 +551,8 @@ describe('the catalog and the active board stay in step', () => {
 describe('adding a board', () => {
   it('adds a board end to end and lands on its catalog', async () => {
     addBoard(7)
-    const { router } = renderWithRouter('/boards/add')
+    const { router, history } = renderWithRouter('/boards/add')
+    const entries = history.length
     fireEvent.click((await screen.findByText('MoonBoard Masters 2019')).closest('button')!)
     expect(await screen.findByRole('heading', { name: 'How is it set up?' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/boards/add/5')
@@ -572,9 +573,9 @@ describe('adding a board', () => {
     // The docked bar belongs to step 2 only.
     expect(screen.queryByRole('button', { name: 'Add board' })).toBeNull()
 
-    // Back from the catalog does not re-enter the finished step 2.
-    act(() => router.history.back())
-    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/add'))
+    // The whole flow was one history entry, now the catalog, so nothing is left behind
+    // it for Back to re-enter.
+    expect(history.length).toBe(entries)
   })
 
   it('AE3: tapping an added board in step 1 opens its edit page, adding no second copy', async () => {
@@ -676,21 +677,37 @@ describe('editing and removing a board', () => {
     expect(router.state.location.pathname).toBe('/logbook')
   })
 
-  it('does not reopen the drawer once the add flow ended by adding a board', async () => {
+  it('the back arrows walk from step 2 to step 1, then back to the drawer', async () => {
     addBoard(3)
     const { router } = renderWithRouter('/logbook')
     await waitFor(() => expect(router.state.status).toBe('idle'))
     await openBoardsDrawer()
     fireEvent.click(boardsDrawer().getByRole('button', { name: 'Add a board' }))
-    await screen.findByRole('heading', { name: 'Which board?' })
-    await act(() => router.navigate({ to: '/boards/add/$layoutId', params: { layoutId: '7' } }))
+    fireEvent.click((await screen.findByText('Mini MoonBoard 2025')).closest('button')!)
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByRole('heading', { name: 'Which board?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Boards' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/logbook')
+    expect(getAddedBoardIds()).toEqual([3])
+  })
+
+  it('Back from the new board’s catalog leaves the finished flow, without reopening the drawer', async () => {
+    addBoard(3)
+    const { router } = renderWithRouter('/logbook')
+    await waitFor(() => expect(router.state.status).toBe('idle'))
+    await openBoardsDrawer()
+    fireEvent.click(boardsDrawer().getByRole('button', { name: 'Add a board' }))
+    fireEvent.click((await screen.findByText('Mini MoonBoard 2025')).closest('button')!)
     fireEvent.click(await screen.findByRole('button', { name: 'Add board' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/board/7/catalog'))
 
-    act(() => router.history.back()) // "Which board?"
-    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/add'))
-    act(() => router.history.back()) // the Logbook the drawer was opened on
-    await waitFor(() => expect(router.state.location.pathname).toBe('/logbook'))
+    act(() => router.history.back()) // the Logbook the drawer was opened on, not "Which board?"
+    await waitFor(() => expect(router.state.status).toBe('idle'))
+    expect(router.state.location.pathname).toBe('/logbook')
     expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull()
   })
 

@@ -1,6 +1,10 @@
 // Add a board, step 1 of 2: "Which board?". Every board in the registry as a picture
 // tile. A board that is already added says so and opens its edit page instead, so a
 // second copy can never be added.
+//
+// Step 2 opens in this page's place in history, so the whole add flow is one entry:
+// "Add board" swaps it for the catalog, and Back from there leaves the flow instead of
+// reopening this page.
 
 import { useNavigate } from '@tanstack/react-router'
 import { BOARDS } from '../board/boards'
@@ -29,7 +33,9 @@ export function AddBoardPick() {
               className="flex flex-col rounded-xl border p-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
               onClick={() =>
                 void navigate(
-                  added ? { to: '/boards/$layoutId/edit', params } : { to: '/boards/add/$layoutId', params },
+                  added
+                    ? { to: '/boards/$layoutId/edit', params }
+                    : { to: '/boards/add/$layoutId', params, replace: true },
                 )
               }
             >

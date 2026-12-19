@@ -43,10 +43,14 @@ describe('AddBoardPick', () => {
     expect(within(tile('MoonBoard 2024')).getByText('You have this one')).toBeInTheDocument()
   })
 
-  it('opens step 2 for a board that is not added', () => {
+  it('opens step 2 for a board that is not added, in this page’s place in history', () => {
     render(<AddBoardPick />)
     fireEvent.click(tile('MoonBoard Masters 2019'))
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add/$layoutId', params: { layoutId: '5' } })
+    expect(h.navigate).toHaveBeenCalledWith({
+      to: '/boards/add/$layoutId',
+      params: { layoutId: '5' },
+      replace: true,
+    })
     expect(getAddedBoardIds()).toEqual([]) // picking adds nothing
   })
 

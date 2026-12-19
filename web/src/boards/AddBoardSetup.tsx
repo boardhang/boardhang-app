@@ -17,12 +17,12 @@ import { Button } from '@/components/ui/button'
 import { AddBoardHeader } from './AddBoardHeader'
 import { BoardSetupFields } from './BoardSetupFields'
 import { setupSummary } from './boardDisplay'
-import { useGoBack } from './useGoBack'
 
 export function AddBoardSetup({ board }: { board: CatalogBoardDef }) {
   const navigate = useNavigate()
-  // Step 1 is the entry behind this one; a deep link has none, so go there directly.
-  const back = useGoBack('/boards/add')
+  // This step took step 1's place in history (see AddBoardPick), so the back arrow puts
+  // step 1 back in that place rather than going back in history.
+  const back = () => void navigate({ to: '/boards/add', replace: true })
   const bottomSlot = useBottomSlot()
   const { addBoard, setAngle, setActiveHoldSetsRaw, activateBoard } = useBoardStore()
   const [angle, setDraftAngle] = useState(() => getAngle(board))
@@ -37,7 +37,8 @@ export function AddBoardSetup({ board }: { board: CatalogBoardDef }) {
     setAngle(board.layoutId, angle)
     setActiveHoldSetsRaw(board.layoutId, holdSetsRaw)
     activateBoard(board.layoutId)
-    // Replace this step, so Back from the catalog does not re-enter a finished flow.
+    // The add flow is one history entry; replacing it with the catalog leaves Back from
+    // there going to wherever the flow was opened from, not into the finished flow.
     void navigate({ ...catalogNavTarget(board), replace: true })
   }
 
