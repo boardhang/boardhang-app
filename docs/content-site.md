@@ -20,6 +20,10 @@ Applebot-Extended, Amazonbot and meta-externalagent on *both* hosts, overriding
 first** — they are zone-level and outside the repo. Google Search Console is verified
 as a domain property via DNS TXT with the apex sitemap submitted.
 
+**Page views** are counted with Vercel Web Analytics (`<Analytics />` in
+`app/layout.tsx`), shown on the `boardhang-site` project's Analytics tab, which must be
+enabled there; the app counts its own on `boardly`. The privacy page describes both.
+
 ## Two origins, one product
 
 | Host | Project | Role | Indexable? |
