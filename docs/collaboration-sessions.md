@@ -298,7 +298,9 @@ Backend: [`supabase/migrations/0016_session_resume.sql`](../supabase/migrations/
   caller navigates only when the session is still live; a dead-on-arrival session (ended/expired
   between list and tap) is retired and returns `{ live: false }`.
 - **`sessions/useResumableSessions.ts`** — the shared fetch-and-adopt hook consumed by both surfaces
-  below. Owns the `signedIn && !activeSession` gating, the `visibilitychange` + `online` self-heal,
+  below. Owns the `signedIn && !activeSession` gating (except that the list is kept while a tap is
+  being checked, since `resumeSession` adopts before it asks the server; `onResume` resolves
+  whether the session turned out live), the `visibilitychange` + `online` self-heal,
   the empty→empty no-op guard, the dead-on-arrival branch, and the post-resume `navigateToSessionBoard`
   call. Optional `boardLayoutId` narrows the list to a single board (used by SessionBar). Explicit
   tap only — the hook never auto-adopts (R1).
@@ -306,7 +308,8 @@ Backend: [`supabase/migrations/0016_session_resume.sql`](../supabase/migrations/
   name + "Resume"/"Resuming…" pill). Accepts a `className` override so callers can skin it for their
   chrome (card in the boards drawer, slim in-bar in SessionBar).
 - **`boards/BoardsDrawer.tsx`** — the **"Resume session"** list across ALL boards, at the top of
-  the boards drawer, rendered only when signed-in with no active session. Consumes
+  the boards drawer, rendered only when signed-in with no active session (or while a tap on
+  one of its rows is being checked, the row reading "Resuming…"). Consumes
   `useResumableSessions()` with no filter; the drawer's content mounts when it opens, so the
   list is fetched per open. The ended notice is a card-style block shown in place of the
   list, only when nothing is left to resume. When the drawer closes is in

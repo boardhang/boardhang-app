@@ -181,8 +181,9 @@ manage boards. It renders nothing while no board is added.
   its board has unseen new benchmarks. Tile order is frozen while the drawer is open
   (activating a board moves it to the front of the stored order) and re-read on the next open.
 - **Closing.** The drawer closes on a route change to anything that is not a catalog, on the
-  active tile, and when a resumed session becomes active. A catalog-to-catalog change keeps
-  it open.
+  active tile, and once a tapped session to resume turns out to be live. A catalog-to-catalog
+  change keeps it open. While the tap is being checked the row reads "Resuming…"; a session
+  that has ended keeps the drawer open, the row gone and "That session has ended." on top.
 - **Back reopens it.** The drawer remembers the history entry it was on when its add tile or
   a pencil sent the user away. Coming Back to that entry reopens the drawer. The memory is
   dropped once the user lands anywhere outside `/boards/…` (a board was added or removed, a

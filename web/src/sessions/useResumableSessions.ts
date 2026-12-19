@@ -29,9 +29,9 @@ export interface UseResumableSessionsResult {
    *  notice for a session the user never tapped. */
   endedNotice: boolean
   /** Adopt a listed session. On `{ live }` → navigate to its catalog (also activates the
-   *  board); on dead → drop the row and set `endedNotice`. No-op while another resume is
-   *  already in flight (rapid-tap guard). */
-  onResume: (session: Session) => Promise<void>
+   *  board) and resolve `true`; on dead → drop the row, set `endedNotice` and resolve `false`.
+   *  No-op resolving `false` while another resume is already in flight (rapid-tap guard). */
+  onResume: (session: Session) => Promise<boolean>
 }
 
 export function useResumableSessions(
@@ -63,6 +63,10 @@ export function useResumableSessions(
 
   useEffect(() => {
     if (!signedIn || activeSession) {
+      // Mid-resume the store already holds the tapped session (resumeSession adopts it
+      // before the server check), so keep the list: the row can stay on screen as
+      // "Resuming…", and `onResume` settles the list itself either way.
+      if (signedIn && resumingRef.current) return
       if (resumableRef.current.length > 0) setList([])
       return
     }
@@ -94,7 +98,7 @@ export function useResumableSessions(
     async (s: Session) => {
       // Rapid-tap guard: a second tap (same or different row) while the first is in flight
       // must not interleave setActiveSession/navigate. The ref check is race-free vs setState.
-      if (resumingRef.current) return
+      if (resumingRef.current) return false
       resumingRef.current = s.id
       setEndedNotice(false)
       setResumingId(s.id)
@@ -102,10 +106,13 @@ export function useResumableSessions(
         const { live } = await resumeSession(s)
         if (live) {
           navigateToSessionBoard(navigate, s)
+          // A session is active now: nothing to resume (what the effect does otherwise).
+          setList([])
         } else {
           setList(resumableRef.current.filter((x) => x.id !== s.id))
           setEndedNotice(true)
         }
+        return live
       } finally {
         // Always release — otherwise a throwing navigate leaves the row disabled forever.
         resumingRef.current = null

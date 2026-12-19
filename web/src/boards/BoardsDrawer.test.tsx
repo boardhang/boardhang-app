@@ -6,9 +6,13 @@ import { activateBoard, addBoard, getActiveBoardId, getAddedBoardIds, setAngle }
 const h = vi.hoisted(() => ({
   pathname: '/logbook',
   activeSession: null as unknown,
+  /** Subscribers of the fake sessions store, so a change re-renders like the real one. */
+  sessionListeners: new Set<() => void>(),
   status: 'signedInWithProfile' as string,
-  liveSessions: [] as unknown[],
+  liveSessions: [] as { id: string; [k: string]: unknown }[],
   resumeResult: { live: true } as { live: boolean },
+  /** When set, the server check of a resume waits for this before answering. */
+  resumeGate: null as Promise<void> | null,
   listMyLiveSessions: vi.fn(),
   resumeSession: vi.fn(),
   navigate: vi.fn(),
@@ -23,11 +27,23 @@ vi.mock('@tanstack/react-router', async (orig) => ({
     select({ location: { pathname: h.pathname } }),
 }))
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: h.status }) }))
-vi.mock('../sessions/sessionsStore', () => ({
-  useSessions: () => ({ activeSession: h.activeSession }),
-  listMyLiveSessions: (...a: unknown[]) => h.listMyLiveSessions(...a),
-  resumeSession: (...a: unknown[]) => h.resumeSession(...a),
-}))
+vi.mock('../sessions/sessionsStore', async () => {
+  const { useSyncExternalStore } = await import('react')
+  const subscribe = (l: () => void) => {
+    h.sessionListeners.add(l)
+    return () => h.sessionListeners.delete(l)
+  }
+  return {
+    useSessions: () => ({ activeSession: useSyncExternalStore(subscribe, () => h.activeSession) }),
+    listMyLiveSessions: (...a: unknown[]) => h.listMyLiveSessions(...a),
+    resumeSession: (...a: unknown[]) => h.resumeSession(...a),
+  }
+})
+
+function setActiveSession(s: unknown) {
+  h.activeSession = s
+  for (const l of h.sessionListeners) l()
+}
 vi.mock('../sessions/sessionNav', () => ({
   navigateToSessionBoard: (...a: unknown[]) => h.navigateToSessionBoard(...a),
 }))
@@ -45,8 +61,19 @@ beforeEach(() => {
   h.status = 'signedInWithProfile'
   h.liveSessions = []
   h.resumeResult = { live: true }
+  h.resumeGate = null
   h.listMyLiveSessions.mockReset().mockImplementation(async () => h.liveSessions)
-  h.resumeSession.mockReset().mockImplementation(async () => h.resumeResult)
+  // The real resumeSession's order: adopt the session at once, ask the server, and retire it
+  // if it turns out to have ended (the server then no longer lists it either).
+  h.resumeSession.mockReset().mockImplementation(async (s: { id: string }) => {
+    act(() => setActiveSession(s))
+    await (h.resumeGate ?? new Promise((r) => setTimeout(r)))
+    if (!h.resumeResult.live) {
+      h.liveSessions = h.liveSessions.filter((x) => x.id !== s.id)
+      act(() => setActiveSession(null))
+    }
+    return h.resumeResult
+  })
   h.navigate.mockClear()
   h.navigateToSessionBoard.mockClear()
   h.refreshBenchmarkNews.mockReset().mockResolvedValue(undefined)
@@ -342,14 +369,22 @@ describe('BoardsDrawer — resume session', () => {
     )
   })
 
-  it('closes once the resumed session is active', async () => {
+  it('stays open while the resume is checked, the row saying "Resuming…", then closes when live', async () => {
     h.liveSessions = [{ id: 'S9', name: 'Tuesday crew', boardLayoutId: 7 }]
+    let answer!: () => void
+    h.resumeGate = new Promise((r) => (answer = r))
     addBoard(3)
-    const { rerender } = await openDrawer()
-    await drawer().findByText('Tuesday crew')
-    h.activeSession = { id: 'S9', boardLayoutId: 7 } // what a successful resume does to the store
-    rerender(<BoardsDrawer />)
+    await openDrawer()
+    fireEvent.click(await drawer().findByText('Tuesday crew'))
+    // The store already holds the session (adopted before the server answers), and the
+    // drawer still shows the row, now pending.
+    await waitFor(() => expect(h.activeSession).not.toBeNull())
+    expect(await drawer().findByText('Resuming…')).toBeInTheDocument()
+    expect(drawer().getByText('Tuesday crew')).toBeInTheDocument()
+
+    await act(async () => answer())
     await drawerClosed()
+    expect(h.navigateToSessionBoard).toHaveBeenCalledWith(h.navigate, expect.objectContaining({ id: 'S9' }))
   })
 
   it('shows the ended notice and drops the row for a dead-on-arrival session', async () => {
