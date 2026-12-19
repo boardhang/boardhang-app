@@ -296,11 +296,13 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   sticky FAB cluster (`z-30`), below portaled overlays (drawers/dialogs/popovers, `z-50`).
 - **Angle** comes from `?angle` (never a fresh `getAngle()` in render); `CatalogScreen` mirrors the
   resolved angle back into `boardStore` so the boards drawer and the edit page stay coherent
-  with a deep link. One exception: an angle just set on the board's edit page beats the URL.
-  Browser Back from that page lands on a catalog entry that still carries the old `?angle`,
-  and mirroring it would undo the edit, so the edit page marks the board in memory
-  (`web/src/boards/angleEdited.ts`) and the catalog, finding the mark with a differing URL
-  angle, replaces its URL with the stored angle instead. The mark lasts for the page load, so
+  with a deep link. One exception: an angle the user just set, on the board's edit page or by
+  adding the board, beats the URL. Browser Back from the edit page, or after adding a board
+  whose catalog was shown earlier at another angle (its preview, say), lands on a catalog
+  entry that still carries the older `?angle`, and mirroring it would undo that choice. So the
+  edit page and the add flow mark the board in memory (`web/src/boards/angleEdited.ts`) and
+  the catalog, finding the mark with a differing URL angle, replaces its URL with the stored
+  angle instead. The mark lasts for the page load, so
   every older catalog entry for that board is corrected as Back reaches it; a pasted or shared
   link is a fresh page load and its `?angle` still wins. The catalog route remounts when its
   board or angle changes (`remountDeps`), so a switch never renders one slab's problems under

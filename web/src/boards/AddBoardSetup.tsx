@@ -15,6 +15,7 @@ import { catalogNavTarget } from '../catalog/catalogNav'
 import { useBottomSlot } from '../shell/bottomSlot'
 import { Button } from '@/components/ui/button'
 import { AddBoardHeader } from './AddBoardHeader'
+import { markAngleEdited } from './angleEdited'
 import { BoardSetupFields } from './BoardSetupFields'
 import { setupSummary } from './boardDisplay'
 
@@ -35,6 +36,10 @@ export function AddBoardSetup({ board }: { board: CatalogBoardDef }) {
     // so the new board is made active explicitly.
     addBoard(board.layoutId)
     setAngle(board.layoutId, angle)
+    // Back can reach an older catalog entry for this board at another angle (its
+    // preview, or a time it was added before); the mark keeps that entry from undoing
+    // the angle chosen here (see angleEdited).
+    markAngleEdited(board.layoutId)
     setActiveHoldSetsRaw(board.layoutId, holdSetsRaw)
     activateBoard(board.layoutId)
     // The add flow is one history entry; replacing it with the catalog leaves Back from

@@ -711,6 +711,26 @@ describe('editing and removing a board', () => {
     expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull()
   })
 
+  it('the angle picked when adding a board survives Back onto an older entry for that board', async () => {
+    addBoard(7)
+    // A link to MoonBoard 2024, not added yet: its preview, at the default 40°.
+    const { router } = renderWithRouter('/board/3/catalog')
+    await screen.findByText('Alpha')
+    await openBoardsDrawer()
+    fireEvent.click(boardsDrawer().getByRole('button', { name: 'Add a board' }))
+    await screen.findByRole('heading', { name: 'Which board?' })
+    fireEvent.click(screen.getAllByText('MoonBoard 2024').map((e) => e.closest('button')).find((b) => b !== null)!)
+    await screen.findByRole('heading', { name: 'How is it set up?' })
+    fireEvent.click(screen.getByRole('button', { name: '25°' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add board' }))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ angle: 25 }))
+
+    act(() => router.history.back()) // onto the preview's entry, which still says 40°
+    await waitFor(() => expect(router.state.location.pathname).toBe('/board/3/catalog'))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ angle: 25 }))
+    expect(getAngle(boardByLayoutId(3)!)).toBe(25)
+  })
+
   it('an angle set on the edit page survives Back past several older catalog entries', async () => {
     addBoard(3)
     const { router } = renderWithRouter('/board/3/catalog')

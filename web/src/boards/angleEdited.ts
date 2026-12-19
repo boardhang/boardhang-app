@@ -1,11 +1,14 @@
-// "The user just set this board's angle on its edit page" — a mark the catalog reads.
+// "The user just set this board's angle" — on its edit page, or by adding the board —
+// a mark the catalog reads.
 //
 // The catalog treats `?angle` as the truth and mirrors it into the board store. That
-// is right for a deep link, and wrong for browser Back from the edit page onto a
-// catalog history entry that still carries the old angle: the mirror would silently
-// undo the edit. So the edit page marks the board here, and the catalog, finding the
-// mark with a URL angle that differs from the stored one, moves its URL to the stored
-// angle instead.
+// is right for a deep link, and wrong for browser Back onto a catalog history entry
+// that still carries an older angle: the mirror would silently undo the user's choice.
+// Back reaches such an entry from the edit page, and after adding a board whose
+// catalog was shown earlier at another angle (its preview, or a time it was added
+// before). So the edit page and the add flow mark the board here, and the catalog,
+// finding the mark with a URL angle that differs from the stored one, moves its URL
+// to the stored angle instead.
 //
 // The mark lasts for the page load and is never cleared: there can be several older
 // catalog entries for the board in history, and each one is corrected as Back reaches
@@ -19,12 +22,12 @@
 
 const edited = new Set<number>()
 
-/** The edit page changed this board's angle. */
+/** The user set this board's angle: on its edit page, or by adding the board. */
 export function markAngleEdited(layoutId: number): void {
   edited.add(layoutId)
 }
 
-/** Whether the board's stored angle was set on the edit page during this page load. */
+/** Whether the user set the board's stored angle during this page load. */
 export function isAngleEdited(layoutId: number): boolean {
   return edited.has(layoutId)
 }
