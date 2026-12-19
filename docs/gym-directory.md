@@ -1036,7 +1036,11 @@ change in `site/` still needs the manual deploy.
   gym's page renders on its first visit after a read that holds it. An address that is not
   in the read is a 404, and that 404 is kept for a day too: a new gym's address opened
   before the read held it can take up to two days to show its page. A gym that should be
-  seen sooner needs a deploy.
+  seen sooner needs `npx vercel@latest cache invalidate --cwd site --tag gyms` from the repo
+  root, not a deploy: Vercel keeps the cached read and the cached 404 across deploys, region
+  by region. The invalidation marks every gym page stale, and each region's next visit still
+  gets the old copy while it reads the table again, so open the page twice, or run Search
+  Console's live test twice, before trusting the answer.
 - **A gym whose board or angle is not in `site/lib/boards.generated.json`** fails the read,
   naming the gym, rather than showing it without its board or leaving it out. A build then
   fails, and the daily refreshes keep the last good pages, so no change in the table reaches
