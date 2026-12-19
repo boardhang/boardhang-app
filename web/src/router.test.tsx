@@ -95,6 +95,17 @@ describe('Home at /', () => {
     await screen.findByText('Alpha')
     expect(router.state.location.pathname).toBe('/board/7/catalog')
   })
+
+  it('moves to the first-run page when the last board is removed in another tab', async () => {
+    addBoard(7)
+    const { router } = renderWithRouter('/')
+    await screen.findByRole('heading', { name: boardByLayoutId(7)!.name })
+    // What another tab's removeBoard(7) looks like here: storage changes, then the event.
+    localStorage.setItem('addedBoards', '')
+    act(() => window.dispatchEvent(new StorageEvent('storage')))
+    expect(await screen.findByText('Add your first board')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/boards')
+  })
 })
 
 describe('/boards', () => {

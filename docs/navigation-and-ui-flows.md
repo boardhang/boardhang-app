@@ -211,7 +211,8 @@ manage boards. It renders nothing while no board is added.
   does not make a board active. "Remove board" asks first on the page itself; confirming
   removes the board and goes to `/` (Home for the next board, or the first-run page).
 - **First run.** With no board added, `/` lands on `/boards`: one card with one "Add a board"
-  button, and the scan row. With a board added, `/boards` redirects to `/`.
+  button, and the scan row. Home also moves there if the last board goes while it is
+  showing (removed in another tab). With a board added, `/boards` redirects to `/`.
 
 **Climb previews:** `web/src/catalog/previewsStore.ts` holds four independent per-surface
 toggles (`showClimbPreviews.catalog|logbook|lists|lastOpened` localStorage keys, all default on;

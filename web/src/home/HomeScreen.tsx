@@ -10,7 +10,8 @@
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
 // Every section beyond the card hides when it has nothing to show. With no board added the
-// route never renders this (it redirects to the first-run page at /boards).
+// route redirects to the first-run page at /boards, and Home follows there if the last
+// board goes while it is showing.
 
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -55,9 +56,16 @@ const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-muted-f
 const LAST_SESSION_ROWS = 3
 
 export function HomeScreen() {
+  const navigate = useNavigate()
   const { addedBoards, activeBoard } = useBoardStore()
+  const noBoards = addedBoards.length === 0
+  // The route sends a visit with no boards to the first-run page, but the last board can
+  // also go while Home is showing (removed in another tab): follow it there.
+  useEffect(() => {
+    if (noBoards) void navigate({ to: '/boards', replace: true })
+  }, [noBoards, navigate])
   // With any board added, the store's active board is always one of them.
-  if (addedBoards.length === 0) return null
+  if (noBoards) return null
   const board = activeBoard
 
   return (
