@@ -7,10 +7,12 @@
 //   sessions, without avatars);
 // • the newest day of the user's logbook on this board.
 //
+// Signed out, a skeleton "Last session" takes that place and asks them to sign in.
+//
 // Every section beyond the card hides when it has nothing to show. With no board added the
 // route never renders this (it redirects to the first-run page at /boards).
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { CheckCircle2, ChevronRight, Sparkles } from 'lucide-react'
 import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
@@ -25,6 +27,7 @@ import {
   useBenchmarkNewsVersion,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
+import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { priorHistoryIds } from '../logbook/problemHistory'
@@ -37,6 +40,7 @@ import { memberInitials, type Session } from '../sessions/sessionsTypes'
 import { useResumableSessions } from '../sessions/useResumableSessions'
 import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { lastSessionDay } from './lastSessionDay'
 import { resumeRowText } from './resumeRowText'
 
@@ -60,9 +64,24 @@ export function HomeScreen() {
     <div className="flex flex-1 flex-col gap-5 pt-1">
       <BoardCard board={board} />
       <ResumeSessions />
-      <LastSession board={board} />
+      <LastSessionOrSignIn board={board} />
     </div>
   )
+}
+
+// ── Last session, or the sign-in ask in its place ──────────────────────────────
+
+function LastSessionOrSignIn({ board }: { board: CatalogBoardDef }) {
+  const { status, isRestoring } = useAuth()
+  const { ascents } = useEnsureAscentsLoaded()
+  const boardAscents = useMemo(
+    () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
+    [ascents, board.layoutId],
+  )
+  // While the session restores we don't know which to show, so show neither.
+  if (isRestoring) return null
+  if (status === 'signedOut') return <LogbookSignInPrompt />
+  return boardAscents.length > 0 ? <LastSession boardAscents={boardAscents} /> : null
 }
 
 // ── The board card ─────────────────────────────────────────────────────────────
@@ -220,18 +239,12 @@ function ResumeRow({
 
 // ── The last session in the logbook ────────────────────────────────────────────
 
-function LastSession({ board }: { board: CatalogBoardDef }) {
+function LastSession({ boardAscents }: { boardAscents: Ascent[] }) {
   const navigate = useNavigate()
-  const { status } = useAuth()
-  const { ascents } = useEnsureAscentsLoaded()
-  const boardAscents = useMemo(
-    () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
-    [ascents, board.layoutId],
-  )
   const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
   // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
-  if (status === 'signedOut' || !last) return null
+  if (!last) return null
 
   return (
     <section className="space-y-2">
@@ -280,5 +293,57 @@ function LastSessionRow({ ascent, hasPriorHistory }: { ascent: Ascent; hasPriorH
         <span className="block text-xs text-muted-foreground">{meta}</span>
       </span>
     </button>
+  )
+}
+
+// ── Signed out: the logbook's place, as a skeleton, with a sign-in ask ─────────
+
+/** Skeleton rows shaped like Last session's: a grade chip, a name (with a send mark on
+ *  some) and a tries line. Widths vary so the rows don't read as a pattern. */
+const SKELETON_ROWS = [
+  { name: 'w-32', meta: 'w-20', sent: true },
+  { name: 'w-24', meta: 'w-12', sent: false },
+  { name: 'w-36', meta: 'w-24', sent: true },
+]
+
+/** One skeleton row, static (nothing is loading here). Each bar sits in a line box the
+ *  height of the real text. */
+function SkeletonRow({ name, meta, sent }: (typeof SKELETON_ROWS)[number]) {
+  return (
+    <li className="flex min-h-13 items-center gap-3 px-3.5 py-2">
+      <Skeleton className="h-6 w-11 shrink-0 animate-none rounded-md" />
+      <span className="min-w-0 flex-1">
+        <span className="flex h-5 items-center gap-1.5">
+          <Skeleton className={`h-3 rounded-full ${name} animate-none`} />
+          {sent && <Skeleton className="size-4 animate-none rounded-full" />}
+        </span>
+        <span className="flex h-4 items-center">
+          <Skeleton className={`h-2.5 rounded-full ${meta} animate-none`} />
+        </span>
+      </span>
+    </li>
+  )
+}
+
+function LogbookSignInPrompt() {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="space-y-2">
+      <h2 className={sectionTitle}>Last session</h2>
+      <div className="relative overflow-hidden rounded-xl border">
+        <ul aria-hidden className="divide-y opacity-60">
+          {SKELETON_ROWS.map((r, i) => (
+            <SkeletonRow key={i} {...r} />
+          ))}
+        </ul>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-background/70 px-6 text-center">
+          <p className="text-sm">Your climbs show up here. Sign in to start a logbook.</p>
+          <Button size="sm" onClick={() => setOpen(true)}>
+            Sign in
+          </Button>
+        </div>
+      </div>
+      <SignInDialog open={open} onOpenChange={setOpen} title="Sign in to start a logbook" />
+    </section>
   )
 }

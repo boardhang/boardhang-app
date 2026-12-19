@@ -45,6 +45,10 @@ vi.mock('../catalog/benchmarkNewsStore', () => ({
   markSeen: (...a: unknown[]) => h.markSeen(...a),
 }))
 
+vi.mock('../auth/SignInDialog', () => ({
+  SignInDialog: ({ open, title }: { open: boolean; title: string }) => (open ? <div role="dialog" aria-label={title} /> : null),
+}))
+
 import { HomeScreen } from './HomeScreen'
 import { lastSessionDay } from './lastSessionDay'
 
@@ -236,15 +240,27 @@ describe('HomeScreen — last session', () => {
     expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook', search: { problem: 'p-a' } })
   })
 
-  it('hides when signed out or when nothing is logged on this board', () => {
+  it('hides when nothing is logged on this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
-    const { unmount } = render(<HomeScreen />)
+    render(<HomeScreen />)
     expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
-    unmount()
+  })
+})
+
+describe('HomeScreen — signed out', () => {
+  it('shows a skeleton last session that asks to sign in, and never the logbook', () => {
     h.status = 'signedOut'
     h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
     render(<HomeScreen />)
-    expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Last session' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Problem a' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('dialog', { name: 'Sign in to start a logbook' })).toBeInTheDocument()
+  })
+
+  it('signed in, there is no sign-in ask', () => {
+    render(<HomeScreen />)
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 })
 

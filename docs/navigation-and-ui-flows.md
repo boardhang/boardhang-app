@@ -160,8 +160,11 @@ bottom, each section after the first hiding when it has nothing to show:
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
-  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`). Hidden
-  when signed out.
+  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`).
+
+Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
+Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in
+button that opens the sign-in dialog.
 
 **Boards (`web/src/boards/`).** The active board's full name sits at the left of the header on
 every screen (`BoardsDrawer`, mounted in `AppLayout`), and is the one place to switch, add and
