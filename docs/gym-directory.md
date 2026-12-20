@@ -605,6 +605,56 @@ python3 scripts/export_gyms.py --out FILE    # the same export, to a file of you
   ([`.github/gym-backup/README.md`](../.github/gym-backup/README.md)) has the `git log -p -G`
   command and the differences between a line and a row.
 
+### Fetch the Kilter gyms
+
+`scripts/kilter-gyms/` downloads every gym and wall the Kilter app syncs and writes them to
+one raw JSON file. Nothing is imported yet: the file is for the later import into the
+`gyms` table, and the script touches no database, site or app.
+
+Kilter's gym list sits behind a login since Kilter left Aurora in March 2026, so the script
+logs in to the Kilter app's own backend. Use only the dedicated, empty Kilter account made
+for this, never a personal one: the sync also carries the logged-in user's own logs and
+ratings, and a ban then costs nothing. Kilter's Terms of Use (effective 2026-03-09) forbid
+this kind of access, in their words "extensively or automatically copy any content from the
+Services (in other words, no scraping)"
+([app.kiltergrips.com/terms](https://app.kiltergrips.com/terms)). The owner accepted that on
+2026-12-20; run it by hand and rarely.
+
+It needs Node 22.13 or newer. Set the password without typing it inline, so it stays out of
+the shell history:
+
+```bash
+cd scripts/kilter-gyms
+npm ci                                   # once
+export KILTER_USERNAME=...               # the dedicated account
+read -rs KILTER_PASSWORD; export KILTER_PASSWORD
+npm run fetch                            # writes out/kilter-gyms-YYYY-MM-DD.json
+npm run fetch -- --out FILE              # or to a file of your choice
+```
+
+- **One login, then the sync.** A refused login stops the run after one attempt, before any
+  sync, and prints only the HTTP status and Keycloak's error code. A wrong password never
+  turns into repeated attempts.
+- **The sync** goes into a fresh owner-only temp folder, deleted after every run, Ctrl-C
+  included. It reads only the `gyms` and `walls` tables, each row as the server's whole JSON
+  record. It stops after two minutes without a finished sync.
+- **A run fails and writes nothing** when the list has fewer than 1,000 gyms (1,169 on
+  2026-12-20), a `gym_uuid` is missing or repeated, a name is blank, a latitude is missing
+  or outside −90…90, a longitude is missing or outside −180…180, or a wall has no
+  `product_name`. Every failure is listed, a gym by its `gym_uuid` (its row id when that is
+  missing), a wall by its `wall_uuid`.
+- **The file** keeps every key the server sends, under its own names. Gyms are sorted by
+  `gym_uuid` with their walls nested and sorted by `wall_uuid`, so two runs diff cleanly.
+  Walls whose gym is not in the list are kept apart, under `orphan_walls`.
+- **The summary** prints the number of gyms, walls and orphan walls, gyms per `country`
+  (Kilter fills `country`, not `countryCode`), walls per board model, and every key seen on
+  gym and wall records.
+- **The output folder** `scripts/kilter-gyms/out/` is git-ignored: gym locations are never
+  committed. The password and the access token never appear in output or in the file.
+- **`@powersync/node` is pinned** with its lockfile. The login and sync follow
+  [hangtime's Kilter client](https://github.com/Stevie-Ray/hangtime-climbing-boards/blob/main/api/kilter.client.ts),
+  which shows the working recipe if Kilter changes its backend again.
+
 ### Emergency: junk reports
 
 ```bash

@@ -46,3 +46,6 @@ catalog-data/.beta_searched_*
 # Catalog fetch scratch (boardsesh feed before the merge) — never commit; the merged
 # snapshot beside it is the canonical copy
 catalog-data/.upstream/
+
+# Kilter gym fetch output (scripts/kilter-gyms): gym locations, never commit
+scripts/kilter-gyms/out/
