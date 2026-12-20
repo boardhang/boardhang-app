@@ -4,7 +4,9 @@
 // because iOS and web are peers on the same owner-scoped table (migration 0002).
 //
 // Reads: all of the signed-in user's non-deleted ascents (RLS scopes to the owner),
-// newest first. Board filtering is applied by the screen, mirroring iOS.
+// newest first, paged past the server's 1000-row read cap (fetchAllAscentRows). The
+// whole logbook is loaded, not a window: stats, sessions, sent markers and the CSV
+// export all read this one list. Board filtering is applied by the screen, mirroring iOS.
 // Writes: optimistic local update + a Supabase upsert/update; on failure we roll the
 // optimistic change back and surface the error. Deletes are soft (deleted = true).
 //
@@ -122,9 +124,45 @@ async function currentUserId(): Promise<string | null> {
   return data.session?.user.id ?? null
 }
 
-/** Fetch the signed-in user's ascents. Signed-out / unconfigured → an empty loaded
- *  set (the screen shows its sign-in prompt). Best-effort: a network failure lands in
- *  the `error` status without clearing whatever was already shown. */
+/** Rows per request when reading the logbook. Hosted PostgREST caps every read at
+ *  1000 rows (the project's max-rows setting) and returns the first 1000 WITHOUT an
+ *  error, so the page must not exceed the cap or a page would come back short and end
+ *  the read early. */
+const PAGE_SIZE = 1000
+
+/**
+ * Every non-deleted ascent row of the signed-in user (RLS scopes to the owner), read
+ * a page at a time until a short page says there are no more. Offset paging over a
+ * stable order (date, then id as the tie-breaker), deduplicated by id: a row logged
+ * on another device mid-read shifts later rows down one place, so one row can come
+ * back twice. (A row deleted mid-read shifts them up and one row can be missed until
+ * the next load; the window is the gap between two requests, and only logbooks past
+ * one page have it.) Any failed page fails the whole read, so the caller never
+ * publishes a half-loaded logbook.
+ */
+async function fetchAllAscentRows(
+  client: NonNullable<typeof supabase>,
+): Promise<{ rows: AscentRow[]; error: string | null }> {
+  const byId = new Map<string, AscentRow>()
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await client
+      .from('ascents')
+      .select('*')
+      .eq('deleted', false)
+      .order('date', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+    if (error) return { rows: [], error: error.message }
+    const page = (data ?? []) as AscentRow[]
+    for (const row of page) byId.set(row.id, row)
+    if (page.length < PAGE_SIZE) return { rows: [...byId.values()], error: null }
+  }
+}
+
+/** Fetch the signed-in user's ascents, all of them (paged past the server's row cap).
+ *  Signed-out / unconfigured → an empty loaded set (the screen shows its sign-in
+ *  prompt). Best-effort: a network failure lands in the `error` status without
+ *  clearing whatever was already shown. */
 export async function loadAscents(): Promise<void> {
   if (!supabase) {
     setState({ status: 'loaded', ascents: [], error: null })
@@ -136,18 +174,14 @@ export async function loadAscents(): Promise<void> {
     return
   }
   setState({ status: 'loading', error: null })
-  const { data, error } = await supabase
-    .from('ascents')
-    .select('*')
-    .eq('deleted', false)
-    .order('date', { ascending: false })
+  const { rows, error } = await fetchAllAscentRows(supabase)
   if (error) {
-    setState({ status: 'error', error: error.message })
+    setState({ status: 'error', error })
     return
   }
   setState({
     status: 'loaded',
-    ascents: sortNewestFirst((data as AscentRow[]).map(fromRow)),
+    ascents: sortNewestFirst(rows.map(fromRow)),
     error: null,
   })
 }
@@ -161,6 +195,11 @@ export function resetAscents(): void {
  *  that just awaited a write need a fresh snapshot, not the render-closure array. */
 export function getAscentsSnapshot(): Ascent[] {
   return state.ascents
+}
+
+/** The whole store state (status, rows, error) without subscribing. */
+export function getAscentsState(): AscentsState {
+  return state
 }
 
 /**
