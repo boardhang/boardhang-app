@@ -29,12 +29,15 @@ function coordinate(value) {
   return null
 }
 
+// Code-unit order, not localeCompare: the same on every machine, so runs diff cleanly.
+function compareText(x, y) {
+  if (x < y) return -1
+  if (x > y) return 1
+  return 0
+}
+
 function byKey(key) {
-  return (a, b) => {
-    const x = String(a[key] ?? a.id ?? '')
-    const y = String(b[key] ?? b.id ?? '')
-    return x < y ? -1 : x > y ? 1 : 0
-  }
+  return (a, b) => compareText(String(a[key] ?? a.id ?? ''), String(b[key] ?? b.id ?? ''))
 }
 
 function gymLabel(gym, index) {
@@ -154,7 +157,7 @@ function tally(values) {
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   // Most first, then by name, so the printout is stable.
-  return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return [...counts].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0]))
 }
 
 function keyUnion(records) {
@@ -210,7 +213,7 @@ const TOKEN_SHAPE = /eyJ[\w-]*\.[\w-]+\.[\w-]+/g
 export function redact(message, secrets = []) {
   let out = String(message).replace(TOKEN_SHAPE, '[redacted token]')
   for (const secret of secrets) {
-    if (typeof secret === 'string' && secret !== '') out = out.split(secret).join('[redacted]')
+    if (typeof secret === 'string' && secret !== '') out = out.replaceAll(secret, '[redacted]')
   }
   return out
 }

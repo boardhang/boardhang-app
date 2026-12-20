@@ -135,18 +135,20 @@ function connector(first, username, password) {
 const logger = {
   log({ level, message, error }) {
     if (level < 40) return
-    say(`PowerSync: ${message}${error ? ` (${error?.message ?? error})` : ''}`)
+    say(`PowerSync: ${message}${error ? ` (${error.message ?? error})` : ''}`)
   },
 }
 
-async function fetchRecords(first, options, tempDir) {
-  const db = new PowerSyncDatabase({
+function openDatabase(dir) {
+  return new PowerSyncDatabase({
     schema: SCHEMA,
-    database: { dbFilename: 'kilter.db', dbLocation: tempDir, implementation: { type: 'node:sqlite' } },
+    database: { dbFilename: 'kilter.db', dbLocation: dir, implementation: { type: 'node:sqlite' } },
     logger,
   })
-  cleanup.db = db
-  await db.connect(connector(first, options.username, options.password))
+}
+
+async function fetchRecords(db, backend) {
+  await db.connect(backend)
   // waitForFirstSync resolves, not rejects, when its signal aborts, so whether the first
   // sync really finished is read from the status afterwards.
   await db.waitForFirstSync({ signal: AbortSignal.timeout(SYNC_TIMEOUT_MS) })
@@ -196,7 +198,8 @@ async function main() {
   // mkdtemp makes the directory owner-only (0700).
   cleanup.dir = await mkdtemp(path.join(os.tmpdir(), 'kilter-gyms-'))
   say('Syncing the gym list (up to two minutes)…')
-  const records = await fetchRecords(first, options, cleanup.dir)
+  cleanup.db = openDatabase(cleanup.dir)
+  const records = await fetchRecords(cleanup.db, connector(first, options.username, options.password))
 
   const failures = checkRecords(records)
   if (failures.length > 0) {
