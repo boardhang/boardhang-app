@@ -270,6 +270,16 @@ Entered this way on 2026-12-10, MoonBoard 2024 at 40°: FIRE CLIMB, SHORT AND ST
 DROPOUT (boardsesh's uuid, copied from a fresh fetch that already flags them) and BAD MOONWALKING
 (existing row). Flag, grade, repeats and stars pinned on all four (counts from the official app).
 
+Entered this way on 2026-12-20, MoonBoard 2024 at 40°: SHOULDER TO CRY ON, TRIAL BY CRIMPS, 一級 ❤️
+and COMMUNITY PINCH (existing rows, unflagged; TRIAL BY CRIMPS also re-graded 6B+ → 6C and its
+setter pinned to shomoonboards, boardsesh's "sho"); CANTERBURY TALES (boardsesh's uuid, 6 ascents
+there so curation had kept it out); THE OVERTAKER, VENOMOUS BITE, RED SESAME, DAWNWALKER, BOING!!!,
+FAIR ENOUGH, ASHES OF THE OLD NIGHT, MING TING, A LOST CAUSE and K.O. (boardsesh's uuid, rows built
+from per-name lookups, as boardsesh already flags them). Flag, grade, repeats and stars pinned on
+all fifteen (counts from the official app). リハ❸ (しんぺい, 7C; hand id, boardsesh lacks it; the
+app draws the digit as a filled circle, read as U+2778). WEDDING RINGS (existing benchmark) pinned
+to its user grade 8A; boardsesh carries the setter grade 8A+.
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
