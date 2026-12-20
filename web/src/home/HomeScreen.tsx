@@ -5,11 +5,12 @@
 //   of its "Browse problems" line;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
-// • the newest day of the user's logbook on this board.
+// • the newest day of the user's logbook on this board, or, with nothing logged on it, the
+//   Logbook tab's empty state (`NoAscents`).
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
-// Every section beyond the card hides when it has nothing to show. With no board added the
+// Resume session hides when there is nothing to resume. With no board added the
 // route redirects to the first-run page at /boards, and Home follows there if the last
 // board goes while it is showing.
 
@@ -31,6 +32,7 @@ import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
+import { NoAscents } from '../logbook/EmptyState'
 import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
 import { triesLabel } from '../logbook/tryBucket'
@@ -81,15 +83,29 @@ export function HomeScreen() {
 
 function LastSessionOrSignIn({ board }: { board: CatalogBoardDef }) {
   const { status, isRestoring } = useAuth()
-  const { ascents } = useEnsureAscentsLoaded()
+  const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
   const boardAscents = useMemo(
     () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
     [ascents, board.layoutId],
   )
+  // Every visit to Home reloads the logbook, which puts it back to "loading": once it has
+  // loaded, keep the empty state up through reloads rather than blink it away. Signing out
+  // clears the logbook ("idle"), so the next account starts over.
+  const [loadedOnce, setLoadedOnce] = useState(logbookStatus === 'loaded')
+  if (logbookStatus === 'loaded' && !loadedOnce) setLoadedOnce(true)
+  if (logbookStatus === 'idle' && loadedOnce) setLoadedOnce(false)
   // While the session restores we don't know which to show, so show neither.
   if (isRestoring) return null
   if (status === 'signedOut') return <LogbookSignInPrompt />
-  return boardAscents.length > 0 ? <LastSession boardAscents={boardAscents} /> : null
+  if (boardAscents.length > 0) return <LastSession boardAscents={boardAscents} />
+  // Still loading, or it failed: say nothing rather than claim the logbook is empty.
+  if (!loadedOnce) return null
+  return (
+    <section className="space-y-2">
+      <h2 className={sectionTitle}>Last session</h2>
+      <NoAscents boardName={board.name} loggedElsewhere={ascents.length > 0} heading="h3" />
+    </section>
+  )
 }
 
 // ── The board card ─────────────────────────────────────────────────────────────

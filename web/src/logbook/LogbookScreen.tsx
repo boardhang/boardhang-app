@@ -3,7 +3,7 @@
 // the iOS Home logbook section + full LogbookView combined onto one screen. Data comes
 // straight from the shared Supabase `ascents` table (online-first; see ascents.ts).
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useAuth } from '../auth/AuthProvider'
 import { SignInPanel } from '../auth/SignInPanel'
@@ -19,6 +19,7 @@ import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
 import { useEnsureAscentsLoaded, type Ascent } from './ascents'
 import { AscentRow } from './AscentRow'
 import { BenchmarkProgressCard } from './BenchmarkProgressCard'
+import { EmptyState, NoAscents } from './EmptyState'
 import { GradePyramid } from './GradePyramid'
 import { LogAscentSheet, type LogTarget } from './LogAscentSheet'
 import { MoonBoardImportBanner } from './MoonBoardImportBanner'
@@ -156,6 +157,7 @@ export function LogbookScreen() {
           title="Add a board to start your logbook"
           body="Your logbook tracks your ascents on each board. Add a board and your climbing history will show up here."
           action={<Button onClick={() => void navigate({ to: '/boards/add' })}>Add a board</Button>}
+          className="mt-6"
         />
       </div>
     )
@@ -175,39 +177,13 @@ export function LogbookScreen() {
     )
   }
 
-  // ── Empty: nothing logged anywhere ─────────────────────────────────────────
-  if (ascents.length === 0) {
-    return (
-      <div className="flex flex-1 flex-col px-3">
-        {header}
-        <EmptyState
-          title="No logged ascents yet"
-          body="When you log tries or an ascent, it'll show up in your logbook."
-          action={
-            <Button variant="outline" onClick={() => void navigate({ to: '/logbook/import' })}>
-              Import from MoonBoard
-            </Button>
-          }
-        />
-        {error && <ErrorNote error={error} />}
-      </div>
-    )
-  }
-
-  // ── Empty: logged, but nothing on the active board ──────────────────────────
+  // ── Empty: nothing logged anywhere, or nothing on the active board ──────────
   if (boardAscents.length === 0) {
     return (
       <div className="flex flex-1 flex-col px-3">
         {header}
-        <EmptyState
-          title={`No ascents on ${activeBoard.name}`}
-          body="Switch boards to see ascents logged elsewhere, or bring in your history from the MoonBoard app."
-          action={
-            <Button variant="outline" onClick={() => void navigate({ to: '/logbook/import' })}>
-              Import from MoonBoard
-            </Button>
-          }
-        />
+        <NoAscents boardName={activeBoard.name} loggedElsewhere={ascents.length > 0} className="mt-6" />
+        {ascents.length === 0 && error && <ErrorNote error={error} />}
       </div>
     )
   }
@@ -310,24 +286,6 @@ function resolveSession(
     out.push(problem)
   }
   return out
-}
-
-function EmptyState({
-  title,
-  body,
-  action,
-}: {
-  title: string
-  body: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="mt-6 rounded-lg border border-dashed border-border p-6 text-center">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">{body}</p>
-      {action && <div className="mt-4">{action}</div>}
-    </div>
-  )
 }
 
 function ErrorNote({ error }: { error: string }) {

@@ -145,7 +145,7 @@ first-run page; a screen that belongs to no tab (the add and edit pages, the joi
 logbook import) highlights none.
 
 **Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
-bottom, each section after the first hiding when it has nothing to show:
+bottom:
 
 - **The active board's card:** its picture (installed hold sets, the same height on every
   board), full name, the setup line the add page uses (`40° · all hold sets` or
@@ -155,12 +155,18 @@ bottom, each section after the first hiding when it has nothing to show:
   chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
   catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
-  active. Each row carries its members' avatars, fetched for the listed sessions in one batch
-  (`sessions/sessionRosters.ts`). Up to three members it reads "Anna, Leo and you" over the
+  active or when there is nothing to resume. Each row carries its members' avatars, fetched
+  for the listed sessions in one batch (`sessions/sessionRosters.ts`). Up to three members
+  it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
-  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`).
+  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`). With
+  nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in
+  `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
+  there are climbs on other boards) and its Import from MoonBoard button. That appears
+  only once the logbook has loaded, and stays up while Home reloads it; while it first
+  loads, or if it fails to, the section shows nothing.
 
 Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
 Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   liveSessions: [] as unknown[],
   rosters: {} as Record<string, unknown[]>,
   ascents: [] as unknown[],
+  ascentsStatus: 'loaded' as string,
   unseen: {} as Record<string, number>,
   navigate: vi.fn(),
   markSeen: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock('../sessions/sessionNav', () => ({
 }))
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
-  useEnsureAscentsLoaded: () => ({ status: 'loaded', ascents: h.ascents, error: null }),
+  useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshBenchmarkNews: async () => {},
@@ -99,6 +100,7 @@ beforeEach(() => {
   h.liveSessions = []
   h.rosters = {}
   h.ascents = []
+  h.ascentsStatus = 'loaded'
   h.unseen = {}
   h.navigate.mockClear()
   h.markSeen.mockClear()
@@ -240,10 +242,39 @@ describe('HomeScreen — last session', () => {
     expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook', search: { problem: 'p-a' } })
   })
 
-  it('hides when nothing is logged on this board', () => {
+  it('with nothing logged, shows the Logbook’s empty state, which offers the MoonBoard import', () => {
+    render(<HomeScreen />)
+    expect(screen.getByRole('heading', { name: 'Last session' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'No logged ascents yet' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Import from MoonBoard' }))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook/import' })
+  })
+
+  it('with climbs only on other boards, the empty state names this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
     render(<HomeScreen />)
+    expect(screen.getByRole('heading', { name: `No ascents on ${boardByLayoutId(MB2024)!.name}` })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Open Problem / })).toBeNull()
+  })
+
+  it('shows nothing while the logbook first loads', () => {
+    h.ascentsStatus = 'loading'
+    render(<HomeScreen />)
     expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+    expect(screen.queryByText('No logged ascents yet')).toBeNull()
+  })
+
+  it('keeps the empty state while the logbook reloads (every visit to Home reloads it)', () => {
+    const { rerender } = render(<HomeScreen />)
+    h.ascentsStatus = 'loading'
+    rerender(<HomeScreen />)
+    expect(screen.getByRole('heading', { name: 'No logged ascents yet' })).toBeInTheDocument()
+  })
+
+  it('shows nothing when the logbook fails to load', () => {
+    h.ascentsStatus = 'error'
+    render(<HomeScreen />)
+    expect(screen.queryByText('No logged ascents yet')).toBeNull()
   })
 })
 
