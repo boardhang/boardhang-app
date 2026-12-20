@@ -41,7 +41,7 @@ fully offline; sign-in and the first catalog sync need network.
 | `shared/spec/` | **Markdown specs only** (BLE, geometry, data model). Not shared code — `web/` reimplements them in TS. |
 | `supabase/` | Postgres migrations backing accounts/profiles, the logbook, the **catalog** (`0006_catalog_problems.sql`) and the gym directory (`0019_gyms.sql`, `0020_gyms_identity.sql`). |
 | `docs/` | Subsystem deep dives + index ([docs/README.md](docs/README.md)). |
-| `scripts/` | Python catalog pipeline — `fetch_boardsesh.py` → `merge_catalog.py` → `import_catalog.py` (diff-only deploy to Supabase) on the shared `catalog_lib.py`, backup/restore, plus board-art importers. |
+| `scripts/` | Python catalog pipeline — `fetch_boardsesh.py` → `merge_catalog.py` → `import_catalog.py` (diff-only deploy to Supabase) on the shared `catalog_lib.py`, backup/restore, plus board-art importers. `kilter-gyms/` is the one Node package: a hand-run fetch of the Kilter app's gym list ([runbook](docs/gym-directory.md#fetch-the-kilter-gyms)). |
 | `catalog-data/` | The **canonical** problem catalog: one committed snapshot per board+angle (sorted by id, one problem per line) plus `overrides.json` (identity verdicts). Supabase is a deployment of these files; a refresh is a PR whose diff is the review. |
 
 ## Build & run
