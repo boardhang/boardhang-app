@@ -41,6 +41,10 @@ export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
   'gym-0760': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Västerviks Klättercenter' }],
   // Blocschokolade bouldern & backen, Trier
   'gym-0334': [{ file: 'boards.jpg', alt: 'The two MoonBoards at Blocschokolade bouldern & backen, side by side' }],
+  // New York Climbing Elche
+  'gym-0766': [
+    { file: 'board.jpg', alt: 'The MoonBoard 2024 at New York Climbing Elche, with the gym’s spray wall to its right' },
+  ],
 }
 
 export interface ShownPhoto {
