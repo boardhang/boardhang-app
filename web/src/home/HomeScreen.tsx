@@ -10,7 +10,8 @@
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
-// Resume session hides when there is nothing to resume. With no board added the
+// Resume session hides when there is nothing to resume, and while a session is active
+// (except while a tap on one of its rows is being checked). With no board added the
 // route redirects to the first-run page at /boards, and Home follows there if the last
 // board goes while it is showing.
 
@@ -189,9 +190,13 @@ function ResumeSessions() {
   // launch with nothing active fall back to the signed-in profile's id.
   const selfId = storeSelfId ?? profile?.id ?? null
   const { resumable, resumingId, endedNotice, onResume } = useResumableSessions()
-  const rosters = useSessionRosters(activeSession ? NO_SESSIONS : resumable)
+  // The section is for when no session is active. While a tap is being checked with the
+  // server the store already holds that session, so keep the section until the answer: the
+  // row shows "Resuming…", and a session that has ended gives way to the notice.
+  const showResume = !activeSession || resumingId !== null
+  const rosters = useSessionRosters(showResume ? resumable : NO_SESSIONS)
 
-  if (activeSession) return null
+  if (!showResume) return null
   if (resumable.length === 0) {
     return endedNotice ? (
       <p role="status" className="rounded-xl border bg-muted px-3 py-2.5 text-sm text-muted-foreground">

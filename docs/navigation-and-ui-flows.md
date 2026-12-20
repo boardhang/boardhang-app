@@ -155,7 +155,9 @@ bottom:
   chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
   catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
-  active or when there is nothing to resume. Each row carries its members' avatars, fetched
+  active or when there is nothing to resume. As in the drawer, a tapped row stays up reading
+  "Resuming…" while the server checks it, and a session that has ended gives way to "That
+  session has ended." Each row carries its members' avatars, fetched
   for the listed sessions in one batch (`sessions/sessionRosters.ts`). Up to three members
   it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars

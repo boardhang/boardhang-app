@@ -297,8 +297,9 @@ Backend: [`supabase/migrations/0016_session_resume.sql`](../supabase/migrations/
   adopt). It **awaits** the server reconcile (`refreshActiveSession`) and returns `{ live }` so the
   caller navigates only when the session is still live; a dead-on-arrival session (ended/expired
   between list and tap) is retired and returns `{ live: false }`.
-- **`sessions/useResumableSessions.ts`** — the shared fetch-and-adopt hook consumed by both surfaces
-  below. Owns the `signedIn && !activeSession` gating (except that the list is kept while a tap is
+- **`sessions/useResumableSessions.ts`** — the shared fetch-and-adopt hook consumed by the surfaces
+  below and by Home's Resume session list (`home/HomeScreen.tsx`, described in
+  [navigation-and-ui-flows.md](navigation-and-ui-flows.md)). Owns the `signedIn && !activeSession` gating (except that the list is kept while a tap is
   being checked, since `resumeSession` adopts before it asks the server; `onResume` resolves
   whether the session turned out live), the `visibilitychange` + `online` self-heal,
   the empty→empty no-op guard, the dead-on-arrival branch, and the post-resume `navigateToSessionBoard`

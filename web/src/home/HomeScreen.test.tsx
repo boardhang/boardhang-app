@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, setActiveHoldSetsRaw, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
@@ -9,7 +9,12 @@ const h = vi.hoisted(() => ({
   status: 'signedInWithProfile' as string,
   selfId: 'me' as string | null,
   activeSession: null as unknown,
-  liveSessions: [] as unknown[],
+  /** Subscribers of the fake sessions store, so a change re-renders like the real one. */
+  sessionListeners: new Set<() => void>(),
+  liveSessions: [] as { id: string }[],
+  resumeResult: { live: true } as { live: boolean },
+  /** When set, the server check of a resume waits for this before answering. */
+  resumeGate: null as Promise<void> | null,
   rosters: {} as Record<string, unknown[]>,
   ascents: [] as unknown[],
   ascentsStatus: 'loaded' as string,
@@ -26,11 +31,23 @@ vi.mock('@tanstack/react-router', async (orig) => ({
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({ status: h.status, profile: h.status === 'signedOut' ? null : { id: 'me' } }),
 }))
-vi.mock('../sessions/sessionsStore', () => ({
-  useSessions: () => ({ activeSession: h.activeSession, selfId: h.selfId }),
-  listMyLiveSessions: async () => h.liveSessions,
-  resumeSession: (...a: unknown[]) => h.resumeSession(...a),
-}))
+vi.mock('../sessions/sessionsStore', async () => {
+  const { useSyncExternalStore } = await import('react')
+  const subscribe = (l: () => void) => {
+    h.sessionListeners.add(l)
+    return () => h.sessionListeners.delete(l)
+  }
+  return {
+    useSessions: () => ({ activeSession: useSyncExternalStore(subscribe, () => h.activeSession), selfId: h.selfId }),
+    listMyLiveSessions: async () => h.liveSessions,
+    resumeSession: (...a: unknown[]) => h.resumeSession(...a),
+  }
+})
+
+function setActiveSession(s: unknown) {
+  h.activeSession = s
+  for (const l of h.sessionListeners) l()
+}
 vi.mock('../sessions/sessionNav', () => ({
   navigateToSessionBoard: (...a: unknown[]) => h.navigateToSessionBoard(...a),
 }))
@@ -104,7 +121,19 @@ beforeEach(() => {
   h.unseen = {}
   h.navigate.mockClear()
   h.markSeen.mockClear()
-  h.resumeSession.mockReset().mockResolvedValue({ live: true })
+  h.resumeResult = { live: true }
+  h.resumeGate = null
+  // The real resumeSession's order: adopt the session at once, ask the server, and retire it
+  // if it turns out to have ended (the server then no longer lists it either).
+  h.resumeSession.mockReset().mockImplementation(async (s: { id: string }) => {
+    act(() => setActiveSession(s))
+    await (h.resumeGate ?? new Promise((r) => setTimeout(r)))
+    if (!h.resumeResult.live) {
+      h.liveSessions = h.liveSessions.filter((x) => x.id !== s.id)
+      act(() => setActiveSession(null))
+    }
+    return h.resumeResult
+  })
   h.navigateToSessionBoard.mockClear()
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage')) // reset the boardStore snapshot
@@ -192,6 +221,39 @@ describe('HomeScreen — resume session', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Resume Tuesday crew' }))
     await waitFor(() => expect(h.navigateToSessionBoard).toHaveBeenCalled())
     expect(h.resumeSession).toHaveBeenCalledWith(h.liveSessions[0])
+  })
+
+  it('keeps the row while the tap is checked, reading "Resuming…", then goes to the session', async () => {
+    h.liveSessions = [session('s1')]
+    let answer!: () => void
+    h.resumeGate = new Promise((r) => (answer = r))
+    render(<HomeScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume Tuesday crew' }))
+    // The store already holds the session (adopted before the server answers), and Home
+    // still shows the row, now pending.
+    await waitFor(() => expect(h.activeSession).not.toBeNull())
+    expect(screen.getByRole('heading', { name: 'Resume session' })).toBeInTheDocument()
+    expect(screen.getByText('Resuming…')).toBeInTheDocument()
+
+    await act(async () => answer())
+    expect(h.navigateToSessionBoard).toHaveBeenCalledWith(h.navigate, expect.objectContaining({ id: 's1' }))
+    expect(screen.queryByRole('heading', { name: 'Resume session' })).toBeNull()
+  })
+
+  it('a session that has ended gives way to "That session has ended."', async () => {
+    h.liveSessions = [session('s1')]
+    h.resumeResult = { live: false }
+    let answer!: () => void
+    h.resumeGate = new Promise((r) => (answer = r))
+    render(<HomeScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume Tuesday crew' }))
+    await waitFor(() => expect(h.activeSession).not.toBeNull())
+    expect(screen.getByText('Resuming…')).toBeInTheDocument()
+
+    await act(async () => answer())
+    expect(await screen.findByText('That session has ended.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume Tuesday crew' })).toBeNull()
+    expect(h.navigateToSessionBoard).not.toHaveBeenCalled()
   })
 
   it('hides while a session is active', async () => {
