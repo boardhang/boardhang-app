@@ -4,20 +4,30 @@
 //
 //   read -rs KILTER_PASSWORD; export KILTER_PASSWORD
 //   KILTER_USERNAME=... npm run fetch [-- --out <path>]
+//   unset KILTER_PASSWORD
 //
 // The login and sync follow hangtime's api/kilter.client.ts
 // (github.com/Stevie-Ray/hangtime-climbing-boards), with two changes: the password grant
 // runs once before syncing, so a wrong password never turns into repeated login attempts,
 // and rows are read raw from PowerSync's row storage, every key the server sends.
 //
-// Only I/O lives here. Checking, shaping and summarising are in lib.mjs.
+// Only I/O lives here. Checking, shaping, summarising and the login limit are in lib.mjs.
 
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { PowerSyncDatabase, Schema, Table, column } from '@powersync/node'
-import { checkRecords, formatSummary, redact, rowsToRecords, shapeDocument, summarise } from './lib.mjs'
+import {
+  checkRecords,
+  credentialSource,
+  formatSummary,
+  nodeVersionOk,
+  redact,
+  rowsToRecords,
+  shapeDocument,
+  summarise,
+} from './lib.mjs'
 
 const AUTH_URL = 'https://idp.kiltergrips.com/realms/kilter/protocol/openid-connect/token'
 const SYNC_ENDPOINT = 'https://sync1.kiltergrips.com'
@@ -25,9 +35,7 @@ const CLIENT_ID = 'kilter'
 const SCOPE = 'openid offline_access'
 const LOGIN_TIMEOUT_MS = 10_000
 const SYNC_TIMEOUT_MS = 120_000
-// The one login before syncing, plus a few renewals should the token expire mid-sync.
-// Past this the connector refuses without calling the login server.
-const MAX_GRANTS = 3
+const CLOSE_TIMEOUT_MS = 5_000
 
 // Only the two public tables. No user-scoped table (logs, ratings, profile) is declared
 // or read. The columns are a minimal view; the script reads the raw JSON in
@@ -43,14 +51,6 @@ const secrets = []
 
 function say(message) {
   console.error(redact(message, secrets))
-}
-
-function checkNodeVersion() {
-  // The node:sqlite path calls DatabaseSync with allowExtension and loadExtension:
-  // Node 22.13 or newer, 23.5 or newer on 23.x.
-  const [major, minor] = process.versions.node.split('.').map(Number)
-  const ok = major > 23 || (major === 23 && minor >= 5) || (major === 22 && minor >= 13)
-  if (!ok) throw new StopError(`Node ${process.versions.node} is too old: this script needs Node 22.13 or newer.`)
 }
 
 function readOptions() {
@@ -103,31 +103,12 @@ async function grant(username, password) {
   }
   secrets.push(body.access_token)
   if (typeof body.refresh_token === 'string') secrets.push(body.refresh_token)
-  const lifetime = Number.isFinite(body.expires_in) ? body.expires_in : 300
+  const lifetimeMs = (Number.isFinite(body.expires_in) && body.expires_in > 0 ? body.expires_in : 300) * 1000
   return {
     endpoint: SYNC_ENDPOINT,
     token: body.access_token,
-    expiresAt: new Date(Date.now() + Math.max(lifetime - 60, 1) * 1000),
-  }
-}
-
-// Hands PowerSync the token from the login that already succeeded, and grants again only
-// when it is about to expire. PowerSync retries a failing connector forever, so the
-// number of grants is capped.
-function connector(first, username, password) {
-  let credentials = first
-  let grants = 1
-  return {
-    fetchCredentials: async () => {
-      if (credentials.expiresAt.getTime() > Date.now() + 30_000) return credentials
-      if (grants >= MAX_GRANTS) throw new Error('the Kilter token expired and the renewal limit is reached')
-      grants += 1
-      credentials = await grant(username, password)
-      return credentials
-    },
-    uploadData: async () => {
-      // Read-only: this script never writes back to Kilter.
-    },
+    expiresAt: new Date(Date.now() + lifetimeMs),
+    lifetimeMs,
   }
 }
 
@@ -148,47 +129,78 @@ function openDatabase(dir) {
 }
 
 async function fetchRecords(db, backend) {
-  await db.connect(backend)
+  // The deadline covers connecting too, not only the wait for the first sync.
+  const deadline = AbortSignal.timeout(SYNC_TIMEOUT_MS)
+  const aborted = new Promise((resolve) => deadline.addEventListener('abort', resolve, { once: true }))
+  await Promise.race([db.connect(backend), aborted])
   // waitForFirstSync resolves, not rejects, when its signal aborts, so whether the first
   // sync really finished is read from the status afterwards.
-  await db.waitForFirstSync({ signal: AbortSignal.timeout(SYNC_TIMEOUT_MS) })
+  await db.waitForFirstSync({ signal: deadline })
   if (!db.currentStatus.hasSynced) {
     throw new StopError(`The sync did not finish within ${SYNC_TIMEOUT_MS / 1000} seconds. Nothing was written.`)
   }
-  const gyms = rowsToRecords(await db.getAll('SELECT id, data FROM ps_data__gyms'))
-  const walls = rowsToRecords(await db.getAll('SELECT id, data FROM ps_data__walls'))
+  const gyms = rowsToRecords(await db.getAll('SELECT id, data FROM ps_data__gyms ORDER BY id'))
+  const walls = rowsToRecords(await db.getAll('SELECT id, data FROM ps_data__walls ORDER BY id'))
   return { gyms, walls }
 }
 
-// Close the database and delete the temp dir: after success, a failed check, an error
-// or Ctrl-C. Safe to run twice.
-const cleanup = {
-  db: null,
-  dir: null,
-  async run() {
-    const { db, dir } = this
-    this.db = null
-    this.dir = null
+// What the run made and must remove: the database, the temp dir, a half-written output.
+const owned = { db: null, dir: null, partial: null, written: false }
+let cleaning = null
+
+// The file appears whole or not at all: written next to its place, then renamed over it.
+async function writeAtomically(file, text) {
+  await mkdir(path.dirname(file), { recursive: true })
+  const partial = `${file}.partial-${process.pid}`
+  owned.partial = partial
+  await writeFile(partial, text)
+  await rename(partial, file)
+  owned.partial = null
+  owned.written = true
+}
+
+// Close the database and delete the temp dir and any half-written output: after success,
+// a failed check, an error or Ctrl-C. Every caller shares one run, so a signal that
+// arrives while main's own cleanup is under way waits for it to finish.
+function cleanUp() {
+  cleaning ??= (async () => {
+    const { db, dir, partial } = owned
     if (db) {
       try {
-        await Promise.race([db.close(), new Promise((resolve) => setTimeout(resolve, 5_000).unref())])
+        await Promise.race([db.close(), new Promise((resolve) => setTimeout(resolve, CLOSE_TIMEOUT_MS).unref())])
       } catch (error) {
         say(`Could not close the database cleanly: ${error.message}`)
       }
     }
-    if (dir) await rm(dir, { recursive: true, force: true })
-  },
+    for (const target of [dir, partial]) {
+      if (!target) continue
+      try {
+        await rm(target, { recursive: true, force: true })
+      } catch (error) {
+        say(`Could not remove ${target}: ${error.message}`)
+      }
+    }
+  })()
+  return cleaning
 }
 
+let stopping = false
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => {
-    say(`\nStopped (${signal}). Cleaning up; nothing was written.`)
-    cleanup.run().finally(() => process.exit(130))
+  process.on(signal, () => {
+    if (stopping) {
+      say('Still cleaning up…')
+      return
+    }
+    stopping = true
+    say(`\nStopped (${signal}). Cleaning up${owned.written ? '.' : '; nothing was written.'}`)
+    cleanUp().finally(() => process.exit(130))
   })
 }
 
 async function main() {
-  checkNodeVersion()
+  if (!nodeVersionOk(process.versions.node)) {
+    throw new StopError(`Node ${process.versions.node} is too old: this script needs Node 22.13 or newer.`)
+  }
   const options = readOptions()
   secrets.push(options.password)
 
@@ -196,10 +208,16 @@ async function main() {
   const first = await grant(options.username, options.password)
 
   // mkdtemp makes the directory owner-only (0700).
-  cleanup.dir = await mkdtemp(path.join(os.tmpdir(), 'kilter-gyms-'))
+  owned.dir = await mkdtemp(path.join(os.tmpdir(), 'kilter-gyms-'))
   say('Syncing the gym list (up to two minutes)…')
-  cleanup.db = openDatabase(cleanup.dir)
-  const records = await fetchRecords(cleanup.db, connector(first, options.username, options.password))
+  owned.db = openDatabase(owned.dir)
+  const backend = {
+    fetchCredentials: credentialSource(first, () => grant(options.username, options.password)),
+    uploadData: async () => {
+      // Read-only: this script never writes back to Kilter.
+    },
+  }
+  const records = await fetchRecords(owned.db, backend)
 
   const failures = checkRecords(records)
   if (failures.length > 0) {
@@ -210,8 +228,7 @@ async function main() {
   }
 
   const doc = shapeDocument(records, { fetchedAt: new Date().toISOString() })
-  await mkdir(path.dirname(options.out), { recursive: true })
-  await writeFile(options.out, `${JSON.stringify(doc, null, 2)}\n`)
+  await writeAtomically(options.out, `${JSON.stringify(doc, null, 2)}\n`)
   say(`Wrote ${options.out}\n`)
   console.log(formatSummary(summarise(records)))
 }
@@ -222,5 +239,8 @@ try {
   say(error instanceof StopError ? error.message : `Failed: ${error?.message ?? error}`)
   process.exitCode = 1
 } finally {
-  await cleanup.run()
+  await cleanUp()
+  // A worker thread the database failed to stop must not keep the process alive. The timer
+  // is unref'd, so it fires only if something else still holds the process open.
+  setTimeout(() => process.exit(), 3_000).unref()
 }

@@ -630,22 +630,25 @@ export KILTER_USERNAME=...               # the dedicated account
 read -rs KILTER_PASSWORD; export KILTER_PASSWORD
 npm run fetch                            # writes out/kilter-gyms-YYYY-MM-DD.json
 npm run fetch -- --out FILE              # or to a file of your choice
+unset KILTER_PASSWORD                    # when done
 ```
 
 - **One login, then the sync.** A refused login stops the run after one attempt, before any
   sync, and prints only the HTTP status and Keycloak's error code. A wrong password never
-  turns into repeated attempts.
+  turns into repeated attempts: a run logs in at most three times, the renewals of an
+  expiring token included.
 - **The sync** goes into a fresh owner-only temp folder, deleted after every run, Ctrl-C
   included. It reads only the `gyms` and `walls` tables, each row as the server's whole JSON
   record. It stops after two minutes without a finished sync.
 - **A run fails and writes nothing** when the list has fewer than 1,000 gyms (1,169 on
   2026-12-20), a `gym_uuid` is missing or repeated, a name is blank, a latitude is missing
-  or outside −90…90, a longitude is missing or outside −180…180, or a wall has no
-  `product_name`. Every failure is listed, a gym by its `gym_uuid` (its row id when that is
-  missing), a wall by its `wall_uuid`.
+  or outside −90…90, a longitude is missing or outside −180…180, a wall has no
+  `product_name`, or no walls arrived at all. Every failure is listed, a gym by its
+  `gym_uuid` (its row id when that is missing), a wall by its `wall_uuid`.
 - **The file** keeps every key the server sends, under its own names. Gyms are sorted by
   `gym_uuid` with their walls nested and sorted by `wall_uuid`, so two runs diff cleanly.
-  Walls whose gym is not in the list are kept apart, under `orphan_walls`.
+  Walls whose gym is not in the list are kept apart, under `orphan_walls`. It appears whole
+  or not at all: a run stopped while writing leaves no half-written file.
 - **The summary** prints the number of gyms, walls and orphan walls, gyms per `country`
   (Kilter fills `country`, not `countryCode`), walls per board model, and every key seen on
   gym and wall records.

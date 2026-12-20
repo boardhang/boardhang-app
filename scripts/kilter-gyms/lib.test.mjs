@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRecords, shapeDocument, summarise, formatSummary, redact, rowsToRecords, GYM_FLOOR } from './lib.mjs'
+import { checkRecords, shapeDocument, summarise, formatSummary, redact, rowsToRecords, credentialSource, nodeVersionOk, GYM_FLOOR, MAX_GRANTS } from './lib.mjs'
 
 // Made-up rows in the shape the server sends: `country` filled, `countryCode` null,
 // as in hangtime's real 2026-12-20 records. `id` is PowerSync's row id.
@@ -141,6 +141,14 @@ test('check reports every bad record together, naming each', () => {
   assert.equal(failures.length, 10)
 })
 
+test('a sync with gyms but no walls at all fails: the walls table did not arrive', () => {
+  const rows = sample()
+  rows.walls = []
+  const failures = checkRecords(rows, { floor: 3 })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /no walls/)
+})
+
 test('check never throws on junk records', () => {
   const rows = { gyms: [null, 42, {}], walls: [null, {}] }
   const failures = checkRecords(rows, { floor: 0 })
@@ -148,7 +156,7 @@ test('check never throws on junk records', () => {
 })
 
 test('coordinates exactly on the bounds pass', () => {
-  const rows = { gyms: [gym('n', { latitude: 90, longitude: -180 }), gym('s', { latitude: -90, longitude: 180 })], walls: [] }
+  const rows = { gyms: [gym('n', { latitude: 90, longitude: -180 }), gym('s', { latitude: -90, longitude: 180 })], walls: [wall('w', 'n')] }
   assert.deepEqual(checkRecords(rows, { floor: 2 }), [])
 })
 
@@ -234,4 +242,85 @@ test('a record from bad data fails the check by its row id', () => {
 
 test('redact ignores empty secrets', () => {
   assert.equal(redact('plain message', ['', undefined, null]), 'plain message')
+})
+
+// A clock the tests move by hand, and credentials that live `lifetimeS` seconds from `at`.
+function clock(start = 0) {
+  let t = start
+  return { now: () => t, advance: (ms) => { t += ms } }
+}
+
+function creds(token, at, lifetimeS) {
+  return { endpoint: 'https://sync.example', token, expiresAt: new Date(at + lifetimeS * 1000), lifetimeMs: lifetimeS * 1000 }
+}
+
+test('at most 3 logins in a run, the first included', () => {
+  assert.equal(MAX_GRANTS, 3)
+})
+
+test('a fresh token is handed back with no new login', async () => {
+  const c = clock()
+  let grants = 0
+  const fetchCredentials = credentialSource(creds('t1', 0, 300), async () => { grants += 1 }, { now: c.now })
+  assert.equal((await fetchCredentials()).token, 't1')
+  c.advance(200_000)
+  assert.equal((await fetchCredentials()).token, 't1')
+  assert.equal(grants, 0)
+})
+
+test('a short-lived first token is still used, not replaced at once', async () => {
+  const c = clock()
+  let grants = 0
+  const fetchCredentials = credentialSource(creds('t1', 0, 60), async () => { grants += 1 }, { now: c.now })
+  assert.equal((await fetchCredentials()).token, 't1')
+  assert.equal(grants, 0)
+})
+
+test('a token about to expire is renewed with one new login', async () => {
+  const c = clock()
+  let grants = 0
+  const fetchCredentials = credentialSource(creds('t1', 0, 300), async () => {
+    grants += 1
+    return creds(`t${grants + 1}`, c.now(), 300)
+  }, { now: c.now })
+  c.advance(250_000)
+  assert.equal((await fetchCredentials()).token, 't2')
+  assert.equal((await fetchCredentials()).token, 't2')
+  assert.equal(grants, 1)
+})
+
+test('past the limit it refuses without calling the login server', async () => {
+  const c = clock()
+  let grants = 0
+  const fetchCredentials = credentialSource(creds('t1', 0, 300), async () => {
+    grants += 1
+    return creds(`t${grants + 1}`, c.now(), 300)
+  }, { now: c.now, maxGrants: 3 })
+  for (const expected of ['t2', 't3']) {
+    c.advance(300_000)
+    assert.equal((await fetchCredentials()).token, expected)
+  }
+  c.advance(300_000)
+  await assert.rejects(fetchCredentials(), /limit/)
+  await assert.rejects(fetchCredentials(), /limit/)
+  assert.equal(grants, 2)
+})
+
+test('a failed renewal counts toward the limit', async () => {
+  const c = clock()
+  let grants = 0
+  const fetchCredentials = credentialSource(creds('t1', 0, 300), async () => {
+    grants += 1
+    throw new Error('Login failed: HTTP 401, invalid_grant')
+  }, { now: c.now, maxGrants: 3 })
+  c.advance(300_000)
+  await assert.rejects(fetchCredentials(), /401/)
+  await assert.rejects(fetchCredentials(), /401/)
+  await assert.rejects(fetchCredentials(), /limit/)
+  assert.equal(grants, 2)
+})
+
+test('Node 22.13 or newer, and 23.5 or newer on 23.x', () => {
+  for (const v of ['22.13.0', '22.19.0', '23.5.0', '23.11.1', '24.0.0', '26.1.0']) assert.ok(nodeVersionOk(v), v)
+  for (const v of ['20.18.0', '22.12.0', '22.0.0', '23.4.0', '18.20.8']) assert.ok(!nodeVersionOk(v), v)
 })

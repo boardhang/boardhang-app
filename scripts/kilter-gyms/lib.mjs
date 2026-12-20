@@ -82,6 +82,9 @@ export function checkRecords({ gyms, walls }, { floor = GYM_FLOOR } = {}) {
   if (gymList.length < floor) {
     failures.push(`only ${gymList.length} gyms, fewer than the floor of ${floor}: the sync looks partial`)
   }
+  if (wallList.length === 0) {
+    failures.push('no walls at all: the walls table did not arrive')
+  }
 
   const seen = new Map()
   gymList.forEach((gym, i) => {
@@ -216,4 +219,37 @@ export function redact(message, secrets = []) {
     if (typeof secret === 'string' && secret !== '') out = out.replaceAll(secret, '[redacted]')
   }
   return out
+}
+
+// The one login before syncing, plus renewals should the token expire mid-sync. Past this
+// the credential source refuses without calling the login server.
+export const MAX_GRANTS = 3
+
+/**
+ * The connector's fetchCredentials: hands back the token from the login that already
+ * succeeded, and logs in again only when that token is about to expire. PowerSync retries
+ * a failing connector forever, so every login, failed ones included, counts toward
+ * `maxGrants`. Credentials carry `expiresAt` (a Date) and `lifetimeMs`. "About to expire" is
+ * the last minute, or the last half of a shorter lifetime, so a short-lived first token is
+ * still used and not replaced at once.
+ */
+export function credentialSource(first, grantAgain, { maxGrants = MAX_GRANTS, now = Date.now } = {}) {
+  let credentials = first
+  let grants = 1
+  return async () => {
+    const left = credentials.expiresAt.getTime() - now()
+    if (left > Math.min(60_000, credentials.lifetimeMs / 2)) return credentials
+    if (grants >= maxGrants) throw new Error(`the Kilter token expired and the limit of ${maxGrants} logins is reached`)
+    grants += 1
+    credentials = await grantAgain()
+    return credentials
+  }
+}
+
+/** Whether node:sqlite can load PowerSync's extension: Node 22.13+, or 23.5+ on 23.x. */
+export function nodeVersionOk(version) {
+  const [major, minor] = version.split('.').map(Number)
+  if (major === 22) return minor >= 13
+  if (major === 23) return minor >= 5
+  return major > 23
 }
