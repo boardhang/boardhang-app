@@ -30,6 +30,7 @@ import {
   useBenchmarkNewsVersion,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
+import { getCatalogProblemsByIds } from '../catalog/catalogSync'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
@@ -273,6 +274,8 @@ function LastSession({ boardAscents }: { boardAscents: Ascent[] }) {
   const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
   // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
+  const rows = useMemo(() => last?.ascents.slice(0, LAST_SESSION_ROWS) ?? [], [last])
+  const openableIds = useOpenableIds(rows)
   if (!last) return null
 
   return (
@@ -284,9 +287,13 @@ function LastSession({ boardAscents }: { boardAscents: Ascent[] }) {
         </Button>
       </div>
       <ul className="divide-y rounded-xl border">
-        {last.ascents.slice(0, LAST_SESSION_ROWS).map((a) => (
+        {rows.map((a) => (
           <li key={a.id}>
-            <LastSessionRow ascent={a} hasPriorHistory={historyIds.has(a.id)} />
+            <LastSessionRow
+              ascent={a}
+              hasPriorHistory={historyIds.has(a.id)}
+              problemId={a.sourceCatalogId && openableIds.has(a.sourceCatalogId) ? a.sourceCatalogId : null}
+            />
           </li>
         ))}
       </ul>
@@ -294,16 +301,48 @@ function LastSession({ boardAscents }: { boardAscents: Ascent[] }) {
   )
 }
 
-function LastSessionRow({ ascent, hasPriorHistory }: { ascent: Ascent; hasPriorHistory: boolean }) {
+/** The rows' problem ids that this device's catalog cache holds. The Logbook opens a
+ *  `?problem` only when it can resolve it from that cache, so Home sends the rest to the
+ *  plain Logbook (an unresolved id would open nothing and linger in the URL). Empty until
+ *  the cache answers. */
+function useOpenableIds(rows: Ascent[]): Set<string> {
+  const [openable, setOpenable] = useState<Set<string>>(() => new Set())
+  useEffect(() => {
+    const ids = rows.map((a) => a.sourceCatalogId).filter((x): x is string => x !== null)
+    if (ids.length === 0) {
+      setOpenable(new Set())
+      return
+    }
+    let cancelled = false
+    getCatalogProblemsByIds(ids)
+      .then((m) => {
+        if (!cancelled) setOpenable(new Set(m.keys()))
+      })
+      .catch(() => {
+        /* best-effort: rows open the plain Logbook */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [rows])
+  return openable
+}
+
+function LastSessionRow({
+  ascent,
+  hasPriorHistory,
+  problemId,
+}: {
+  ascent: Ascent
+  hasPriorHistory: boolean
+  /** The catalog id to open in the Logbook, or null for the plain Logbook. */
+  problemId: string | null
+}) {
   const navigate = useNavigate()
   const tries = triesLabel(ascent.tries, ascent.sent, hasPriorHistory)
   const meta = ascent.sent ? `Sent · ${tries}` : tries
   const open = () =>
-    void navigate(
-      ascent.sourceCatalogId
-        ? { to: '/logbook', search: { problem: ascent.sourceCatalogId } }
-        : { to: '/logbook' },
-    )
+    void navigate(problemId ? { to: '/logbook', search: { problem: problemId } } : { to: '/logbook' })
   return (
     <button
       type="button"

@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   ascents: [] as unknown[],
   ascentsStatus: 'loaded' as string,
   unseen: {} as Record<string, number>,
+  /** Problem ids in this device's catalog cache; null = every id resolves. */
+  cachedIds: null as Set<string> | null,
   navigate: vi.fn(),
   markSeen: vi.fn(),
   resumeSession: vi.fn(),
@@ -54,6 +56,11 @@ vi.mock('../sessions/sessionNav', () => ({
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
   useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
+}))
+vi.mock('../catalog/catalogSync', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  getCatalogProblemsByIds: async (ids: string[]) =>
+    new Map(ids.filter((id) => h.cachedIds === null || h.cachedIds.has(id)).map((id) => [id, { source_catalog_id: id }])),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshBenchmarkNews: async () => {},
@@ -118,6 +125,7 @@ beforeEach(() => {
   h.rosters = {}
   h.ascents = []
   h.ascentsStatus = 'loaded'
+  h.cachedIds = null
   h.unseen = {}
   h.navigate.mockClear()
   h.markSeen.mockClear()
@@ -297,11 +305,30 @@ describe('HomeScreen — last session', () => {
     expect(within(screen.getByRole('button', { name: 'Open Problem a' })).getByText('Sent · Session flash')).toBeInTheDocument()
   })
 
-  it('a climb opens its problem in the Logbook', () => {
+  it('a climb opens its problem in the Logbook', async () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Open Problem a' }))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook', search: { problem: 'p-a' } })
+  })
+
+  it('a climb whose problem is not in this device’s catalog opens the plain Logbook', async () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z'), ascent('b', '2026-12-17T19:00:00Z')]
+    h.cachedIds = new Set(['p-b'])
+    render(<HomeScreen />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Open Problem a' }))
+    expect(h.navigate).toHaveBeenLastCalledWith({ to: '/logbook' })
+    fireEvent.click(screen.getByRole('button', { name: 'Open Problem b' }))
+    expect(h.navigate).toHaveBeenLastCalledWith({ to: '/logbook', search: { problem: 'p-b' } })
+  })
+
+  it('before the catalog cache answers, a climb opens the plain Logbook', () => {
     h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
     render(<HomeScreen />)
     fireEvent.click(screen.getByRole('button', { name: 'Open Problem a' }))
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook', search: { problem: 'p-a' } })
+    expect(h.navigate).toHaveBeenLastCalledWith({ to: '/logbook' })
   })
 
   it('with nothing logged, shows the Logbook’s empty state, which offers the MoonBoard import', () => {
