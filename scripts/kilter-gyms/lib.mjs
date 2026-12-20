@@ -50,6 +50,24 @@ function wallLabel(wall, index) {
 }
 
 /**
+ * Rows of PowerSync's row storage (`ps_data__gyms`, `ps_data__walls`: columns id, data)
+ * as records: the row id, then every key of the server's JSON record under its own name.
+ * Data that is missing or not a JSON object gives a record with only the id, which the
+ * check then refuses by row id.
+ */
+export function rowsToRecords(rows) {
+  return rows.map(({ id, data }) => {
+    let parsed = null
+    try {
+      parsed = typeof data === 'string' ? JSON.parse(data) : null
+    } catch {
+      parsed = null
+    }
+    return { id, ...(isRecord(parsed) ? parsed : {}) }
+  })
+}
+
+/**
  * Every reason the records are not safe to write, or [] when they are. Never throws.
  * Gyms are named by gym_uuid (row id when it is missing), walls by wall_uuid.
  */

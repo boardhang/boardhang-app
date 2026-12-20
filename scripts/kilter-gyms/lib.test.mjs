@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRecords, shapeDocument, summarise, formatSummary, redact, GYM_FLOOR } from './lib.mjs'
+import { checkRecords, shapeDocument, summarise, formatSummary, redact, rowsToRecords, GYM_FLOOR } from './lib.mjs'
 
 // Made-up rows in the shape the server sends: `country` filled, `countryCode` null,
 // as in hangtime's real 2026-12-20 records. `id` is PowerSync's row id.
@@ -209,6 +209,27 @@ test('redact hides the given secrets and anything shaped like a token', () => {
   assert.ok(!out.includes(jwt))
   assert.ok(!out.includes('eyJhbGci'))
   assert.match(out, /at sync1/)
+})
+
+test('storage rows become records: row id first, then every key of the JSON data', () => {
+  const rows = [
+    { id: 'r1', data: '{"gym_uuid":"a","name":"A","odd_key":[1,2]}' },
+    { id: 'r2', data: null },
+    { id: 'r3', data: 'not json' },
+    { id: 'r4', data: '[1]' },
+  ]
+  assert.deepEqual(rowsToRecords(rows), [
+    { id: 'r1', gym_uuid: 'a', name: 'A', odd_key: [1, 2] },
+    { id: 'r2' },
+    { id: 'r3' },
+    { id: 'r4' },
+  ])
+})
+
+test('a record from bad data fails the check by its row id', () => {
+  const [record] = rowsToRecords([{ id: 'r3', data: 'not json' }])
+  const text = checkRecords({ gyms: [record], walls: [] }, { floor: 1 }).join('\n')
+  assert.match(text, /row r3: no gym_uuid/)
 })
 
 test('redact ignores empty secrets', () => {
