@@ -211,6 +211,30 @@ describe('catalog route guards', () => {
   })
 })
 
+describe('scroll position', () => {
+  const scroller = () => document.querySelector('main.app-scroll') as HTMLElement
+
+  it('a new page opens at the top, not at the last page’s scroll offset', async () => {
+    addBoard(7)
+    const { router } = renderWithRouter('/board/7/catalog?angle=40')
+    await screen.findByText('Alpha')
+    scroller().scrollTop = 800
+    await act(() => router.navigate({ to: '/boards/add' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/add'))
+    expect(scroller().scrollTop).toBe(0)
+  })
+
+  it('a search-only change (typing a query, opening a problem) keeps the offset', async () => {
+    addBoard(7)
+    const { router } = renderWithRouter('/board/7/catalog?angle=40')
+    await screen.findByText('Alpha')
+    scroller().scrollTop = 800
+    await act(() => router.navigate({ to: '.', search: (prev: Record<string, unknown>) => ({ ...prev, problem: 'a' }) }))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ problem: 'a' }))
+    expect(scroller().scrollTop).toBe(800)
+  })
+})
+
 describe('settings route', () => {
   it('renders the Settings screen with the appearance toggle', async () => {
     renderWithRouter('/settings')

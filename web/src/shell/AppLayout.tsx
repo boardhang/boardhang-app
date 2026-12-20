@@ -15,8 +15,8 @@
 //   • keeping the catalog and the active board in step (useFollowActiveBoard).
 // Navigation itself stays fully prop-driven.
 
-import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
-import { useMatchRoute, useNavigate, useSearch } from '@tanstack/react-router'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
+import { useLocation, useMatchRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import { AccountMenu } from '../auth/AccountMenu'
 import { BottomSlotContext } from './bottomSlot'
 import { HeaderFilterSlotContext } from './headerFilterSlot'
@@ -172,6 +172,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
     setScrolled((prev) => (prev === next ? prev : next))
   }
 
+  // Every route renders in this one scroll container, so the browser would carry one
+  // page's offset into the next (clamped to its height): the add page opened from a
+  // scrolled catalog would start below its heading. A new page starts at the top; a
+  // search-only change (typing a query, opening a problem) keeps the offset.
+  const scrollRef = useRef<HTMLElement>(null)
+  const pathname = useLocation({ select: (l) => l.pathname })
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [pathname])
+
   const go = (next: NavTarget) => {
     if (next === 'home') void navigate({ to: '/' })
     else if (next === 'logbook') void navigate({ to: '/logbook' })
@@ -189,7 +199,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       <HeaderFilterSlotContext.Provider value={headerFilterSlot}>
       <HeaderSessionSlotContext.Provider value={headerSessionSlot}>
       <div className="app-shell">
-        <main className="app-scroll overflow-x-hidden" onScroll={onScroll}>
+        <main ref={scrollRef} className="app-scroll overflow-x-hidden" onScroll={onScroll}>
           <header
             className={cn(
               // Frosted glass: a translucent background + backdrop blur so the

@@ -163,7 +163,8 @@ bottom:
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
-  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`). With
+  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`) when this
+  device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. With
   nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
   there are climbs on other boards) and its Import from MoonBoard button. That appears
@@ -287,6 +288,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
 - **`AppLayout`** (`web/src/shell/AppLayout.tsx`) is the router-aware shell that owns the persistent
   search field: a debounced (`replace`) `?q` writer, the URL→input resync (Back/deep-link/board
   switch), and dropping a pending write on board switch. `Navigation` is fully prop-driven.
+  Every route renders in its one `.app-scroll` container, so it resets that container to the top
+  when the pathname changes (a search-only change such as `?q` or `?problem` keeps the offset).
+  There is no scroll restoration: Back also lands at the top.
 - **Sticky header**: the account chrome is a frosted `position: sticky` bar (first child of the
   `.app-scroll` container, so content scrolls under it and blurs through — `bg-background/50` +
   `backdrop-blur`, with an opaque `@supports` fallback where blur is unsupported; a hairline border
