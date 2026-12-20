@@ -1228,6 +1228,582 @@
       "field": "stars",
       "value": 5,
       "note": "BAD MOONWALKING: held with the repeat count (official MoonBoard app, 2026-12-10)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5a1768f4-d320-5ab6-aa34-d05ce62d42bf",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "SHOULDER TO CRY ON: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5a1768f4-d320-5ab6-aa34-d05ce62d42bf",
+      "field": "grade",
+      "value": "6C",
+      "note": "SHOULDER TO CRY ON: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5a1768f4-d320-5ab6-aa34-d05ce62d42bf",
+      "field": "repeats",
+      "value": 475,
+      "note": "SHOULDER TO CRY ON: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5a1768f4-d320-5ab6-aa34-d05ce62d42bf",
+      "field": "stars",
+      "value": 5,
+      "note": "SHOULDER TO CRY ON: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "TRIAL BY CRIMPS: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
+      "field": "grade",
+      "value": "6C",
+      "note": "TRIAL BY CRIMPS: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
+      "field": "repeats",
+      "value": 353,
+      "note": "TRIAL BY CRIMPS: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
+      "field": "stars",
+      "value": 5,
+      "note": "TRIAL BY CRIMPS: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
+      "field": "setter",
+      "value": "shomoonboards",
+      "note": "TRIAL BY CRIMPS: the app credits the benchmark to shomoonboards; boardsesh says sho (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7467c8c2-9ce2-59f5-a3b6-91fc6ddd626f",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "CANTERBURY TALES: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7467c8c2-9ce2-59f5-a3b6-91fc6ddd626f",
+      "field": "grade",
+      "value": "6C",
+      "note": "CANTERBURY TALES: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7467c8c2-9ce2-59f5-a3b6-91fc6ddd626f",
+      "field": "repeats",
+      "value": 249,
+      "note": "CANTERBURY TALES: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7467c8c2-9ce2-59f5-a3b6-91fc6ddd626f",
+      "field": "stars",
+      "value": 4,
+      "note": "CANTERBURY TALES: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5faf1644-b24f-53cf-9eb8-54187144e7a1",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "一級 ❤️: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5faf1644-b24f-53cf-9eb8-54187144e7a1",
+      "field": "grade",
+      "value": "7A",
+      "note": "一級 ❤️: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5faf1644-b24f-53cf-9eb8-54187144e7a1",
+      "field": "repeats",
+      "value": 212,
+      "note": "一級 ❤️: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5faf1644-b24f-53cf-9eb8-54187144e7a1",
+      "field": "stars",
+      "value": 5,
+      "note": "一級 ❤️: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1d970e4-bcc0-56ca-a810-1f239c3624b1",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "COMMUNITY PINCH: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1d970e4-bcc0-56ca-a810-1f239c3624b1",
+      "field": "grade",
+      "value": "7A",
+      "note": "COMMUNITY PINCH: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1d970e4-bcc0-56ca-a810-1f239c3624b1",
+      "field": "repeats",
+      "value": 295,
+      "note": "COMMUNITY PINCH: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1d970e4-bcc0-56ca-a810-1f239c3624b1",
+      "field": "stars",
+      "value": 5,
+      "note": "COMMUNITY PINCH: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a9a14d5c-0fcd-54a4-a29f-5df855fc563e",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "THE OVERTAKER: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a9a14d5c-0fcd-54a4-a29f-5df855fc563e",
+      "field": "grade",
+      "value": "7C",
+      "note": "THE OVERTAKER: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a9a14d5c-0fcd-54a4-a29f-5df855fc563e",
+      "field": "repeats",
+      "value": 96,
+      "note": "THE OVERTAKER: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a9a14d5c-0fcd-54a4-a29f-5df855fc563e",
+      "field": "stars",
+      "value": 4,
+      "note": "THE OVERTAKER: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "39633b3b-78fe-5611-b4d7-6e1b36607dc5",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "VENOMOUS BITE: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "39633b3b-78fe-5611-b4d7-6e1b36607dc5",
+      "field": "grade",
+      "value": "7C",
+      "note": "VENOMOUS BITE: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "39633b3b-78fe-5611-b4d7-6e1b36607dc5",
+      "field": "repeats",
+      "value": 54,
+      "note": "VENOMOUS BITE: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "39633b3b-78fe-5611-b4d7-6e1b36607dc5",
+      "field": "stars",
+      "value": 5,
+      "note": "VENOMOUS BITE: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "146bd030-6c10-54f2-a827-d268cad90eb4",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "RED SESAME: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "146bd030-6c10-54f2-a827-d268cad90eb4",
+      "field": "grade",
+      "value": "7C",
+      "note": "RED SESAME: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "146bd030-6c10-54f2-a827-d268cad90eb4",
+      "field": "repeats",
+      "value": 46,
+      "note": "RED SESAME: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "146bd030-6c10-54f2-a827-d268cad90eb4",
+      "field": "stars",
+      "value": 5,
+      "note": "RED SESAME: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "65ae02b2-1bc0-5eca-ab3e-12360c6a13fd",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "DAWNWALKER: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "65ae02b2-1bc0-5eca-ab3e-12360c6a13fd",
+      "field": "grade",
+      "value": "7C+",
+      "note": "DAWNWALKER: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "65ae02b2-1bc0-5eca-ab3e-12360c6a13fd",
+      "field": "repeats",
+      "value": 56,
+      "note": "DAWNWALKER: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "65ae02b2-1bc0-5eca-ab3e-12360c6a13fd",
+      "field": "stars",
+      "value": 4,
+      "note": "DAWNWALKER: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c6c28573-7de6-5719-9320-3c8116a2dd46",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "BOING!!!: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c6c28573-7de6-5719-9320-3c8116a2dd46",
+      "field": "grade",
+      "value": "7C+",
+      "note": "BOING!!!: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c6c28573-7de6-5719-9320-3c8116a2dd46",
+      "field": "repeats",
+      "value": 46,
+      "note": "BOING!!!: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c6c28573-7de6-5719-9320-3c8116a2dd46",
+      "field": "stars",
+      "value": 5,
+      "note": "BOING!!!: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e4708aee-833d-5043-8f4f-13020f29282d",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "FAIR ENOUGH: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e4708aee-833d-5043-8f4f-13020f29282d",
+      "field": "grade",
+      "value": "7C+",
+      "note": "FAIR ENOUGH: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e4708aee-833d-5043-8f4f-13020f29282d",
+      "field": "repeats",
+      "value": 37,
+      "note": "FAIR ENOUGH: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e4708aee-833d-5043-8f4f-13020f29282d",
+      "field": "stars",
+      "value": 5,
+      "note": "FAIR ENOUGH: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "ee913598-ca97-5091-babe-542bbae5896c",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "ASHES OF THE OLD NIGHT: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "ee913598-ca97-5091-babe-542bbae5896c",
+      "field": "grade",
+      "value": "7C+",
+      "note": "ASHES OF THE OLD NIGHT: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "ee913598-ca97-5091-babe-542bbae5896c",
+      "field": "repeats",
+      "value": 35,
+      "note": "ASHES OF THE OLD NIGHT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "ee913598-ca97-5091-babe-542bbae5896c",
+      "field": "stars",
+      "value": 5,
+      "note": "ASHES OF THE OLD NIGHT: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a7959888-fff3-5080-b206-45855e0711d9",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "MING TING: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a7959888-fff3-5080-b206-45855e0711d9",
+      "field": "grade",
+      "value": "7C+",
+      "note": "MING TING: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a7959888-fff3-5080-b206-45855e0711d9",
+      "field": "repeats",
+      "value": 24,
+      "note": "MING TING: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a7959888-fff3-5080-b206-45855e0711d9",
+      "field": "stars",
+      "value": 5,
+      "note": "MING TING: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "54859a09-7467-5016-bf0b-d711caf61fca",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "A LOST CAUSE: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "54859a09-7467-5016-bf0b-d711caf61fca",
+      "field": "grade",
+      "value": "7C+",
+      "note": "A LOST CAUSE: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "54859a09-7467-5016-bf0b-d711caf61fca",
+      "field": "repeats",
+      "value": 16,
+      "note": "A LOST CAUSE: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "54859a09-7467-5016-bf0b-d711caf61fca",
+      "field": "stars",
+      "value": 5,
+      "note": "A LOST CAUSE: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a8dbb5b4-b5b5-5ee0-9e9c-78c04b079679",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "K.O.: a benchmark in the official app; holds the flag against boardsesh flapping (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a8dbb5b4-b5b5-5ee0-9e9c-78c04b079679",
+      "field": "grade",
+      "value": "8A",
+      "note": "K.O.: the app's user grade (same as setter grade) (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a8dbb5b4-b5b5-5ee0-9e9c-78c04b079679",
+      "field": "repeats",
+      "value": 3,
+      "note": "K.O.: official app's repeat count; boardsesh's matches today (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a8dbb5b4-b5b5-5ee0-9e9c-78c04b079679",
+      "field": "stars",
+      "value": 5,
+      "note": "K.O.: held with the repeat count (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "35fe13df-01fc-5c75-9455-019887dfa3d2",
+      "field": "grade",
+      "value": "8A",
+      "note": "WEDDING RINGS: user grade in the official app; boardsesh carries the setter grade 8A+, and the user grade wins (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9f20745c-368b-547a-93f4-f3dd2d21bc56",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "リハ❸: hand-added benchmark boardsesh lacks; holds the flag if its copy arrives unflagged (official MoonBoard app, 2026-12-20)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9f20745c-368b-547a-93f4-f3dd2d21bc56",
+      "field": "grade",
+      "value": "7C",
+      "note": "リハ❸: hand-added benchmark grade; holds it if boardsesh's copy arrives with another (official MoonBoard app, 2026-12-20)"
     }
   ]
 }
