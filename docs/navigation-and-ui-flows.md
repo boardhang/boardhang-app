@@ -184,7 +184,8 @@ manage boards. It renders nothing while no board is added.
   boards as picture tiles three per row (`BoardTile`: picture with the board's hold sets, short
   name, angle), and a dashed "Add a board" tile (hidden once every registry board is added).
 - **Tiles.** Tapping an inactive tile makes that board active and keeps the drawer open;
-  tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog. The
+  tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog, or,
+  on that catalog already, only closes the drawer, so the search stays and no entry is added. The
   pencil in a tile's corner opens that board's edit page. An inactive tile shows a dot when
   its board has unseen new benchmarks. Tile order is frozen while the drawer is open
   (activating a board moves it to the front of the stored order) and re-read on the next open.

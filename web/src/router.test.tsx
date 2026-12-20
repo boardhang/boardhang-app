@@ -441,6 +441,23 @@ describe('the catalog and the active board stay in step', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull())
   })
 
+  it('tapping the active tile on its own catalog only closes the drawer', async () => {
+    addBoard(3)
+    const { router, history } = renderWithRouter('/board/3/catalog?q=alp')
+    await screen.findByText('Alpha')
+    const entries = history.length
+    await openBoardsDrawer()
+
+    fireEvent.click(boardsDrawer().getByRole('button', { name: 'Browse MoonBoard 2024' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boards' })).toBeNull())
+    await waitFor(() => expect(router.state.status).toBe('idle'))
+    // The catalog under the drawer is left as it was: same search, no new history entry.
+    expect(router.state.location.pathname).toBe('/board/3/catalog')
+    expect(router.state.location.search).toMatchObject({ q: 'alp' })
+    expect(history.length).toBe(entries)
+  })
+
   it('a catalog URL for an added, inactive board makes that board active', async () => {
     addBoard(7)
     addBoard(5) // 7 active

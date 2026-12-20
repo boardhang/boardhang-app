@@ -90,6 +90,7 @@ function BoardsDrawerBody({
   onOpenPage: () => void
 }) {
   const navigate = useNavigate()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { addedBoards, activeBoard, activateBoard } = useBoardStore()
   const { activeSession } = useSessions()
   // Cross-device resume: this user's live sessions across all boards. The hook owns the
@@ -195,7 +196,11 @@ function BoardsDrawerBody({
                 onSelect={() => {
                   if (active) {
                     onClose()
-                    void navigate(catalogNavTarget(board))
+                    // Already on this board's catalog: closing is enough. Rebuilding the
+                    // target would drop the search and any ?newSince view, and add an entry.
+                    if (catalogLayoutId(pathname) !== board.layoutId) {
+                      void navigate(catalogNavTarget(board))
+                    }
                   } else {
                     // Only the store changes here. On a catalog the shell follows the
                     // active board (useFollowActiveBoard); elsewhere the screen stays.
