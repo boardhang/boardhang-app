@@ -1,0 +1,13 @@
+{
+  "name": "kilter-gyms",
+  "private": true,
+  "description": "Fetch the Kilter app's gym list (gyms and walls) into one raw JSON file. Hand-run; see docs/gym-directory.md.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "fetch": "node fetch-kilter-gyms.mjs",
+    "test": "node --test"
+  }
+}
