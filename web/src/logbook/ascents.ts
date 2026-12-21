@@ -11,7 +11,8 @@
 // optimistic change back and surface the error. Deletes are soft (deleted = true).
 // A load takes several requests on a big logbook, so loads and writes overlap: one
 // load runs at a time (a second call joins it), and what it publishes keeps the
-// writes made while it ran (LoadInFlight).
+// writes made while it ran (LoadInFlight). A reload behind a list already shown
+// leaves the status 'loaded': only a first load, or a retry, shows as 'loading'.
 //
 // Reactive via useSyncExternalStore, same shape as boardStore / recentsStore.
 
@@ -165,27 +166,45 @@ const openWrites = new Set<LocalWrite>()
  *    can't wait for the whole load (settleAscents gives up after its cap) reads it
  *    through getAscentsSnapshot; it is never published to the store on its own.
  *  - `userId`, `done`, `progressAt`: a second loadAscents call for the same user
- *    joins this load through `done`, for as long as `progressAt` (the start, then
- *    each page landing) is recent.
+ *    joins this load through `done`, which resolves when the load ends (published,
+ *    failed, or retired by a reset). `progressAt` is when the load last got
+ *    anywhere: its start, a page landing, or another read starting.
+ *  - `reads`: how many reads this load has started. Normally one. When the load has
+ *    not got anywhere for a while, the next call starts another read beside the
+ *    first instead of throwing the first away: on a slow connection the first is
+ *    still on its way, and whichever read finishes first is the one published.
  */
 interface LoadInFlight {
   userId: string
   writes: LocalWrite[]
   newestPage: Ascent[] | null
   done: Promise<void>
+  /** Resolves `done`. Given a promise, `done` waits for that one too. */
+  end: (after?: Promise<void>) => void
   progressAt: number
+  reads: number
 }
 
-/** A running load that has not got anywhere for this long counts as hung, and the
- *  next loadAscents call replaces it instead of joining it. */
+/** A running load that has not got anywhere for this long may have hung, and the next
+ *  loadAscents call starts another read beside it as well as joining it. */
 const STALLED_AFTER_MS = 10_000
 
-/** Counts loads and resets. A load whose number is no longer the current one was
- *  replaced by a newer load or by a reset (sign-out), and drops what it read. */
-let loadGeneration = 0
+/** The load that is running, if any. A read whose load is no longer this one was
+ *  retired (its load ended, or a reset cleared the store) and drops what it holds. */
 let loadInFlight: LoadInFlight | null = null
-/** Counts resets alone, for a loadAscents call that is still reading the session. */
+/** Counts resets, for a loadAscents call that is still reading the session. */
 let resets = 0
+/** Whose rows the store shows as 'loaded' (null: nobody's, or a signed-out empty
+ *  list). A reload for this user runs behind the list without leaving 'loaded'. */
+let shownUserId: string | null = null
+
+/** End the running load without publishing: its reads drop what they hold, and
+ *  whoever joined it stops waiting. */
+function retireLoad(): void {
+  const load = loadInFlight
+  loadInFlight = null
+  load?.end()
+}
 
 /** Start a local write: called right after the optimistic change to the store's rows,
  *  so the store and the load in flight (if any) stay in step. */
@@ -246,18 +265,26 @@ const PAGE_SIZE = 1000
  * Any failed page fails the whole read, so the caller never publishes a half-loaded
  * logbook.
  *
- * `isCurrent` is asked after every page: once the load has been replaced the read
- * stops and returns null. `onPage` hears of each page as it lands.
+ * The first page also asks the server how many rows there are in all (`counted`,
+ * null if it did not say). A short page is not proof of the end: a page read signed
+ * out comes back empty without an error. The caller checks the rows against it.
+ *
+ * `isLive` is asked after every page: once the load has ended the read stops and
+ * returns null. `onPage` hears of each page as it lands.
  */
 async function fetchAllAscentRows(
   client: NonNullable<typeof supabase>,
-  isCurrent: () => boolean,
+  isLive: () => boolean,
   onPage: (rows: AscentRow[], isNewest: boolean) => void,
-): Promise<{ rows: AscentRow[]; error: string | null } | null> {
+): Promise<{ rows: AscentRow[]; counted: number | null; error: string | null } | null> {
   const byId = new Map<string, AscentRow>()
   let last: AscentRow | null = null
+  let counted: number | null = null
   for (;;) {
-    let query = client.from('ascents').select('*').eq('deleted', false)
+    let query = client
+      .from('ascents')
+      .select('*', last ? undefined : { count: 'exact' })
+      .eq('deleted', false)
     if (last) {
       // Older than the last row read, or the same instant with a later id. The values
       // are quoted because a timestamp holds PostgREST's reserved `.` and `:`.
@@ -265,16 +292,17 @@ async function fetchAllAscentRows(
         `date.lt."${last.date}",and(date.eq."${last.date}",id.gt."${last.id}")`,
       )
     }
-    const { data, error } = await query
+    const { data, error, count } = await query
       .order('date', { ascending: false })
       .order('id', { ascending: true })
       .limit(PAGE_SIZE)
-    if (!isCurrent()) return null
-    if (error) return { rows: [], error: error.message }
+    if (!isLive()) return null
+    if (error) return { rows: [], counted, error: error.message }
     const page = (data ?? []) as AscentRow[]
+    if (!last) counted = count ?? null
     onPage(page, last === null)
     for (const row of page) byId.set(row.id, row)
-    if (page.length < PAGE_SIZE) return { rows: [...byId.values()], error: null }
+    if (page.length < PAGE_SIZE) return { rows: [...byId.values()], counted, error: null }
     last = page[page.length - 1]
   }
 }
@@ -286,11 +314,17 @@ async function fetchAllAscentRows(
  *
  *  One load runs at a time. A call made while a load for the same user is running
  *  joins it: every screen that shows sent state asks on mount, and starting over each
- *  time would keep a big logbook from ever finishing. Only a load that has hung is
- *  replaced, and only the latest load publishes: one replaced by a newer load, or by a
- *  reset (sign-out), drops what it read. A load also drops its rows when the signed-in
- *  user at the end is not the one it started for, so two accounts never share a list,
- *  and starts over for whoever is signed in now. */
+ *  time would keep a big logbook from ever finishing. If that load has not got
+ *  anywhere for a while, the call also starts another read beside it (startRead).
+ *
+ *  A reload for the user whose list is already shown as 'loaded' leaves the status
+ *  alone: screens that wait for 'loaded' (the catalog's status filter, the export)
+ *  keep working on the list shown until the new one replaces it. Only a first load,
+ *  or a retry after an error, shows as 'loading'.
+ *
+ *  A load drops its rows when the signed-in user at the end is not the one it started
+ *  for, so two accounts never share a list, and starts over for whoever is signed in
+ *  now. A reset (sign-out) retires it. */
 export async function loadAscents(): Promise<void> {
   if (!supabase) {
     setState({ status: 'loaded', ascents: [], error: null })
@@ -308,76 +342,115 @@ export async function loadAscents(): Promise<void> {
     return
   }
   if (!user.userId) {
-    loadGeneration++
-    loadInFlight = null
+    retireLoad()
+    shownUserId = null
     setState({ status: 'loaded', ascents: [], error: null })
     return
   }
   if (loadInFlight && loadInFlight.userId !== user.userId) resetAscents()
   const running = loadInFlight
-  if (running && Date.now() - running.progressAt < STALLED_AFTER_MS) return running.done
+  if (running) {
+    if (Date.now() - running.progressAt >= STALLED_AFTER_MS) startRead(supabase, running)
+    return running.done
+  }
 
-  const generation = ++loadGeneration
-  // A load that replaces a hung one takes over its bookkeeping: a write made during
-  // the older load may not have reached the server before this one reads.
+  let end: LoadInFlight['end'] = () => {}
+  const done = new Promise<void>((resolve) => (end = resolve))
   const load: LoadInFlight = {
     userId: user.userId,
-    writes: running?.writes ?? [...openWrites],
-    newestPage: running?.newestPage ?? null,
-    done: Promise.resolve(),
+    writes: [...openWrites],
+    newestPage: null,
+    done,
+    end,
     progressAt: Date.now(),
+    reads: 0,
   }
   loadInFlight = load
-  setState({ status: 'loading', error: null })
-  load.done = readAndPublish(supabase, load, generation)
+  const behindShownList = state.status === 'loaded' && shownUserId === user.userId
+  if (!behindShownList) setState({ status: 'loading', error: null })
+  startRead(supabase, load)
   return load.done
 }
 
-/** The body of one load: read every page, then publish — unless the load was replaced
- *  or reset meanwhile, in which case it ends without touching the store. */
+/** Start a read for `load`: its first, or another one beside a read that has not got
+ *  anywhere for a while. The older read is not cancelled. It may only be slow, and a
+ *  read that is thrown away each time a screen mounts never finishes. */
+function startRead(client: NonNullable<typeof supabase>, load: LoadInFlight): void {
+  const read = ++load.reads
+  load.progressAt = Date.now()
+  readAndPublish(client, load, read).catch((e: unknown) =>
+    failRead(load, read, e instanceof Error ? e.message : String(e)),
+  )
+}
+
+/** One read of `load` failed. The newest read speaks for the load, so its failure
+ *  fails the load (and drops any older read still on its way). An older read was
+ *  already given up on: its failure changes nothing while a newer one is reading. */
+function failRead(load: LoadInFlight, read: number, error: string): void {
+  if (loadInFlight !== load || read !== load.reads) return
+  loadInFlight = null
+  setState({ status: 'error', error })
+  load.end()
+}
+
+/** The body of one read: read every page, then publish and end the load — unless the
+ *  load has ended meanwhile (another read published, or a reset), in which case this
+ *  read ends without touching the store. */
 async function readAndPublish(
   client: NonNullable<typeof supabase>,
   load: LoadInFlight,
-  generation: number,
+  read: number,
 ): Promise<void> {
-  const isCurrent = () => generation === loadGeneration
-  const result = await fetchAllAscentRows(client, isCurrent, (rows, isNewest) => {
+  const isLive = () => loadInFlight === load
+  const result = await fetchAllAscentRows(client, isLive, (rows, isNewest) => {
     load.progressAt = Date.now()
     if (isNewest) load.newestPage = rows.map(fromRow)
   })
   if (!result) return
-  if (result.error) {
-    loadInFlight = null
-    setState({ status: 'error', error: result.error })
-    return
-  }
+  if (result.error) return failRead(load, read, result.error)
   // The pages were each read under whatever session was current at the time. With no
   // readable session a page is read signed out and comes back empty, which looks like
   // the last page: such a read is not the logbook, so it is not published.
   const userAtEnd = await currentUser()
-  if (!isCurrent()) return
-  if (userAtEnd.error) {
+  if (!isLive()) return
+  if (userAtEnd.error) return failRead(load, read, userAtEnd.error)
+  if (userAtEnd.userId !== load.userId) {
+    // Detach first, so the reset does not end `done`: it waits for the new load.
     loadInFlight = null
-    setState({ status: 'error', error: userAtEnd.error })
+    resetAscents()
+    load.end(loadAscents())
     return
   }
-  if (userAtEnd.userId !== load.userId) {
-    resetAscents()
-    return loadAscents()
+  const rows = result.rows.map(fromRow)
+  const readById = new Map(rows.map((a) => [a.id, a]))
+  // The session check above cannot see a page that was read signed out if the session
+  // reads fine again by now. The row count can: the pages must hold every row the
+  // first page counted. Rows this device wrote during the load are let off, since a
+  // delete (or a date edit) can take a counted row out of the pages still to come;
+  // that a row logged meanwhile is let off too only makes the check one row kinder.
+  if (result.counted !== null) {
+    const letOff = new Set(load.writes.map((w) => w.id).filter((id) => !readById.has(id)))
+    if (rows.length + letOff.size < result.counted) {
+      return failRead(
+        load,
+        read,
+        `The logbook came back incomplete (${rows.length} of ${result.counted} rows). Try again.`,
+      )
+    }
   }
-  const read = result.rows.map(fromRow)
-  const readById = new Map(read.map((a) => [a.id, a]))
   for (const write of load.writes) write.readByLoad = { row: readById.get(write.id) }
   loadInFlight = null
-  setState({ status: 'loaded', ascents: withLocalWrites(read, load.writes), error: null })
+  shownUserId = load.userId
+  setState({ status: 'loaded', ascents: withLocalWrites(rows, load.writes), error: null })
+  load.end()
 }
 
 /** Clear the store (e.g. on sign-out) so one user's logbook never bleeds into the next.
  *  Also retires any load still running, so its rows are never published afterwards. */
 export function resetAscents(): void {
-  loadGeneration++
   resets++
-  loadInFlight = null
+  retireLoad()
+  shownUserId = null
   openWrites.clear()
   setState({ status: 'idle', ascents: [], error: null })
 }
@@ -404,28 +477,34 @@ export function getAscentsState(): AscentsState {
 /**
  * Resolve once the store has settled enough for a read-your-history decision (the
  * sent-today gate, the absorb seed). Kicks off a (re)load when idle or errored — a
- * user-initiated retry — and waits for the in-flight load either way, capped so a
- * hung fetch can't wedge the tap; on timeout or a failed load the caller proceeds
- * with whatever getAscentsSnapshot holds. A big logbook's load is several requests
- * and can outlast the cap, which is why that snapshot includes the load's newest
- * page as soon as it has landed.
+ * user-initiated retry — and waits for the in-flight load either way (a reload
+ * behind a list already shown included), capped so a hung fetch can't wedge the tap;
+ * on timeout or a failed load the caller proceeds with whatever getAscentsSnapshot
+ * holds. A big logbook's load is several requests and can outlast the cap, which is
+ * why that snapshot includes the load's newest page as soon as it has landed.
  */
 export async function settleAscents(capMs = 5000): Promise<void> {
   if (!supabase) return
-  if (state.status === 'loaded') return
-  // The call that starts a load can end before the logbook is in: a load replaced by
-  // a newer one returns early. So after it, still wait out the 'loading' status.
-  const started = state.status === 'loading' ? Promise.resolve() : loadAscents()
-  const settled = started.then(untilNotLoading)
+  if (!isLoadPending() && state.status === 'loaded') return
+  // The call that starts a load can end before the logbook is in (a sign-out while
+  // it reads the session). So after it, still wait out a load that is running.
+  const started = isLoadPending() ? Promise.resolve() : loadAscents()
+  const settled = started.then(untilNoLoadPending)
   await Promise.race([settled, new Promise<void>((resolve) => setTimeout(resolve, capMs))])
 }
 
-/** Resolves once the store's status is anything but 'loading'. */
-function untilNotLoading(): Promise<void> {
-  if (state.status !== 'loading') return Promise.resolve()
+/** Is a load running? The status alone does not say: a reload behind a list already
+ *  shown leaves it 'loaded'. */
+function isLoadPending(): boolean {
+  return state.status === 'loading' || loadInFlight !== null
+}
+
+/** Resolves once no load is running. Every way a load ends changes the store. */
+function untilNoLoadPending(): Promise<void> {
+  if (!isLoadPending()) return Promise.resolve()
   return new Promise((resolve) => {
     const unsub = subscribe(() => {
-      if (state.status !== 'loading') {
+      if (!isLoadPending()) {
         unsub()
         resolve()
       }

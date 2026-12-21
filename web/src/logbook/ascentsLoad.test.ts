@@ -25,10 +25,12 @@ const server = vi.hoisted(() => ({
   /** The table, already in the order the query asks for (newest first). */
   rows: [] as FakeRow[],
   /** Requests seen: the id of the row the page starts after (null = the first page)
-   *  and the order() calls. */
-  requests: [] as { afterId: string | null; orders: [string, boolean][] }[],
+   *  the order() calls, and whether an exact row count was asked for. */
+  requests: [] as { afterId: string | null; orders: [string, boolean][]; counted: boolean }[],
   /** Fail the request with this index (0-based), or -1 for never. */
   failAt: -1,
+  /** Fail every request whose index is in here. */
+  failRequests: new Set<number>(),
   /** Called before each response; lets a test change the table between pages, or
    *  hold a page open by returning a promise. */
   beforeRespond: null as null | ((requestIndex: number) => void | Promise<void>),
@@ -61,22 +63,33 @@ vi.mock('../supabase/client', () => ({
       const orders: [string, boolean][] = []
       let limit = Infinity
       let after: { date: string; id: string } | null = null
+      let counted = false
       const respond = async () => {
         const index = server.requests.length
-        server.requests.push({ afterId: after?.id ?? null, orders })
+        server.requests.push({ afterId: after?.id ?? null, orders, counted })
         await server.beforeRespond?.(index)
-        if (index === server.failAt) return { data: null, error: { message: 'network down' } }
+        if (index === server.failAt || server.failRequests.has(index)) {
+          return { data: null, error: { message: 'network down' }, count: null }
+        }
         const start = after
         const rows = start
           ? server.rows.filter(
               (r) => r.date < start.date || (r.date === start.date && r.id > start.id),
             )
           : server.rows
-        // The cap applies whatever limit was asked for.
-        return { data: rows.slice(0, Math.min(limit, MAX_ROWS)), error: null }
+        // The cap applies whatever limit was asked for. The count does not: it is
+        // every row the filters match.
+        return {
+          data: rows.slice(0, Math.min(limit, MAX_ROWS)),
+          error: null,
+          count: counted ? rows.length : null,
+        }
       }
       const query = {
-        select: () => query,
+        select: (_columns?: string, options?: { count?: string }) => {
+          counted = options?.count === 'exact'
+          return query
+        },
         eq: () => query,
         order: (column: string, opts?: { ascending?: boolean }) => {
           orders.push([column, opts?.ascending ?? true])
@@ -175,6 +188,23 @@ function holdRequest(index: number): { reached: Promise<void>; release: () => vo
   return { reached, release }
 }
 
+/** Hold every request open. `answer(n)` lets the n-th request (0-based) answer. */
+function holdRequests(): { answer: (n: number) => void } {
+  const gates: (() => void)[] = []
+  server.beforeRespond = () => new Promise<void>((resolve) => gates.push(resolve))
+  return { answer: (n) => gates[n]() }
+}
+
+/** Run `body` with the clock moved on by `ms`: long enough ago, a load counts as hung. */
+async function later<T>(ms: number, body: () => T | Promise<T>): Promise<T> {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + ms)
+  try {
+    return await body()
+  } finally {
+    clock.mockRestore()
+  }
+}
+
 /** Let everything already queued run (a fake request answers within a few turns). */
 async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve()
@@ -209,6 +239,7 @@ beforeEach(() => {
   server.rows = []
   server.requests.length = 0
   server.failAt = -1
+  server.failRequests.clear()
   server.beforeRespond = null
   server.userId = 'u1'
   server.beforeWrite = null
@@ -451,14 +482,14 @@ describe('loadAscents — writes made while a load is running', () => {
   })
 })
 
-describe('loadAscents — only the latest load publishes', () => {
-  it('replaces a load that has hung, and drops it if it answers later', async () => {
+describe('loadAscents — a read whose load has ended publishes nothing', () => {
+  it('reads again beside a load that has hung, and drops the hung read if it answers later', async () => {
     server.rows = makeRows(1500)
     const page2 = holdRequest(1)
     const hung = loadAscents()
     await page2.reached
 
-    // No page for longer than a load is given: the next call starts over.
+    // No page for longer than a load is given: the next call starts a second read.
     const now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 11_000)
     server.rows = makeRows(10)
@@ -742,5 +773,245 @@ describe('loadAscents — the session cannot be read', () => {
 
     expect(getAscentsState().status).toBe('error')
     expect(getAscentsState().ascents).toHaveLength(2300)
+  })
+})
+
+describe('loadAscents — a slow load is not thrown away', () => {
+  it('publishes a slow read that answers after another read was started beside it', async () => {
+    server.rows = makeRows(800)
+    const requests = holdRequests()
+    const first = loadAscents()
+    await flush()
+
+    // No page for longer than a load is given, and another screen asks: a second
+    // read starts, but the first one is still on its way.
+    const second = later(11_000, () => loadAscents())
+    await flush()
+    expect(server.requests).toHaveLength(2)
+
+    requests.answer(0)
+    await Promise.all([first, second])
+
+    expect(getAscentsState().status).toBe('loaded')
+    expect(getAscentsState().ascents).toHaveLength(800)
+  })
+
+  it('publishes once: the read that answers second is dropped', async () => {
+    server.rows = makeRows(800)
+    const requests = holdRequests()
+    const first = loadAscents()
+    await flush()
+    void later(11_000, () => loadAscents())
+    await flush()
+    requests.answer(0)
+    await first
+    const published = getAscentsState().ascents
+
+    requests.answer(1)
+    await flush()
+
+    expect(getAscentsState().ascents).toBe(published)
+    expect(server.requests).toHaveLength(2)
+  })
+
+  it('a third call inside the wait joins instead of starting a third read', async () => {
+    server.rows = makeRows(800)
+    const requests = holdRequests()
+    void loadAscents()
+    await flush()
+    // Both calls come 11 s after the load started; the second read has only just begun.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11_000)
+    void loadAscents()
+    await flush()
+    const third = loadAscents()
+    await flush()
+    clock.mockRestore()
+
+    expect(server.requests).toHaveLength(2)
+    requests.answer(1)
+    await third
+    expect(getAscentsState().ascents).toHaveLength(800)
+  })
+
+  it('ignores a failure of the older read while the newer one is still reading', async () => {
+    server.rows = makeRows(800)
+    server.failRequests.add(0)
+    const requests = holdRequests()
+    const first = loadAscents()
+    await flush()
+    void later(11_000, () => loadAscents())
+    await flush()
+
+    requests.answer(0)
+    await flush()
+    expect(getAscentsState().status).toBe('loading')
+
+    requests.answer(1)
+    await first
+    expect(getAscentsState().status).toBe('loaded')
+    expect(getAscentsState().ascents).toHaveLength(800)
+  })
+
+  it('fails the load when the newest read fails, and drops the older one', async () => {
+    server.rows = makeRows(800)
+    server.failRequests.add(1)
+    const requests = holdRequests()
+    const first = loadAscents()
+    await flush()
+    void later(11_000, () => loadAscents())
+    await flush()
+
+    requests.answer(1)
+    await first
+    expect(getAscentsState().status).toBe('error')
+
+    requests.answer(0)
+    await flush()
+    expect(getAscentsState().status).toBe('error')
+    expect(getAscentsState().ascents).toHaveLength(0)
+  })
+})
+
+describe('loadAscents — a reload behind a list already shown', () => {
+  it("keeps the status 'loaded' while it reads, then shows what it read", async () => {
+    server.rows = makeRows(2345)
+    await loadAscents()
+    const statuses: string[] = []
+    server.rows = [{ ...makeRows(1)[0], id: 'other-device', date: '2026-12-21T08:00:00.000Z' }, ...server.rows]
+    server.beforeRespond = () => void statuses.push(getAscentsState().status)
+
+    await loadAscents()
+
+    expect(statuses).toEqual(['loaded', 'loaded', 'loaded'])
+    expect(getAscentsState().status).toBe('loaded')
+    expect(getAscentsState().ascents).toHaveLength(2346)
+    expect(getAscentsState().ascents[0].id).toBe('other-device')
+  })
+
+  it("is 'loading' again when the list shown is another user's", async () => {
+    server.rows = makeRows(10)
+    await loadAscents()
+    // No reset in between (no screen saw the sign-out): the next user's load must
+    // not leave the first user's list marked as loaded.
+    server.userId = 'u2'
+    server.rows = makeRows(20).map((r) => ({ ...r, id: `b-${r.id}` }))
+    const page1 = holdRequest(0)
+    server.requests.length = 0
+    const load = loadAscents()
+    await page1.reached
+
+    expect(getAscentsState().status).toBe('loading')
+
+    page1.release()
+    await load
+    expect(getAscentsState().ascents).toHaveLength(20)
+  })
+
+  it("is 'loading' on a retry after a failed load", async () => {
+    server.rows = makeRows(10)
+    await loadAscents()
+    server.requests.length = 0
+    server.failAt = 0
+    await loadAscents()
+    expect(getAscentsState().status).toBe('error')
+
+    server.failAt = -1
+    const retry = holdRequest(1)
+    const load = loadAscents()
+    await retry.reached
+    expect(getAscentsState().status).toBe('loading')
+    retry.release()
+    await load
+    expect(getAscentsState().status).toBe('loaded')
+  })
+
+  it('a tap still waits for that reload, up to its cap', async () => {
+    server.rows = makeRows(10)
+    await loadAscents()
+    server.requests.length = 0
+    const page1 = holdRequest(0)
+    const load = loadAscents()
+    await page1.reached
+
+    let settled = false
+    const tap = settleAscents(1000).then(() => (settled = true))
+    await flush()
+    expect(settled).toBe(false)
+
+    page1.release()
+    await load
+    await tap
+    expect(settled).toBe(true)
+  })
+})
+
+describe('loadAscents — the row count guard', () => {
+  it('asks for the row count with the first page only', async () => {
+    server.rows = makeRows(2345)
+
+    await loadAscents()
+
+    expect(server.requests.map((r) => r.counted)).toEqual([true, false, false])
+  })
+
+  it('fails the load when the pages hold fewer rows than the first page counted', async () => {
+    server.rows = makeRows(2300)
+    // Page 2 is read signed out (row-level security answers with nothing) although
+    // the session reads fine again by the end of the load.
+    server.beforeRespond = (index) => {
+      if (index === 1) server.rows = []
+    }
+
+    const state = await loadAndReadState()
+
+    expect(state.status).toBe('error')
+    expect(state.error).toMatch(/1000 of 2300/)
+    expect(state.ascents).toHaveLength(0)
+  })
+
+  it('keeps the complete list shown when a reload comes back short', async () => {
+    server.rows = makeRows(2300)
+    await loadAscents()
+    server.requests.length = 0
+    server.beforeRespond = (index) => {
+      if (index === 1) server.rows = []
+    }
+
+    const state = await loadAndReadState()
+
+    expect(state.status).toBe('error')
+    expect(state.ascents).toHaveLength(2300)
+  })
+
+  it('does not count a row this device deleted before its page was read', async () => {
+    server.rows = makeRows(2300)
+    await loadAscents()
+    server.requests.length = 0
+    // The delete of a page-3 row reaches the server after page 1 counted it and
+    // before page 3 is read.
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+    server.rows = server.rows.filter((r) => r.id !== 'a-02100')
+    await deleteAscent('a-02100')
+    page2.release()
+    await load
+
+    expect(getAscentsState().status).toBe('loaded')
+    expect(getAscentsState().ascents).toHaveLength(2299)
+  })
+
+  it('accepts more rows than were counted: one logged elsewhere mid-load', async () => {
+    server.rows = makeRows(1500)
+    server.beforeRespond = (index) => {
+      if (index !== 1) return
+      const oldest = server.rows[server.rows.length - 1]
+      server.rows = [...server.rows, { ...oldest, id: 'z-backdated', date: '2020-01-01T00:00:00.000Z' }]
+    }
+
+    const state = await loadAndReadState()
+
+    expect(state.status).toBe('loaded')
+    expect(state.ascents).toHaveLength(1501)
   })
 })
