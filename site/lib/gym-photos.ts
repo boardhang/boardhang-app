@@ -5,8 +5,7 @@
 // Each file lives at `site/public/gym-photos/<gym id>/<file>`. Only add a photo we took
 // ourselves or have the owner's permission to show, and say whose it is in `credit` when it
 // is not ours. `gym-photos.test.ts` fails on a malformed gym id, a missing file or an
-// empty description; the nightly export (scripts/export_gyms.py) refuses an id the table
-// lacks.
+// empty description.
 
 export interface GymPhoto {
   /** The file's name inside the gym's folder, for example `board.jpg`. */

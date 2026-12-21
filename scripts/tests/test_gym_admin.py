@@ -1386,7 +1386,7 @@ class CloseReopenResolveTests(AdminCase):
         out, code = self.run_cli(["reopen", "gym-0001", "--apply"], server)
         self.assertEqual(code, 0, out)
         self.assertIn("2 photos", out)
-        self.assertIn("shows them again", out)
+        self.assertIn("shown on its page again", out)
         self.assertEqual(len(server.tables["gym_photos"]), 3)
 
     def test_close_and_reopen_of_a_gym_without_photos_do_not_mention_them(self):

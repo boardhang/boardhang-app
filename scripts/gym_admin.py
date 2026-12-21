@@ -540,7 +540,7 @@ def photos_line(base_url, key, gym_id, what):
     Prints nothing for a gym without photos."""
     n = len(photos_of(base_url, key, gym_id))
     if n:
-        print(f"{gym_id} has {count(n, 'photo')}: {what}")
+        print(f"{gym_id} has {count(n, 'photo')}, {what}")
 
 
 def store_photo(base_url, key, row, data):
@@ -1156,8 +1156,8 @@ def cmd_close(args):
     banner(args.apply, "writing to the gyms table")
     print_change("close", row, f"{row['state']} -> closed" + (", with no board" if row.get("boards") else ""),
                  [], closed=True)
-    photos_line(base_url, key, gym_id, "they stay in the list and the bucket, and its page shows none while it "
-                "is closed. To take one down, use `remove-photo`.")
+    photos_line(base_url, key, gym_id, "kept in the list and the bucket: its page shows none while it is closed. "
+                "To take one down, use `remove-photo`.")
     write_one(args, base_url, key, row, [], "1 gym would be closed.",
               "1 gym closed. It is no longer on the map; `reopen` brings it back as unconfirmed.", closed=True)
 
@@ -1172,7 +1172,7 @@ def cmd_reopen(args):
     banner(args.apply, "writing to the gyms table and the report log")
     print(f"reopen  {label(row)}: closed -> unconfirmed; {count(len(log_rows), 'log row')} to void, "
           f"so anyone can report it again")
-    photos_line(base_url, key, gym_id, "its page shows them again when it is next rebuilt.")
+    photos_line(base_url, key, gym_id, "shown on its page again when the page is next rebuilt.")
     if not args.apply:
         print("\nDry run: 1 gym would be reopened.")
         return
