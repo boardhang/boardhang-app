@@ -17,15 +17,21 @@
 \set S '11111111-1111-1111-1111-111111111111'
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- (0) The harness: a function made now is executable by anon and authenticated, as on a
--- hosted project. Without this the rest would pass on a chain that forgot the stub.
+-- (0) The harness: a function made now is granted to anon and to authenticated BY NAME, as on
+-- a hosted project. Without this the rest would pass on a chain that forgot the stub.
+-- The privilege list is read entry by entry, as 0019_gyms_rls.sql does for its probe.
+-- has_function_privilege('anon', ...) would not do: every new function is executable by
+-- PUBLIC, anon is part of PUBLIC, and so it answers true with or without the stub.
 create function public._default_privilege_probe_fn() returns int language sql as 'select 1';
 do $$
 begin
-    assert has_function_privilege('anon', 'public._default_privilege_probe_fn()', 'execute')
-       and has_function_privilege('authenticated', 'public._default_privilege_probe_fn()', 'execute'),
+    assert (select count(*)
+            from pg_proc p, aclexplode(p.proacl) a
+            where p.oid = 'public._default_privilege_probe_fn()'::regprocedure
+              and a.privilege_type = 'EXECUTE'
+              and a.grantee in ('anon'::regrole, 'authenticated'::regrole)) = 2,
         'FAIL: (0) the default privileges are not in force: load stub_default_privileges.sql first in the chain';
-    raise notice 'PASS: (0) the default privileges are in force: a new function is executable by anon and authenticated';
+    raise notice 'PASS: (0) the default privileges are in force: a new function is granted to anon and authenticated by name';
 end $$;
 drop function public._default_privilege_probe_fn();
 
@@ -45,7 +51,7 @@ begin
         assert not has_function_privilege('authenticated', _fn, 'execute'),
             'FAIL: (1) authenticated may run ' || _fn::text;
         -- Every entry of the function's privilege list other than its owner's. A grantee of 0
-        -- is PUBLIC, which has_function_privilege() cannot be asked about by name.
+        -- is PUBLIC.
         select string_agg(
                    case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end, ', ')
         into _left
@@ -54,12 +60,17 @@ begin
         assert _left is null,
             'FAIL: (1) ' || _fn::text || ' is still granted to: ' || _left;
         -- The list is there at all (a null list would mean the built-in default, which
-        -- includes PUBLIC), and the owner keeps the right the triggers lean on.
+        -- includes PUBLIC), and the owner keeps the right the triggers lean on. The owner's
+        -- entry is read from the list: the owner here is a superuser, whom
+        -- has_function_privilege() answers true for whatever the list says, and the owner on
+        -- a hosted project is not one.
         assert (select p.proacl is not null from pg_proc p where p.oid = _fn),
             'FAIL: (1) ' || _fn::text || ' has no privilege list, so PUBLIC may run it';
-        assert has_function_privilege(
-                   (select p.proowner::regrole::text from pg_proc p where p.oid = _fn), _fn, 'execute'),
-            'FAIL: (1) the owner of ' || _fn::text || ' may not run it';
+        assert exists (select 1
+                       from pg_proc p, aclexplode(p.proacl) a
+                       where p.oid = _fn and a.grantee = p.proowner
+                         and a.privilege_type = 'EXECUTE'),
+            'FAIL: (1) the owner of ' || _fn::text || ' has lost its own right to run it';
     end loop;
     raise notice 'PASS: (1) the two helpers are executable by their owner only: not by PUBLIC, anon or authenticated';
 end $$;

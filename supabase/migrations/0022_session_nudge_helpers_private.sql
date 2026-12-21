@@ -12,10 +12,18 @@
 -- function in `public` to `anon` and `authenticated` by name, at the moment it is created.
 -- So both helpers stayed callable through the API, signed in and signed out.
 --
--- What a caller could do with that: have a content-free "refresh" or "joined" / "left" event
--- sent to the members of a live session, for an account id or a session id they know. What
--- they could not do: read anything, or write anything a person keeps. The events carry an
--- account id and nothing else, and only a session's members receive them.
+-- What a caller could do with that, for an account id or a session id they know:
+--   • with the first helper, have a content-free "refresh" event sent to the live sessions
+--     that account is in;
+--   • with the second, have ANY of a session's events sent to its members, because the helper
+--     passes on the event name it is given. That includes "the session ended", which makes
+--     each member's app put the session away, and "left" with a member's id, which tells
+--     that member they were removed. Both happen on the members' devices only: the session
+--     itself stays live, and opening it again brings it back.
+-- A session's id is a random UUID that its members know, so in practice the caller is
+-- somebody who is or was in the session.
+-- What they could not do: read anything, or write anything a person keeps. The events carry
+-- an account id and nothing else, and only a session's members receive them.
 --
 -- THE CHANGE
 -- One statement: revoke from PUBLIC, anon and authenticated, by name. This is the form 0019
@@ -33,6 +41,12 @@
 -- Safe to run twice: a revoke of a right that is not there does nothing.
 -- If 0012 or 0013 has not been applied, the statement stops with "function ... does not
 -- exist" and changes nothing: apply them first.
+--
+-- FOR A LATER MIGRATION: `create or replace` keeps a function's privileges, so replacing
+-- either helper keeps this revoke. Dropping one and creating it anew does not: the project
+-- gives the new function to anon and authenticated again, and that migration must repeat
+-- the revoke. The same holds for any new helper that only a trigger should run: revoke from
+-- public, anon and authenticated, never from public alone.
 
 revoke all on function public.emit_ascent_activity(uuid, int),
                        public.emit_session_membership_change(uuid, uuid, text)
@@ -40,9 +54,23 @@ revoke all on function public.emit_ascent_activity(uuid, int),
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Manual steps (no SQL equivalent), in this order:
+--   0. Before applying, look at the four functions as they are on the project, in the SQL
+--      Editor (this reads and changes nothing):
+--          select proname, prosecdef, proowner::regrole
+--            from pg_proc
+--           where pronamespace = 'public'::regnamespace
+--             and proname in ('emit_ascent_activity', 'emit_session_membership_change',
+--                             'ascents_emit_activity', 'session_members_emit_membership');
+--      Four rows, prosecdef true in each, and one owner for all four. The two trigger
+--      functions reach the helpers only because they run as that owner. If a row differs,
+--      stop: with this file applied, every logbook write (or every join and leave) by a
+--      signed-in person would be refused until the back-out below.
 --   1. Apply this migration to the Supabase project (SQL Editor → paste + Run, or
---      `supabase db push`). It takes no lock a person would notice.
---   2. Check, in the SQL Editor. All four answers are false:
+--      `supabase db push`), as the role that owns the helpers, which is the role that applied
+--      0012 and 0013. A revoke takes away only what the role running it gave. It takes no
+--      lock a person would notice.
+--   2. Check, in the SQL Editor. All four answers are false (a true means step 1 ran as
+--      another role than the helpers' owner):
 --          select has_function_privilege('anon',          'public.emit_ascent_activity(uuid, int)', 'execute'),
 --                 has_function_privilege('authenticated', 'public.emit_ascent_activity(uuid, int)', 'execute'),
 --                 has_function_privilege('anon',          'public.emit_session_membership_change(uuid, uuid, text)', 'execute'),
@@ -51,9 +79,17 @@ revoke all on function public.emit_ascent_activity(uuid, int),
 --      one logs a climb and the other's screen shows it without a refresh; one leaves and the
 --      other's roster shrinks.
 --
--- BACK-OUT. If step 3 fails, this puts both helpers back as they were, and the two triggers
--- with them. Run it in the SQL Editor without the "-- " that starts each line:
+-- BACK-OUT. Only if a signed-in write (logging a climb, joining or leaving a session) is
+-- refused with "permission denied for function". A climb that saves but does not show on the
+-- other screen is not this file: the triggers have no handler around the helper call, so a
+-- helper they could not run would refuse the write, not lose the nudge. Try again with both
+-- screens on the catalog, and leave the revoke in place.
+-- The statement gives signed-in people the right back, which is all a trigger could be
+-- missing (a signed-out caller writes neither a climb nor a membership, so anon gets nothing
+-- back). Run it in the SQL Editor without the "-- " that starts each line:
 --     grant execute on function public.emit_ascent_activity(uuid, int),
 --                               public.emit_session_membership_change(uuid, uuid, text)
---         to anon, authenticated;
+--         to authenticated;
+-- That re-opens both helpers to every signed-in client, so it is a stopgap: find out why
+-- step 0's answer was not what it should be, put it right, and apply this file again.
 -- ─────────────────────────────────────────────────────────────────────────────
