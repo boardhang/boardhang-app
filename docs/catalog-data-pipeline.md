@@ -330,6 +330,27 @@ its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, 
 pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
 ten slabs match the official app.
 
+### Problems added from the official app in bulk
+
+A problem the official app has at a slab's angle that passes the curation rule and that the
+snapshot lacks is added as a row of its own: the app's name, setter, repeats, stars and foot rule
+at that angle, the setter's grade (the user grade on a benchmark), holds typed like the feed's.
+
+- **The id is a random uuid4**, minted once, in `id` and `boardsesh_uuid` alike. The official app
+  has distinct problems on the same holds, by the same setter, even under the same name, so an id
+  derived from holds, name and setter would give two problems one id.
+- **Holds do not identify these rows.** The app tells left-hand from right-hand holds and the
+  snapshot stores both as `right`, so a problem and a second version of it (a 25° re-set of a 40°
+  problem, say) have one `hold_key`. A row is added whether or not a snapshot row has its holds.
+- **A later merge** treats such a row as any hand-added one: boardsesh's row with the same holds
+  attaches to it by name or setter, and is quarantined *no evidence* with neither.
+
+Added this way on 2026-12-21, MoonBoard 2024 at 40°: 715 problems, none a benchmark, 534 of them
+set since July 2026. Fifteen share their holds with a row the slab already had. Two of those are
+originals the slab lacked while carrying their 25° versions: Sticks And Stones (Kyle Knapp; the
+slab had Sticks and Stones 25) and Oaktapus (flexbus; the slab had plaktipus). Kruse (Modus Murus,
+the 25° version of CRUISE) was left out: its earlier row at this angle, KRUSE, is retired.
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
