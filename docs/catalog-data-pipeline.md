@@ -459,11 +459,16 @@ the confirm dialog.
   those holds, and its name and setter are pinned so the feed cannot put the namesake's back. No
   other slab showed the pattern. The sign to look for: the official app has a row's holds only
   under another name, and has the row's name on other holds.
-- **Five rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+- **Eighteen rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
   jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
-  the official app has one of each, and no ascent, list or session row pointed at either. All five
+  the official app has one of each, and no ascent, list or session row pointed at either. Thirteen
+  more second rows of 2016 @ 40° were retired the same day on the same grounds, each a copy of a
+  live row with the same holds and name and an older, lower repeat count, where the official app
+  has one problem: 12 Monkeys, Back Three-some: 3ea hand, brd rpts, Do what feels good, gay alberto
+  (the copy credited to simone antuzzi), hahaaa, Nut, P.E.Training, Salad Days, Shoulder Monkey,
+  Wander, When Nietzsche Wept and Yellow Snake. All eighteen
   are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
   quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
   tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
