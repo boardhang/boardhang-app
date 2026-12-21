@@ -493,6 +493,57 @@ the table lacks.
 
 To take a photo down, remove its entry and its file, and deploy.
 
+### The photo commands
+
+These work on the photo list in the database (`gym_photos`) and on the files in the
+`gym-photos` bucket. The site does not read them yet: it shows the photos of the section
+above.
+
+```bash
+python3 scripts/gym_admin.py photos [GYM]             # a gym's photos, or every gym's, in the order shown
+python3 scripts/gym_admin.py photos --orphans         # files no row lists, and rows whose file is missing
+python3 scripts/gym_admin.py add-photo GYM FILE --alt TEXT [--credit TEXT] [--lead]
+python3 scripts/gym_admin.py remove-photo GYM NAME
+```
+
+Each is a dry run until `--apply`, and each says in its first line which Supabase project
+it is pointed at. `NAME` is a photo's stored name, such as `0123456789abcdef.jpg`, which
+`photos` prints.
+
+- **`add-photo` without `--apply` prepares the file and uploads nothing.** The picture is
+  turned upright and made at most 2000 pixels on its long side, and everything that is not
+  the picture is taken out: where and when it was taken, the camera, previews, captions.
+  The command writes the prepared copy to a folder of its own under the system's temporary
+  folder, and prints the copy's path, its stored name and sizes, and the command that
+  uploads exactly that copy. **Open the copy and look at it**, then run the printed
+  command. A photo that only carries extra data is cut without being re-encoded, so it
+  loses no quality. One that needs turning or shrinking, or is not a JPEG, is re-made by
+  `scripts/gym_photo_prepare.swift`, which needs a Mac with Xcode's command line tools.
+- **`add-photo --apply` uploads the file as it is**, then adds its row. It refuses a file
+  that would still need preparing, so what was looked at is what is uploaded. `--alt` says
+  what the photo shows. `--credit` is whose photo it is, and is left out for our own. The
+  photo goes after the gym's last one, or before its first with `--lead`. It is refused for
+  a gym the table lacks and for a closed gym. A photo the gym already has is reported and
+  nothing is written.
+- **The rules for a photo** are those of the section above: only a photo we took or one
+  whose owner has said we may show it, a credit on a photo that is not ours, and no person
+  who can be recognised unless they have agreed. The dry run prints them.
+- **`remove-photo`** deletes the photo's row and then its file. It is allowed for a closed
+  gym. It works by the gym and the stored name alone, so it also clears a row whose file is
+  gone and a file no row lists.
+- **A command that stops halfway is run again.** `add-photo` uploads before it adds the
+  row, and `remove-photo` deletes the row before the file, so a stop in between leaves a
+  file no row lists, which nothing shows. The same command finishes the work: `add-photo`
+  finds the file in the bucket, checks its content against its name and adds the row.
+- **`photos --orphans`** compares the whole bucket with the whole list. Run it after a
+  command that failed, and after a restore.
+- **`close` and `reopen`** say how many photos the gym has. A closed gym keeps its photos
+  in the list and the bucket.
+- **To correct a description, a credit or the order**, edit `alt`, `credit` or `position`
+  in the Supabase table editor, as a gym's name is corrected. Photos are shown lowest
+  `position` first. The table refuses a changed `gym_id` or `path`: remove the photo and
+  add it again.
+
 ### Change a gym's state or boards
 
 ```bash

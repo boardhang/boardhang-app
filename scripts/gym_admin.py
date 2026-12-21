@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-The owner's tool for gyms, their states and boards, climbers' reports and flags (the Supabase
-tables `gyms`, `gym_reports`, `gym_flags` and `gym_report_settings`).
+The owner's tool for gyms, their states and boards, their photos, climbers' reports and flags
+(the Supabase tables `gyms`, `gym_photos`, `gym_reports`, `gym_flags` and
+`gym_report_settings`, and the Storage bucket `gym-photos`).
 
   Look
     python3 scripts/gym_admin.py flags                    # open flags, grouped by gym
@@ -24,6 +25,13 @@ tables `gyms`, `gym_reports`, `gym_flags` and `gym_report_settings`).
     python3 scripts/gym_admin.py close GYM                # the gym is gone: no board, hidden
     python3 scripts/gym_admin.py reopen GYM               # closed -> unconfirmed
     python3 scripts/gym_admin.py resolve GYM              # mark the gym's open flags as dealt with
+
+  A gym's photos (NAME is a stored name such as 0123456789abcdef.jpg, as `photos` prints it)
+    python3 scripts/gym_admin.py photos [GYM]             # the photos in the order shown, with their addresses
+    python3 scripts/gym_admin.py photos --orphans         # files no row lists, and rows whose file is missing
+    python3 scripts/gym_admin.py add-photo GYM FILE --alt TEXT [--credit TEXT] [--lead]
+                                                          # the dry run prepares the file; --apply adds it
+    python3 scripts/gym_admin.py remove-photo GYM NAME    # take a photo down: its row and its file
 
   Clear a burst of junk
     python3 scripts/gym_admin.py undo --since TIME [--device ID] [--user ID] [--further]
@@ -85,9 +93,10 @@ WHAT EACH CHANGE DOES
                 where that board type was reported again since): only that stale log row is
                 voided, and the output says so.
   close         The gym is closed and lists no board: no key but the service role's can read
-                it, so it leaves the map.
+                it, so it leaves the map. Its photos stay in the list and the bucket, and its
+                page shows none while it is closed.
   reopen        A closed gym returns to unconfirmed, and its report log rows are voided so that
-                anyone can report it afresh.
+                anyone can report it afresh. Its page shows its photos again.
   resolve       The gym's open flags are marked resolved. The gym is not changed: act on a flag
                 with add-board, remove-board, promote, undo or close first, then resolve.
   pause         Reports, flags or both are refused until `resume`.
@@ -95,35 +104,83 @@ WHAT EACH CHANGE DOES
 `set` is retired: with several boards per gym it no longer says what happens to the others.
 Running it prints the commands above that replace it and changes nothing.
 
+A GYM'S PHOTOS
+--------------
+A photo is a file in the public bucket `gym-photos` and a row of `gym_photos` that says which
+gym it is of, how it is described (--alt), whose it is (--credit, left out for our own) and
+where it comes in the gym's order. The file is stored under a name made from its content, so
+the same file always gets the same name and a name never comes to hold another picture.
+
+Only a photo we took, or one whose owner has said we may show it, is added. A photo that is
+not ours carries a credit. A photo in which a person can be recognised is left out unless
+they have agreed.
+
+Every photo command says in its first line which Supabase project it is pointed at.
+
+  add-photo     Without --apply it PREPARES the file and uploads nothing: the picture is
+                turned upright, made at most 2000 pixels on its long side, and everything
+                that is not the picture is taken out (where and when it was taken, the camera,
+                previews, captions). It writes the prepared copy to a folder of its own
+                outside this repository, and prints the copy's path and the command that
+                uploads exactly that copy. Open the copy and look at it before you run that
+                command. A photo off a phone that needs turning or shrinking is re-made by
+                scripts/gym_photo_prepare.swift, which needs a Mac.
+                With --apply it uploads the file as it is and then adds the row. It refuses a
+                file that would still need preparing, so what you looked at is what is
+                uploaded. The photo goes after the gym's last one, or before its first with
+                --lead. Refused for a gym the table lacks, a closed gym, a blank --alt or
+                --credit, and a file that is not a clean photo. A photo the gym already has
+                is reported and nothing is written.
+                If it stops after the upload and before the row, run the same command again:
+                it finds the file in the bucket, checks it against its name and adds the row.
+  remove-photo  Deletes the photo's row and then its file, by the gym and the stored name
+                alone, so it also removes a row whose file is gone and a file no row lists.
+                Run again after a stop, it finishes. Allowed for a closed gym. The file's
+                address can go on answering for a while and the gym's page shows the photo
+                until it is next rebuilt: see "Take a photo down" in docs/gym-directory.md.
+  photos        Lists a gym's photos (or every gym's) in the order the page shows them, each
+                with its stored name, description, credit and address. With --orphans it
+                compares the whole bucket with the whole list and names every file no row
+                lists and every row whose file is missing; `remove-photo` clears either.
+
+A description, a credit or a place in the order is corrected in the Supabase table editor,
+as a gym's name is. The table refuses a changed gym or path: remove the photo and add it again.
+
 TIME is a date or a date and time, read as UTC unless it carries an offset
 (2026-12-14, 2026-12-14T09:30, 2026-12-14T10:30+01:00), or a span back from now (90m, 3h, 2d).
 
 The `gyms` table is the only place gym data lives (docs/gym-directory.md). The site reads it
-and refreshes once a day, so nothing else needs running after a change here.
+and refreshes once a day, so nothing else needs running after a change here. A photo change
+shows when the gym's page is next rebuilt, which can take two days.
 
 A change to a gym writes the gym's whole list of boards, and only if the gym is still as this
 script read it: every write to a gym changes its `updated_at`, a climber's report included, and
 the update is sent with the `updated_at` that was read. A report that lands in between is not
 overwritten, the command says so, and you run it again.
 
-Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, the dry run and the two listings too: closed
-gyms, the logs and the switch are invisible to any other key.
+Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, the dry run and the listings too: closed
+gyms, the photo list, the logs and the switch are invisible to any other key.
 """
 import argparse
 import datetime
 import os
 import re
+import shlex
 import sys
+import tempfile
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog_lib as rest  # noqa: E402
 import gym_lib as lib  # noqa: E402
-from gym_cli import banner, count, describe, describe_boards, describe_row  # noqa: E402
+import gym_photo_lib as photo  # noqa: E402
+from gym_cli import banner, count, describe, describe_boards, describe_row, name_project  # noqa: E402
 from gym_lib import safe  # noqa: E402
 
 GYMS, REPORTS, FLAGS, SETTINGS = "gyms", "gym_reports", "gym_flags", "gym_report_settings"
+PHOTOS = "gym_photos"
 GYM_COLUMNS = ("id", "name", "city", "country", "state", "boards", "updated_at")
+PHOTO_COLUMNS = ("id", "gym_id", "path", "alt", "credit", "position")
 # The daily ceilings the report and flag functions enforce across all devices, and the one for
 # boards added to a gym that already lists one, across all accounts.
 REPORT_LIMIT = FLAG_LIMIT = 200
@@ -141,6 +198,13 @@ ADDITION_PREFIX = "This gym also has this board."
 WHY_SERVICE_KEY = ("closed gyms, the report and flag logs and the pause switch are visible only to the "
                    "service-role key, so the dry run needs it too")
 NEXT = "The site reads the gyms table and shows this after its next daily refresh: nothing else to run."
+PHOTO_NEXT = ("The gym's page shows this when it is next rebuilt. A rebuild starts with the first visit "
+              "after the page's day ends, so allow up to two days: nothing else to run.")
+PHOTO_RULES = (
+    "Before you apply, open the prepared copy and look at it:\n"
+    "  - Only a photo we took, or one whose owner has said we may show it.\n"
+    "  - A photo that is not ours carries a credit (--credit).\n"
+    "  - No person who can be recognised, unless they have agreed.")
 RETIRED_SET = (
     "`set` is retired: nothing was read and nothing was written.\n"
     "A gym lists every board it has, so \"set the gym's board\" no longer says what happens to the others. Use:\n"
@@ -149,7 +213,7 @@ RETIRED_SET = (
     "  remove-board GYM --board B --angle A                   take one board off\n"
     "To change a board's type or angle: add-board the right one, then remove-board the wrong one.")
 
-_GYM_ID_RE = re.compile(r"\Agym-\d{4,}\Z")
+_GYM_ID_RE = re.compile(r"\Agym-[0-9]{4,}\Z")  # `[0-9]`: `\d` also takes other scripts' digits
 _SPAN_RE = re.compile(r"\A(\d+)\s*(m|min|h|d)\Z")
 
 
@@ -451,6 +515,63 @@ def print_change(verb, row, what, after, closed=False):
     print(f"{verb}  {label(row)}: {what}")
     print(f"    was {listing(row['state'], row.get('boards'))}")
     print(f"    now {listing(lib.CLOSED if closed else state_of(after), in_order(after))}")
+
+
+# ── photos: what the commands share ───────────────────────────────────────────────────
+
+def photo_order(row):
+    """A gym's photos are shown lowest position first, ties by id."""
+    return row["position"], row["id"]
+
+
+def photos_of(base_url, key, gym_id=None):
+    """The photo rows of one gym, in the order shown, or of every gym when none is given."""
+    filters = [] if gym_id is None else [("gym_id", "eq", gym_id)]
+    return sorted(rest.table_rows(base_url, key, PHOTOS, columns=PHOTO_COLUMNS, filters=filters), key=photo_order)
+
+
+def photo_address(base_url, path):
+    """Where anyone can fetch a stored photo."""
+    return f"{base_url}/storage/v1/object/public/{photo.BUCKET}/{path}"
+
+
+def photos_line(base_url, key, gym_id, what):
+    """For `close` and `reopen`: how many photos the gym has and what happens to them.
+    Prints nothing for a gym without photos."""
+    n = len(photos_of(base_url, key, gym_id))
+    if n:
+        print(f"{gym_id} has {count(n, 'photo')}: {what}")
+
+
+def store_photo(base_url, key, row, data):
+    """Add one photo: upload the file, then insert its row (`row` holds gym_id, path, alt,
+    credit and position). In that order a run that stops halfway leaves a file no row lists,
+    which the site does not show, and the same call finishes the work: the upload answers
+    that the name is taken, the stored file is fetched and checked against its name, and the
+    row is inserted. Exits, changing nothing, when the stored file is not the one its name
+    says. Returns True when the file was already in the bucket."""
+    path = row["path"]
+    answer = rest.storage_upload(base_url, key, photo.BUCKET, path, data, photo.MIME_TYPE, photo.CACHE_SECONDS)
+    if answer == "exists":
+        stored = rest.storage_fetch(base_url, key, photo.BUCKET, path)
+        if stored is None or photo.stored_name(stored) != path.rsplit("/", 1)[-1]:
+            sys.exit(f"REFUSING: the bucket already holds a file at {path} and it does not match its name "
+                     f"({'it could not be read back' if stored is None else 'its content is another file' + chr(39) + 's'}). "
+                     f"Nothing was changed. Take it out with `gym_admin.py remove-photo {row['gym_id']} "
+                     f"{path.rsplit('/', 1)[-1]} --apply`, then add the photo again.")
+    rest.sb_insert(base_url, key, PHOTOS, [row])
+    return answer == "exists"
+
+
+def prepared_copy_folder():
+    """A new folder of the owner's own (no one else can read it) for the copy a dry run of
+    `add-photo` prepares, under the system's temporary folder."""
+    return tempfile.mkdtemp(prefix="boardhang-gym-photo-")
+
+
+def inside_repo(path):
+    repo, path = os.path.realpath(lib.REPO_ROOT), os.path.realpath(path)
+    return os.path.commonpath([repo, path]) == repo
 
 
 # ── flags, reports ────────────────────────────────────────────────────────────────────
@@ -1035,6 +1156,8 @@ def cmd_close(args):
     banner(args.apply, "writing to the gyms table")
     print_change("close", row, f"{row['state']} -> closed" + (", with no board" if row.get("boards") else ""),
                  [], closed=True)
+    photos_line(base_url, key, gym_id, "they stay in the list and the bucket, and its page shows none while it "
+                "is closed. To take one down, use `remove-photo`.")
     write_one(args, base_url, key, row, [], "1 gym would be closed.",
               "1 gym closed. It is no longer on the map; `reopen` brings it back as unconfirmed.", closed=True)
 
@@ -1049,6 +1172,7 @@ def cmd_reopen(args):
     banner(args.apply, "writing to the gyms table and the report log")
     print(f"reopen  {label(row)}: closed -> unconfirmed; {count(len(log_rows), 'log row')} to void, "
           f"so anyone can report it again")
+    photos_line(base_url, key, gym_id, "its page shows them again when it is next rebuilt.")
     if not args.apply:
         print("\nDry run: 1 gym would be reopened.")
         return
@@ -1120,9 +1244,182 @@ def cmd_resume(args):
 
 # ── command line ──────────────────────────────────────────────────────────────────────
 
+# ── add-photo, remove-photo, photos ───────────────────────────────────────────────────
+
+def refuse_photo(path, reason, more=""):
+    sys.exit(f"REFUSING: {path}: {reason}.{more} Nothing written.")
+
+
+def cmd_add_photo(args):
+    gym_id = check_gym_id(args.gym)
+    alt = args.alt.strip()
+    credit = None if args.credit is None else args.credit.strip()
+    if not alt:
+        sys.exit("REFUSING: --alt is blank. It is the photo's description, read out to someone who "
+                 "cannot see it. Nothing read, nothing written.")
+    if credit is not None and not credit:
+        sys.exit("REFUSING: --credit is blank. Leave it out for a photo of our own. Nothing read, nothing written.")
+    base_url, key = credentials()
+    name_project(base_url)
+    gym = read_gym(base_url, key, gym_id)
+    if gym["state"] == lib.CLOSED:
+        sys.exit(f"REFUSING: {label(gym)} is closed, and a closed gym's page shows no photo. Nothing written.")
+
+    if args.apply:
+        # Only a file that is clean as it stands: the bytes the owner looked at are the bytes
+        # uploaded, and the same file always gets the same stored name.
+        try:
+            with open(args.file, "rb") as f:
+                data = f.read()
+        except OSError as error:
+            refuse_photo(args.file, f"it cannot be read ({error.strerror or error})")
+        try:
+            info = photo.check_clean(data)
+        except photo.PhotoRefused as refused:
+            refuse_photo(args.file, refused.reason, " --apply uploads only a prepared file: run the command "
+                         "without --apply, look at the copy it prepares, and run the command it prints.")
+        how = None
+    else:
+        try:
+            prepared = photo.prepare(args.file)
+        except photo.PhotoRefused as refused:
+            refuse_photo(args.file, refused.reason)
+        data, info = prepared.data, prepared
+        how = prepared.how + (f": {prepared.reason}" if prepared.reason else "")
+
+    name = photo.stored_name(data)
+    path = photo.object_path(gym_id, name)
+    listed = photos_of(base_url, key, gym_id)
+    if any(row["path"] == path for row in listed):
+        print(f"{label(gym)} already has this photo ({name}): nothing to do.")
+        return
+    if not listed:
+        position, place = 0, "the gym's first photo"
+    elif args.lead:
+        position, place = listed[0]["position"] - 1, f"before its first (it has {len(listed)})"
+    else:
+        position, place = listed[-1]["position"] + 1, f"after its last (it has {len(listed)})"
+    row = {"gym_id": gym_id, "path": path, "alt": alt, "credit": credit, "position": position}
+    problems = photo.check_row(row)
+    if problems:
+        sys.exit("REFUSING: the table would refuse this photo: " + "; ".join(problems) + ". Nothing written.")
+
+    banner(args.apply, f"uploading to the {photo.BUCKET} bucket and writing the photo list")
+    print(f"add-photo  {label(gym)}")
+    print(f"    file          {safe(args.file)}" + (f" ({how})" if how else ""))
+    print(f"    stored name   {name}")
+    print(f"    size          {info.width} x {info.height} pixels, {info.size:,} bytes")
+    print(f"    description   {safe(alt)}")
+    print(f"    credit        {'no credit: our own photo' if credit is None else 'credit: ' + safe(credit)}")
+    print(f"    place         {place}")
+
+    if not args.apply:
+        folder = prepared_copy_folder()
+        if inside_repo(folder):
+            sys.exit(f"REFUSING: the temporary folder {folder} is inside the repository, and a prepared photo "
+                     "must not end up in a commit. Point TMPDIR somewhere else. Nothing written.")
+        copy = os.path.join(folder, name)
+        with open(copy, "wb") as f:
+            f.write(data)
+        again = ["python3", "scripts/gym_admin.py", "add-photo", gym_id, copy, "--alt", alt]
+        again += ["--credit", credit] if credit is not None else []
+        again += ["--lead"] if args.lead else []
+        print(f"    prepared copy {copy}")
+        print(f"\n{PHOTO_RULES}")
+        print(f"\nDry run: 1 photo would be added. To add it, run:\n  {shlex.join([*again, '--apply'])}")
+        return
+    if store_photo(base_url, key, row, data):
+        print("\nThe file was already in the bucket (an earlier run stored it), and it matches its name.")
+    print(f"\nDone: 1 photo added to {gym_id}, at {photo_address(base_url, path)}")
+    print(PHOTO_NEXT)
+
+
+def cmd_remove_photo(args):
+    gym_id = check_gym_id(args.gym)
+    if not photo.NAME_RE.fullmatch(args.name):
+        sys.exit(f"{args.name!r} is not a stored photo name (16 hex characters in lower case, then .jpg; "
+                 f"`gym_admin.py photos {gym_id}` prints them). Nothing read, nothing written.")
+    base_url, key = credentials()
+    name_project(base_url)
+    path = photo.object_path(gym_id, args.name)
+    row_filters = [("gym_id", "eq", gym_id), ("path", "eq", path)]
+    nothing = f"Nothing to remove: {gym_id} lists no photo {args.name}, and the bucket holds no such file."
+
+    if not args.apply:
+        rows = rest.table_rows(base_url, key, PHOTOS, columns=PHOTO_COLUMNS, filters=row_filters)
+        in_bucket = rest.storage_fetch(base_url, key, photo.BUCKET, path) is not None
+        if not rows and not in_bucket:
+            print(nothing)
+            return
+        banner(False, "")
+        print(f"remove-photo  {gym_id}  {args.name}")
+        print("    row   " + (f"{safe(rows[0]['alt'])}" if rows else "none: no row lists this file"))
+        print("    file  " + (photo_address(base_url, path) if in_bucket else "none: the bucket holds no such file"))
+        print("\nDry run: 1 photo would be removed.")
+        return
+    # The row first, the file second: a run that stops in between leaves a file no row
+    # lists, which the site does not show, and the same command deletes it.
+    banner(True, f"deleting from the photo list and the {photo.BUCKET} bucket")
+    removed = rest.sb_delete(base_url, key, PHOTOS, row_filters)
+    file_answer = rest.storage_delete(base_url, key, photo.BUCKET, path)
+    if not removed and file_answer == "absent":
+        print(nothing)
+        return
+    print(f"\nDone: {args.name} of {gym_id} is removed (the row {'deleted' if removed else 'was already gone'}, "
+          f"the file {'deleted' if file_answer == 'deleted' else 'was already gone'}).")
+    print("The file's address can go on answering for up to an hour, and the gym's page shows the photo until it "
+          "is next rebuilt. When it must be gone sooner: \"Take a photo down\" in docs/gym-directory.md.")
+
+
+def cmd_photos(args):
+    if args.orphans and args.gym:
+        sys.exit("`photos --orphans` compares the whole bucket with the whole list: leave GYM out.")
+    gym_id = check_gym_id(args.gym) if args.gym else None
+    base_url, key = credentials()
+    name_project(base_url)
+    if args.orphans:
+        listed = {row["path"] for row in photos_of(base_url, key)}
+        stored = rest.storage_list(base_url, key, photo.BUCKET)
+        unlisted = [path for path in stored if path not in listed]
+        missing = sorted(listed - set(stored))
+        if not unlisted and not missing:
+            print(f"No orphans: the bucket's {count(len(stored), 'file')} and the list's "
+                  f"{count(len(listed), 'row')} agree.")
+            return
+        print(f"{count(len(unlisted), 'file')} no row lists" + (":" if unlisted else "."))
+        for path in unlisted:
+            print(f"    {safe(path)}")
+        print(f"{count(len(missing), 'row')} whose file is missing" + (":" if missing else "."))
+        for path in missing:
+            print(f"    {safe(path)}")
+        print("\n`gym_admin.py remove-photo GYM NAME --apply` clears either; for a missing file, add the photo "
+              "again afterwards from the backup.")
+        return
+    if gym_id:
+        gyms = {gym_id: read_gym(base_url, key, gym_id)}
+    rows = photos_of(base_url, key, gym_id)
+    if not rows:
+        print(f"{label(gyms[gym_id])} has no photos." if gym_id else "The list holds no photos.")
+        return
+    if not gym_id:
+        gyms = gyms_by_id(base_url, key, {row["gym_id"] for row in rows})
+    by_gym = {}
+    for row in rows:
+        by_gym.setdefault(row["gym_id"], []).append(row)
+    for a_gym in sorted(by_gym, key=lambda g: (len(g), g)):
+        gym = gyms.get(a_gym)
+        closed = " (closed: its page shows none)" if gym and gym["state"] == lib.CLOSED else ""
+        print(f"{label(gym) if gym else safe(a_gym)}{closed}")
+        for row in by_gym[a_gym]:
+            credit = "our own photo" if row["credit"] is None else f"credit: {safe(row['credit'])}"
+            print(f"    {row['position']:>4}  {safe(row['path']).rsplit('/', 1)[-1]}  {safe(row['alt'])}  ({credit})")
+            print(f"          {photo_address(base_url, safe(row['path']))}")
+    print(f"\n{count(len(rows), 'photo')}" + ("" if gym_id else f" of {count(len(by_gym), 'gym')}") + ".")
+
+
 def build_parser():
     ap = argparse.ArgumentParser(
-        description="The owner's tool for gym states, boards, climbers' reports and flags.",
+        description="The owner's tool for gym states, boards, photos, climbers' reports and flags.",
         epilog="Every change is a dry run until you add --apply. See the top of this file for what each one does.")
     sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
     boards = "2016, Masters 2017, Masters 2019, 2024, Mini 2020 or Mini 2025"
@@ -1175,6 +1472,17 @@ def build_parser():
     p.add_argument("--further", action="store_true",
                    help="with --since, --device or --user: only boards added to a gym that already listed one")
     sub.add_parser("set", help="retired: use add-board and remove-board")
+    p = gym(command("add-photo", cmd_add_photo, "prepare a photo of a gym (dry run), then add it (--apply)"))
+    p.add_argument("file", metavar="FILE", help="the photo; with --apply, the prepared copy the dry run wrote")
+    p.add_argument("--alt", required=True, metavar="TEXT", help="what the photo shows, in a sentence")
+    p.add_argument("--credit", metavar="TEXT", help="whose photo it is, as shown under it (default: our own)")
+    p.add_argument("--lead", action="store_true", help="put it before the gym's first photo (default: after its last)")
+    p = gym(command("remove-photo", cmd_remove_photo, "take a photo down: delete its row and its file"))
+    p.add_argument("name", metavar="NAME", help="the stored name, 0123456789abcdef.jpg, as `photos` prints it")
+    p = command("photos", cmd_photos, "list a gym's photos, or every gym's, or what is out of step", writes=False)
+    gym(p, "the gym's id, gym-0042 (default: every gym)", nargs="?")
+    p.add_argument("--orphans", action="store_true",
+                   help="compare the bucket with the list: files no row lists, rows whose file is missing")
     for name, fn, text in (("close", cmd_close, "close a gym: no board, and off the map"),
                            ("reopen", cmd_reopen, "return a closed gym to unconfirmed"),
                            ("resolve", cmd_resolve, "mark a gym's open flags as dealt with")):
