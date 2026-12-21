@@ -31,6 +31,13 @@ export function localDayKey(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+/** The UTC calendar day (yyyy-MM-dd) a date falls in. The day's unsent tries row is
+ *  bucketed by it, matching the server's unique index `ascents_unsent_attempt_key`;
+ *  everything the person sees is grouped by `localDayKey`. */
+export function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10)
+}
+
 /** Group ascents into day-sessions, newest day first and newest ascent first within
  *  each day. */
 export function sessions(ascents: Ascent[]): DaySession[] {

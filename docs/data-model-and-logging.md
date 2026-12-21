@@ -112,20 +112,46 @@ day's tries into an explicit send instead of leaving two rows for the day:
   count and Flash label update, the "+ this send" line hides, and a note says "Today's N tries
   stay as a separate entry". This is what keeps a backdated send from double-counting the day.
 - Attempt rows from earlier days are untouched history — a send never rewrites a past day.
-  Tries logged *after* a send revive a fresh attempt row for that day (deterministic-id
-  semantics), which then shows as its own entry.
+  Tries logged *after* a send start a new attempt row for that day under a random id, which
+  then shows as its own entry. The tombstone of the absorbed row is never brought back.
 - A problem **already sent today** (local day) asks before logging more — both "Log
   ascent" and the *first* tap of the inline try stepper open a confirm dialog ("Already
   sent today …"), so a duplicate same-day send or a post-send attempt row is always
   deliberate, never a mis-tap. Once confirmed, further stepper taps flow freely.
 
+### Web: how the day's attempt row is found
+
+The flush (`addAttemptTries` in `web/src/logbook/ascents.ts`) finds the row by **person,
+problem and UTC day**, never by its id. It reads the signed-in person's live unsent row
+(`sent = false`, `deleted = false`) for the problem, dated within that UTC day. The problem is
+`source_catalog_id` for a catalog problem, and `user_problem_id` with no `source_catalog_id`
+for a user problem. This mirrors the unique index `ascents_unsent_attempt_key` field for field,
+so at most one row matches, whatever id it was saved under.
+
+- **Found** → its `tries` and `date` are updated, nothing else, and only while the row is still
+  live and unsent. The server row's `tries` is what gets added to; the local store's copy
+  stands in only when the read fails.
+- **Not found** → a new row is inserted under a **random id**. A send and a tombstone are not
+  "found": neither is ever written to, and a tombstone is never brought back.
+- **The insert loses a race** (another tab or device created the row first; the index refuses
+  the second with `23505`) → one more lookup, and the tries are added to the row that won. If
+  that round fails too, the save fails and the store is left as it was.
+
+`ascents.id` is one primary key across everyone and the policies are owner-only, so the id of
+an attempt row carries no meaning: two people logging tries on the same problem the same day
+each get their own row. `supabase/migrations/tests/0002_logbook_sync_rls.sql` acts as two
+people and pins the rules this rests on. Nothing is upserted on the tries path, and the absorb
+delete only fires while the row still holds the folded tries (`absorbAttemptRow`).
+
+One gap remains: two tabs that add tries to the same existing row in the same moment can lose
+one tab's count (each reads, then writes).
+
 The iOS app is **on hold** and does not absorb — it writes the send alongside the day's
-attempt row, and its accumulate-flush trusts its local row copy. The web side guards its
-half (the flush reads the server row's `tries`/`deleted` before accumulating —
-`addAttemptTries`; the absorb delete only fires while the row still holds the folded
-tries — `absorbAttemptRow`). These guards matter even web-only (two open tabs recreate
-the same races); if iOS development resumes, it must mirror them before cross-device
-same-day logging is safe.
+attempt row, and its accumulate-flush trusts its local row copy. It also still finds the
+attempt row by an id computed from problem and UTC day (`AscentSyncID`), which is the same
+for every person. If iOS development resumes, it must adopt the web's lookup and mirror its
+guards before anyone signs in on it: as it stands it stops syncing on a device that logs
+tries after the web did the same day, and two people on iOS would clash on one id.
 
 ### Flash vs Session flash (web)
 
