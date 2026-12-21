@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
+# (0019, 0020, 0021, 0022) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
 # at the head of its chain, and its tables are left out of the grant block. See that file.
 #
 # Usage:  supabase/migrations/tests/run_rls_test.sh
@@ -570,5 +570,19 @@ SQL
   trap - RETURN EXIT
 }
 run_0021_guard_case
+
+# 0022: the two session nudge helpers (0012, 0013) are for the triggers only. The chain is
+# 0013's, with stub_default_privileges.sql FIRST so the helpers are created executable by anon
+# and authenticated, as on a hosted project, and 0022's REVOKE is what takes that away. 0022 is
+# applied twice: a second run must change nothing.
+run_case "$HERE/0022_session_nudge_helpers_private_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/../0013_session_membership_realtime.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql"
 
 echo "✅ ALL RLS CASES PASSED"

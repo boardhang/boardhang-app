@@ -1,0 +1,59 @@
+-- 0022_session_nudge_helpers_private.sql
+-- The two helpers that send a session's live nudges are for the triggers only. This file
+-- takes away the right to run them from every role a client can be.
+--
+-- WHAT WAS LEFT OPEN
+--   public.emit_ascent_activity(uuid, int)                    (0012)
+--   public.emit_session_membership_change(uuid, uuid, text)   (0013)
+-- Each was meant to run from its trigger and from nowhere else: 0012 says so beside its
+-- revoke ("clients must not be able to fan out arbitrary nudges"). Both files wrote
+-- `revoke all ... from public`. That takes away the right every role has by default. It does
+-- not take away a right given to a role by name, and a hosted project gives every new
+-- function in `public` to `anon` and `authenticated` by name, at the moment it is created.
+-- So both helpers stayed callable through the API, signed in and signed out.
+--
+-- What a caller could do with that: have a content-free "refresh" or "joined" / "left" event
+-- sent to the members of a live session, for an account id or a session id they know. What
+-- they could not do: read anything, or write anything a person keeps. The events carry an
+-- account id and nothing else, and only a session's members receive them.
+--
+-- THE CHANGE
+-- One statement: revoke from PUBLIC, anon and authenticated, by name. This is the form 0019
+-- and 0020 already use.
+--
+-- WHY NOTHING ELSE CHANGES
+--   • The two triggers still send. public.ascents_emit_activity() and
+--     public.session_members_emit_membership() are SECURITY DEFINER, so they run the helpers
+--     as their owner, whoever wrote the row. The owner keeps its right.
+--   • No client calls either helper: not the web app, not the iOS app, not a script.
+--   • The service role keeps what the project gave it. It is not a client.
+--   • The other functions of 0001 to 0017 are meant to be called by a signed-in person and
+--     are granted to `authenticated` on purpose. They are not touched here.
+--
+-- Safe to run twice: a revoke of a right that is not there does nothing.
+-- If 0012 or 0013 has not been applied, the statement stops with "function ... does not
+-- exist" and changes nothing: apply them first.
+
+revoke all on function public.emit_ascent_activity(uuid, int),
+                       public.emit_session_membership_change(uuid, uuid, text)
+    from public, anon, authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Manual steps (no SQL equivalent), in this order:
+--   1. Apply this migration to the Supabase project (SQL Editor → paste + Run, or
+--      `supabase db push`). It takes no lock a person would notice.
+--   2. Check, in the SQL Editor. All four answers are false:
+--          select has_function_privilege('anon',          'public.emit_ascent_activity(uuid, int)', 'execute'),
+--                 has_function_privilege('authenticated', 'public.emit_ascent_activity(uuid, int)', 'execute'),
+--                 has_function_privilege('anon',          'public.emit_session_membership_change(uuid, uuid, text)', 'execute'),
+--                 has_function_privilege('authenticated', 'public.emit_session_membership_change(uuid, uuid, text)', 'execute');
+--   3. Check that sessions still work, in the app with two signed-in accounts in one session:
+--      one logs a climb and the other's screen shows it without a refresh; one leaves and the
+--      other's roster shrinks.
+--
+-- BACK-OUT. If step 3 fails, this puts both helpers back as they were, and the two triggers
+-- with them. Run it in the SQL Editor without the "-- " that starts each line:
+--     grant execute on function public.emit_ascent_activity(uuid, int),
+--                               public.emit_session_membership_change(uuid, uuid, text)
+--         to anon, authenticated;
+-- ─────────────────────────────────────────────────────────────────────────────
