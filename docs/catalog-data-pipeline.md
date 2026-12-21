@@ -115,8 +115,11 @@ keys in this order (`catalog_lib.SNAPSHOT_KEYS` / `PROBLEM_KEYS`; the writer ref
 ]}
 ```
 
-Ownership per field: boardsesh owns `name`, `grade`, `userGrade`, `setter`, `stars`, `repeats`,
-`isBenchmark`, `method` (the merge overwrites them from the feed); **we own `id` and `holds`**.
+Ownership per field: boardsesh owns `name`, `grade`, `userGrade`, `setter`, `isBenchmark`,
+`method` (the merge overwrites them from the feed); **we own `id` and `holds`**. `stars` and
+`repeats` come from the feed only on a row the merge mints: on a row the snapshot already has they
+are the official app's counts and the merge leaves them alone (`catalog_lib.COUNT_FIELDS`; see
+Gotchas).
 `boardsesh_uuid`, `hold_key` and `upstream_last_seen` live only in the snapshot — the import never
 uploads them (prod keeps the columns it has; no migration).
 
@@ -191,8 +194,8 @@ run still prints the renames and mints it would have made):
    the previous fetch's total (`upstream_total` in the snapshot header) is refused unless
    `--accept-short`. A set-id re-partition upstream collapses the total; an upstream re-keying does
    not. The first merge after the seed has no previous total and only warns.
-3. **Match by `boardsesh_uuid`.** The row's upstream-owned fields are updated whatever its repeats.
-   Its holds must still equal ours (recomputed `hold_key`), else the case is quarantined *holds
+3. **Match by `boardsesh_uuid`.** The row's upstream-owned fields are updated whatever the feed's
+   repeats; its own `stars` and `repeats` stay as they are. Its holds must still equal ours (recomputed `hold_key`), else the case is quarantined *holds
    differ* — an `accept_holds` entry naming the exact new key lets it through once.
 4. **Geometry claims, strongest evidence first.** An unknown uuid whose `hold_key` equals a snapshot
    row **this fetch did not return** is a rename when exactly one such row matches by name
@@ -239,8 +242,9 @@ the snapshot by hand, from the official app. The row is ours like any other:
   settles it.
 - **A problem boardsesh has but that fails curation or is mis-flagged:** use boardsesh's uuid as
   the `id` and `boardsesh_uuid`, so the next merge updates it by uuid.
-- **Pin what the feed must not undo** in `overrides.json`: `isBenchmark` and `grade` at least, and
-  `repeats`/`stars` when boardsesh's counts are wrong for a row it already returns.
+- **Pin what the feed must not undo** in `overrides.json`: `isBenchmark` and `grade` at least. A
+  row in the snapshot keeps its `repeats` and `stars` without a pin; a pin on either is only needed
+  for a row the merge has yet to mint.
 
 Write the row with `catalog_lib.write_snapshot` (canonical order and `hold_key`), run the tests and
 a merge dry run, and deploy with the import as usual.
@@ -512,9 +516,13 @@ the confirm dialog.
   row from the official app: each row took the numbers of the app's problem with the same holds
   and name (same setter first), at the row's own angle only, since a problem set at 40° and 25°
   has a separate count for each. 27,641 rows changed; where it differed, the feed's count was
-  mostly an older one, and on some rows another angle's. The pass added no pins, so the feed still
-  owns both fields: a merge puts the feed's counts back on every row it returns that has no pin.
-  After a refresh, run the pass again before deploying.
+  mostly an older one, and on some rows another angle's. The merge therefore keeps both fields on
+  every row the snapshot already has, pinned or not, and takes the feed's only for a row it mints.
+  The counts move when the pass is run again, which is also what gives a newly minted row the
+  app's numbers; a refresh alone leaves them as they are. The price is counts that stand still
+  between passes: a fresh feed is close to the app on most rows (Mini 2020 @ 40° that day: 3,225
+  of 3,806 returned rows equal, all but 36 within three), but nothing in it says which rows are
+  the wrong ones.
   Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
 - **Seventy-seven rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
