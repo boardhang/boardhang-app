@@ -20,7 +20,7 @@ Only inserts, updates and undeletes are written, so untouched rows are never re-
 `updated_at` trigger has no change guard, and a blind upsert would make every client
 re-download every slab. Live rows the snapshot lacks are ORPHANS: the import refuses on them
 by default (--allow-orphans to proceed) and never writes to them. Tombstoned rows absent from
-the snapshot are ignored (the three legacy tombstones live there on purpose).
+the snapshot are ignored (the retired rows live there on purpose).
 
 This script NEVER deletes or tombstones a row (R11). Every row it writes carries
 `deleted: false`. The only code path in the repo that writes `deleted: true` is the rollback

@@ -298,18 +298,17 @@ pinned on all thirty-six (counts from the official app).
 Entered this way on 2026-12-21, at 40°, each checked against the official app's whole benchmark
 list. MoonBoard 2016 (571, which the snapshot now matches): OH! Titis (existing row, unflagged, 6B+
 → 6C). Tess and jloop each had a second flagged row with the same holds, name and setter, which the
-app does not have: the second rows stay, unflagged, with the flag pinned off. Blackfish listed its
-start hold J5 twice where the app lists it once: the row's holds were corrected by hand, so a later
-refresh that reports *holds differ* on Blackfish is the feed still listing the hold twice. MoonBoard
-Masters 2017 (364, which the snapshot now matches): Back Muscle Orgazm, Good big moves, Hybris,
-Missing bits and Space slam (existing rows, unflagged); Taboo down (hand id). MoonBoard Masters 2019
-(440, which the snapshot now matches): ABOVE THE FOG, Crunch Deflection, DELICATE CAMPUS, Dream
-Rider, fallen skies, Featherlite, IMMORTAL, Infestation, Last journey, New things get old, PAS DE
-DEUX, Power to the pinch, SKIMASK ON MY FACE, SKULL STEP and SOULS (existing rows, unflagged;
-Featherlite 7C → 7B+, PAS DE DEUX 7C+ → 7C, SKULL STEP 7A → 6C+); Apocalypse, wow!, community
-matters, shoulder shredder, smart soul, Vampire Dates, Vengafest Q4 and Y AGAIN (hand ids). Flag,
-grade, repeats and stars pinned on all twenty-nine and on Blackfish, Tess and jloop (counts from the
-official app).
+app does not have: the second rows are retired (see Gotchas). Blackfish listed its start hold J5
+twice where the app lists it once: the row's holds were corrected by hand, so a later refresh that
+reports *holds differ* on Blackfish is the feed still listing the hold twice. MoonBoard Masters 2017
+(364, which the snapshot now matches): Back Muscle Orgazm, Good big moves, Hybris, Missing bits and
+Space slam (existing rows, unflagged); Taboo down (hand id). MoonBoard Masters 2019 (440, which the
+snapshot now matches): ABOVE THE FOG, Crunch Deflection, DELICATE CAMPUS, Dream Rider, fallen skies,
+Featherlite, IMMORTAL, Infestation, Last journey, New things get old, PAS DE DEUX, Power to the
+pinch, SKIMASK ON MY FACE, SKULL STEP and SOULS (existing rows, unflagged; Featherlite 7C → 7B+, PAS
+DE DEUX 7C+ → 7C, SKULL STEP 7A → 6C+); Apocalypse, wow!, community matters, shoulder shredder,
+smart soul, Vampire Dates, Vengafest Q4 and Y AGAIN (hand ids). Flag, grade, repeats and stars
+pinned on all twenty-nine and on Blackfish, Tess and jloop (counts from the official app).
 
 ## Runbook: refreshing a slab
 
@@ -450,12 +449,17 @@ the confirm dialog.
 - **The benchmark banner trigger (0018) fires on rising edges only:** an inserted benchmark, or a
   row whose `is_benchmark` goes false→true. The import's predicted event count is the operator's
   check before an apply; there is no drain, so a spurious event is retracted by hand.
-- **The three legacy tombstones stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing
-  is 5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
-  "Everything is 6b+"), so un-deleting them would show duplicates. They are absent from the
-  snapshots and listed as `retired_ids` in `overrides.json`; the merge quarantines an incoming uuid
-  equal to a retired id, and the import's orphan check ignores tombstoned rows. Re-pointing user data
-  from KRUSE to Kruse is a separate job.
+- **Five rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+  5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
+  "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
+  jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
+  the official app has one of each, and no ascent, list or session row pointed at either. All five
+  are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
+  quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
+  tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
+  check that no user data points at the id, take the row out of the snapshot, add the id to
+  `retired_ids`, back up, and set `deleted = true` on that one prod row. Re-pointing user data from
+  KRUSE to Kruse is a separate job.
 - **boardsesh uuids change when a problem is renamed or re-attributed** — they're derived from the
   name *and* the setter (a trailing space added to a setter re-keyed `'FM 1'` with its name
   untouched). **Hold geometry is the only reliable key**, and identical holds alone aren't proof (a
