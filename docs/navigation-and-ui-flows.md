@@ -221,8 +221,8 @@ manage boards. It renders nothing while no board is added.
   (`BoardSetupFields`), each change written to `boardStore` at once, with no Save. Editing
   does not make a board active. "Remove board" asks first on the page itself; confirming
   removes the board and goes to `/` (Home for the next board, or the first-run page).
-- **First run.** With no board added, `/` lands on `/boards`: one card with one "Add a board"
-  button, and the scan row. Home also moves there if the last board goes while it is
+- **First run.** With no board added, `/` lands on `/boards`: any session to resume from
+  another device, one card with one "Add a board" button, and the scan row. Home also moves there if the last board goes while it is
   showing (removed in another tab). With a board added, `/boards` redirects to `/`.
 
 **Climb previews:** `web/src/catalog/previewsStore.ts` holds four independent per-surface

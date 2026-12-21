@@ -1,10 +1,12 @@
-// The first-run page, shown at /boards while no board is added: one card with one
-// "Add a board" button, and the scan row for joining a friend's session. The header
-// shows no board name here, because there is no board yet.
+// The first-run page, shown at /boards while no board is added: any session to resume
+// from another device, one card with one "Add a board" button, and the scan row for
+// joining a friend's session. The header shows no board name here, because there is no
+// board yet, so the boards drawer (the other place resume rows live) cannot be opened.
 
 import { useNavigate } from '@tanstack/react-router'
 import { SquarePlus } from 'lucide-react'
 import { useSessions } from '../sessions/sessionsStore'
+import { ResumeSessionsSection } from '../sessions/ResumeSessionsSection'
 import { Button } from '@/components/ui/button'
 import { ScanQrRow } from './ScanQrRow'
 
@@ -16,6 +18,8 @@ export function FirstBoard() {
 
   return (
     <div className="flex flex-1 flex-col gap-3">
+      {/* A session started on another device: resuming it adds its board and opens it. */}
+      <ResumeSessionsSection />
       <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-10 text-center">
         <SquarePlus className="size-8 text-muted-foreground" />
         <div>

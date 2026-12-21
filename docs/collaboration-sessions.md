@@ -308,13 +308,17 @@ Backend: [`supabase/migrations/0016_session_resume.sql`](../supabase/migrations/
 - **`sessions/ResumableSessionRow.tsx`** — the presentational one-row button (session name + board
   name + "Resume"/"Resuming…" pill). Accepts a `className` override so callers can skin it for their
   chrome (card in the boards drawer, slim in-bar in SessionBar).
-- **`boards/BoardsDrawer.tsx`** — the **"Resume session"** list across ALL boards, at the top of
-  the boards drawer, rendered only when signed-in with no active session (or while a tap on
-  one of its rows is being checked, the row reading "Resuming…"). Consumes
-  `useResumableSessions()` with no filter; the drawer's content mounts when it opens, so the
-  list is fetched per open. The ended notice is a card-style block shown in place of the
-  list, only when nothing is left to resume. When the drawer closes is in
-  [navigation-and-ui-flows.md](navigation-and-ui-flows.md#web-pwa-routing).
+- **`sessions/ResumeSessionsSection.tsx`** — the **"Resume session"** list across ALL boards,
+  rendered only when signed-in with no active session (or while a tap on one of its rows is
+  being checked, the row reading "Resuming…"). Consumes `useResumableSessions()` with no
+  filter and fetches when it mounts. The ended notice is a card-style block shown in place of
+  the list, only when nothing is left to resume. It is shown in two places:
+  - **`boards/BoardsDrawer.tsx`** — at the top of the boards drawer. The drawer's content
+    mounts when it opens, so the list is fetched per open. When the drawer closes is in
+    [navigation-and-ui-flows.md](navigation-and-ui-flows.md#web-pwa-routing).
+  - **`boards/FirstBoard.tsx`** — above the card on the first-run page. With no board added
+    the header has no drawer, so this is where a session started on another device is picked
+    up; resuming adds its board (see `sessionNav.ts` below).
 - **`catalog/SessionBar.tsx`** — in-context Resume for **this board**: when idle on a catalog and a
   live session exists on the server for that same board (e.g. started on another device), stacks the
   Resume row(s) above the StartBar in the same slim chrome family. Consumes

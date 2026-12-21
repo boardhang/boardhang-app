@@ -17,10 +17,7 @@ import {
   unseenCount,
   useBenchmarkNewsVersion,
 } from '../catalog/benchmarkNewsStore'
-import { useSessions } from '../sessions/sessionsStore'
-import type { Session } from '../sessions/sessionsTypes'
-import { useResumableSessions } from '../sessions/useResumableSessions'
-import { ResumableSessionRow } from '../sessions/ResumableSessionRow'
+import { ResumeSessionsSection } from '../sessions/ResumeSessionsSection'
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from '@/components/ui/drawer'
 import { BoardTile } from './BoardTile'
 import { shortBoardName } from './boardDisplay'
@@ -92,21 +89,6 @@ function BoardsDrawerBody({
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { addedBoards, activeBoard, activateBoard } = useBoardStore()
-  const { activeSession } = useSessions()
-  // Cross-device resume: this user's live sessions across all boards. The hook owns the
-  // fetch, the self-heal and the adopt-and-navigate; the drawer renders the section.
-  const { resumable, resumingId, endedNotice, onResume } = useResumableSessions()
-  // The resume section is for when no session is active. While a tap is being checked with
-  // the server the store already holds that session, so keep the section until the answer:
-  // the row shows "Resuming…", and a session that has ended gives way to the notice.
-  const showResume = !activeSession || resumingId !== null
-  const resume = (session: Session) =>
-    void onResume(session).then((resumed) => {
-      // A resumed session lands on its board's catalog, which may be the catalog already
-      // under the drawer (no route change to close it), so close here. One that turned out
-      // to have ended keeps the drawer open, with "That session has ended." at the top.
-      if (resumed) onClose()
-    })
 
   // Freeze the tile order for this open. Tapping an inactive tile promotes that board to
   // the front of the stored order, but the tiles must not reshuffle under the user's
@@ -152,27 +134,10 @@ function BoardsDrawerBody({
 
   return (
     <div className="space-y-5">
-      {showResume && endedNotice && resumable.length === 0 && (
-        <p
-          role="status"
-          className="rounded-xl border border-border bg-muted px-3 py-2.5 text-sm text-muted-foreground"
-        >
-          That session has ended.
-        </p>
-      )}
-      {showResume && resumable.length > 0 && (
-        <section className="space-y-2">
-          <h2 className={sectionTitle}>Resume session</h2>
-          {resumable.map((s) => (
-            <ResumableSessionRow
-              key={s.id}
-              session={s}
-              disabled={resumingId === s.id}
-              onResume={resume}
-            />
-          ))}
-        </section>
-      )}
+      {/* A resumed session lands on its board's catalog, which may be the catalog already
+          under the drawer (no route change to close it), so close here. One that turned
+          out to have ended keeps the drawer open, with "That session has ended." at the top. */}
+      <ResumeSessionsSection onResumed={onClose} />
       <section className="space-y-2">
         <h2 className={sectionTitle}>My boards</h2>
         <div className="grid grid-cols-3 gap-2">
