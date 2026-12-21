@@ -83,6 +83,11 @@ PROBLEM_KEYS = ("id", "boardsesh_uuid", "name", "grade", "userGrade", "setter", 
                 "isBenchmark", "method", "holds", "hold_key", "upstream_last_seen")
 # Fields boardsesh owns (the merge overwrites them from the feed); we own the rest (R9).
 UPSTREAM_FIELDS = ("name", "grade", "userGrade", "setter", "stars", "repeats", "isBenchmark", "method")
+# The two of them the feed only gives a row the merge mints. On a row the snapshot already has
+# they are the official app's counts, set by a pass over the snapshots, and the merge leaves
+# them as they are: a fresh feed's are close on most rows and wrong on some (another angle's,
+# a namesake's), and nothing in the feed says which.
+COUNT_FIELDS = ("stars", "repeats")
 # The columns the import uploads, plus `deleted` — the shape both sides of the import diff share.
 ROW_COLUMNS = ("source_catalog_id", "layout_id", "angle", "name", "grade", "user_grade", "setter",
                "stars", "repeats", "is_benchmark", "method", "holds", "deleted")
@@ -162,8 +167,9 @@ def nullable_text(value):
 def upstream_fields(problem):
     """The eight boardsesh-owned fields of a snapshot- or fetch-shaped problem, normalized the
     one way every path uses: '' collapses to null on the two nullable text fields, setters are
-    stripped, stars and repeats are ints, the flag is a bool. The merge overwrites exactly these
-    from the feed (R9); the import diff and the seed export compare and store exactly these."""
+    stripped, stars and repeats are ints, the flag is a bool. The merge overwrites these from
+    the feed (R9), bar COUNT_FIELDS on a row it already has; the import diff and the seed export
+    compare and store exactly these."""
     return {
         "name": problem.get("name") or "",
         "grade": problem.get("grade") or "",
@@ -546,3 +552,153 @@ def sb_patch(base_url, key, table, filters, changes, returning=False):
     payload, _ = sb_request(table_url(base_url, table, filters), key, method="PATCH", body=dict(changes),
                             prefer="return=representation" if returning else "return=minimal")
     return (payload or []) if returning else None
+
+
+def sb_delete(base_url, key, table, filters):
+    """Delete every row of `table` that passes `filters` and return the rows that were removed.
+    Refuses to run with no filter. An empty list means no row passed the filters: for a script
+    that removes one row and is run again, that is "already gone", not an error."""
+    filters = list(filters)
+    if not filters:
+        raise ValueError(f"refusing to delete from {table} without a filter")
+    payload, _ = sb_request(table_url(base_url, table, filters), key, method="DELETE",
+                            prefer="return=representation")
+    return payload or []
+
+
+# ── Supabase Storage ──────────────────────────────────────────────────────────────────
+# A stored object is bytes, so these calls do not go through `sb_request`, which sends and
+# parses JSON. The gym photo scripts are built on them.
+#
+# What Storage answers was read off the dev project on 2026-12-21, and the fake server in
+# scripts/tests/catalog_fakes.py repeats it. Two things there are not what one would guess:
+#   * A refusal comes as HTTP 400 with the status it means in the body: a name that is taken
+#     is `{"statusCode":"409","error":"Duplicate"}`, an object that is not there is
+#     `{"statusCode":"404","error":"not_found"}`. The body's status is the one read here, and
+#     the HTTP status when the body has none.
+#   * A cache sits in front of an object's address, the address fetched with the service-role
+#     key included. After a file was deleted and other bytes were stored under its name, the
+#     address went on answering with the old bytes. An address the cache has never seen reads
+#     the bucket, so `storage_fetch` adds a query string of its own to every request.
+
+STORAGE_PAGE = 100  # objects asked for per listing request
+_STORAGE_NAME_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+
+
+class _StorageRefusal(Exception):
+    """Storage answered an HTTP error that is not worth a retry. `status` is the one it means."""
+
+    def __init__(self, status, detail):
+        super().__init__(f"{status}: {detail[:300]}")
+        self.status, self.detail = status, detail
+
+
+def _storage_object(bucket, path):
+    """`bucket/path` for a request address. Refuses a bucket or a path segment that is not
+    plain (letters, digits, `.`, `_`, `-`), is empty, or is `.` or `..`, so a path can never
+    reach another folder, another bucket or the query string."""
+    segments = [str(bucket), *str(path).split("/")]
+    if len(segments) < 2 or any(not _STORAGE_NAME_RE.match(s) or s in (".", "..") for s in segments):
+        raise ValueError(f"not a plain Storage object: {bucket!r} / {path!r}")
+    return "/".join(segments)
+
+
+def _storage_call(url, key, method, body=None, headers=None, retries=4, timeout=120):
+    """One Storage request → the answer's bytes. Retries what `sb_request` retries. Raises
+    _StorageRefusal for any other HTTP error, for the caller to read or to exit on."""
+    send = {"apikey": key, "Authorization": f"Bearer {key}", **(headers or {})}
+    what = f"{method} {urlsplit(url).path}"
+    for attempt in range(retries):
+        try:
+            with urlopen(Request(url, data=body, headers=send, method=method), timeout=timeout) as r:
+                return r.read()
+        except HTTPError as e:
+            detail = e.read().decode(errors="replace") if e.fp else ""
+            e.close()
+            if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep(2 * (attempt + 1))
+                continue
+            status = e.code
+            try:
+                status = int(json.loads(detail)["statusCode"])
+            except (ValueError, KeyError, TypeError):
+                pass
+            raise _StorageRefusal(status, detail) from None
+        except (URLError, TimeoutError, ConnectionError) as err:
+            if attempt < retries - 1:
+                time.sleep(2 * (attempt + 1))
+                continue
+            sys.exit(f"{what} failed after {retries} attempts ({err}); it may or may not have been "
+                     "applied — re-running the same command is safe")
+
+
+def _storage_exit(what, refusal):
+    sys.exit(f"{what} failed ({refusal.status}): {refusal.detail[:300]}")
+
+
+def storage_upload(base_url, key, bucket, path, data, content_type, cache_seconds):
+    """Store `data` as the object `path` of `bucket`, to be served as `content_type` and kept
+    by caches for `cache_seconds`. Returns "created", or "exists" when the name is taken: a
+    stored object is never overwritten, and the caller decides what a taken name means."""
+    url = f"{base_url}/storage/v1/object/{_storage_object(bucket, path)}"
+    headers = {"Content-Type": content_type, "Cache-Control": f"max-age={int(cache_seconds)}", "x-upsert": "false"}
+    try:
+        _storage_call(url, key, "POST", body=bytes(data), headers=headers)
+    except _StorageRefusal as refusal:
+        if refusal.status == 409:
+            return "exists"
+        _storage_exit(f"upload of {bucket}/{path}", refusal)
+    return "created"
+
+
+def storage_fetch(base_url, key, bucket, path):
+    """The bytes the bucket holds for `path`, or None when there is no such object. Asked at
+    an address no cache has seen (see the note above), so it is what is stored now."""
+    url = f"{base_url}/storage/v1/object/authenticated/{_storage_object(bucket, path)}?fresh={uuid.uuid4().hex}"
+    try:
+        return _storage_call(url, key, "GET")
+    except _StorageRefusal as refusal:
+        if refusal.status == 404:
+            return None
+        _storage_exit(f"fetch of {bucket}/{path}", refusal)
+
+
+def storage_delete(base_url, key, bucket, path):
+    """Delete the object `path` of `bucket`. Returns "deleted", or "absent" when there was no
+    such object, which for a command that is run again means the work is already done."""
+    url = f"{base_url}/storage/v1/object/{_storage_object(bucket, path)}"
+    try:
+        _storage_call(url, key, "DELETE")
+    except _StorageRefusal as refusal:
+        if refusal.status == 404:
+            return "absent"
+        _storage_exit(f"delete of {bucket}/{path}", refusal)
+    return "deleted"
+
+
+def storage_list(base_url, key, bucket):
+    """The path of every object in `bucket`, sorted. A listing covers one folder level, so
+    this reads the bucket's root and then every folder it finds, each a page at a time until
+    a short page. A file outside any folder and one in a deeper folder are listed too."""
+    if not _STORAGE_NAME_RE.match(str(bucket)):
+        raise ValueError(f"not a plain bucket name: {bucket!r}")
+    url = f"{base_url}/storage/v1/object/list/{bucket}"
+    found, folders = [], [""]
+    while folders:
+        folder = folders.pop()
+        offset = 0
+        while True:
+            asked = {"prefix": folder, "limit": STORAGE_PAGE, "offset": offset,
+                     "sortBy": {"column": "name", "order": "asc"}}
+            try:
+                page = json.loads(_storage_call(url, key, "POST", body=json.dumps(asked).encode(),
+                                                headers={"Content-Type": "application/json"}))
+            except _StorageRefusal as refusal:
+                _storage_exit(f"listing of {bucket}/{folder}", refusal)
+            for entry in page:
+                path = f"{folder}/{entry['name']}" if folder else entry["name"]
+                (folders if entry.get("id") is None else found).append(path)  # a folder has no id
+            if len(page) < STORAGE_PAGE:
+                break
+            offset += len(page)
+    return sorted(found)

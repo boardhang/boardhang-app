@@ -17,10 +17,11 @@ table write the same bytes, so a day's diff shows exactly the gyms that changed.
 Nothing is written, the file already there is left as it was, and the exit is non-zero, when:
   * the read fails,
   * it holds fewer than `gym_lib.MIN_GYMS` gyms, or fewer than the export already in the file
-    (the table refuses a delete, so its count only grows and a short read is a broken one),
-  * `gym_lib.validate` refuses a gym as exported, or
-  * a gym id in site/lib/gym-photos.ts is not in the table (the site's own photo test checks
-    only the ids' shape; it cannot see the table).
+    (the table refuses a delete, so its count only grows and a short read is a broken one), or
+  * `gym_lib.validate` refuses a gym as exported.
+
+Gym photos are a table and a bucket of their own, with a backup of their own
+(`export_gym_photos.py`); a photo can only name a gym the table has (its foreign key).
 
 It prints `unchanged` when the file already holds this export and `wrote N gyms` when it wrote
 one. Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY: closed gyms are invisible to any other
@@ -29,13 +30,11 @@ key. Writes nothing but the one file.
 import argparse
 import json
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog_lib as rest  # noqa: E402
 import gym_lib as lib  # noqa: E402
-from gym_lib import safe  # noqa: E402
 
 GYMS = "gyms"
 WHY_SERVICE_KEY = "closed gyms are visible only to the service-role key, and the backup keeps them"
@@ -44,20 +43,10 @@ COLUMNS = ("id", "slug", "country_slug", "city_slug", "name", "country", "city",
            "address", "website", "instagram", "led", "state", "boards")
 # A record key -> the table column it comes from, where the two differ.
 COLUMN_OF = {"countrySlug": "country_slug", "citySlug": "city_slug"}
-PHOTOS_PATH = os.path.join(lib.REPO_ROOT, "site", "lib", "gym-photos.ts")
-# A key of GYM_PHOTOS: a quoted gym id followed by a colon. A gym id mentioned in a comment
-# is not a key and is not checked.
-_PHOTO_KEY_RE = re.compile(r"""['"](gym-\d{4,})['"]\s*:""")
 
 
 class Refusal(Exception):
     """The export would not be a faithful backup; `args[0]` lists why, as sentences."""
-
-
-def photo_ids(path):
-    """The gym ids that have photos on the site: the keys of GYM_PHOTOS in `path`."""
-    with open(path, encoding="utf-8") as f:
-        return set(_PHOTO_KEY_RE.findall(f.read()))
 
 
 def _is_number(value):
@@ -95,17 +84,14 @@ def record_from_row(row):
     return record
 
 
-def export_text(rows, photo_gym_ids):
+def export_text(rows):
     """(the export's text, the number of gyms) for these rows. Raises Refusal, saying why,
-    when they are not a whole, valid table, or a photo names a gym they lack."""
+    when they are not a whole, valid table."""
     if len(rows) < lib.MIN_GYMS:
         raise Refusal([f"read {len(rows)} gyms, fewer than the {lib.MIN_GYMS} a whole table holds "
                        "(the table refuses a delete, so a short read is a broken one)"])
     records = sorted((record_from_row(row) for row in rows), key=lib.id_number)
     errors = lib.validate(records)
-    ids = {r["id"] for r in records}
-    errors += [f"site/lib/gym-photos.ts has photos of {safe(i)}, which is not in the table"
-               for i in sorted(photo_gym_ids - ids, key=lambda i: lib.id_number({"id": i}))]
     if errors:
         raise Refusal(errors)
     return lib.render_lines(records), len(records)
@@ -145,14 +131,9 @@ def main():
     if not os.path.isdir(os.path.dirname(os.path.abspath(out))):
         sys.exit(f"REFUSING: the folder of {out} does not exist. Nothing read, nothing written.")
     base_url, key = rest.read_service_credentials(WHY_SERVICE_KEY)
-    try:
-        photos = photo_ids(PHOTOS_PATH)
-    except OSError as err:
-        refuse([f"cannot read the photo list to check its gym ids ({err})"], out)
-
     rows = rest.table_rows(base_url, key, GYMS, columns=COLUMNS)
     try:
-        text, count = export_text(rows, photos)
+        text, count = export_text(rows)
     except Refusal as refusal:
         refuse(refusal.args[0], out)
 

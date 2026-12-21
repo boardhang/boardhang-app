@@ -11,6 +11,8 @@ it by hand**, and never merge it into another branch: it shares no history with 
   `.github/workflows/gym-backup.yml` on `main` writes it with `scripts/export_gyms.py` and
   commits only when it changed, so each commit holds one day's changes and its diff shows
   exactly the gyms that changed.
+- **Gym photos are not here.** Their list and files are backed up by the same workflow to a
+  private repository, so a photo that is taken down does not stay in a public history.
 - **`web/vercel.json`** switches Vercel deployments off for this branch: the app's Vercel
   project builds every pushed branch from `web/`, and this branch has no app.
 - This README and `web/vercel.json` are copied from `.github/gym-backup/` on `main` on every

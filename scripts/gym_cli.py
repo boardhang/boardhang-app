@@ -1,14 +1,27 @@
 """What the gym scripts that work on the Supabase `gyms` table (gym_admin.py, confirm_gyms.py,
-find_gym_addresses.py, find_gym_instagram.py) say the same way: the dry-run banner, counts, a board or a gym's boards in
-words, and why they need the service-role key. Nothing here reads or writes anything.
+find_gym_addresses.py, find_gym_instagram.py) say the same way: the dry-run banner, the project
+a command is pointed at, counts, a board or a gym's boards in words, and why they need the
+service-role key. Nothing here reads or writes anything.
 """
 import os
 import sys
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gym_lib as lib  # noqa: E402
 
 WHY_SERVICE_KEY = "closed gyms are visible only to the service-role key, so the dry run needs it too"
+# The two hosted projects, by the first label of their address (CONTEXT.md). The owner's
+# shell is set up for production, so a command that stores or deletes files says in words
+# which one it is pointed at.
+PROJECTS = {"wfgabizrlttwgmbavxuh": "PRODUCTION", "okrkgbzmdrmsfgctsari": "dev"}
+
+
+def name_project(base_url):
+    """Print the Supabase project a command is pointed at, as its first line."""
+    host = urlsplit(base_url).hostname or str(base_url)
+    known = PROJECTS.get(host.split(".")[0], "not a project this script knows")
+    print(f"Supabase project: {lib.safe(host)} ({known})")
 
 
 def banner(apply, what):

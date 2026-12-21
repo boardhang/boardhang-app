@@ -1,7 +1,6 @@
 """Tests for scripts/export_gyms.py, the nightly backup of the `gyms` table (no network).
 
-The table is a `ClampingServer`; the photo list is a small file in a temp folder unless a test
-reads the real one. Every run goes through `main`, as the workflow runs it."""
+The table is a `ClampingServer`. Every run goes through `main`, as the workflow runs it."""
 import contextlib
 import importlib.util
 import io
@@ -56,14 +55,6 @@ class ExportCase(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.out = os.path.join(self.dir.name, "export")
-        self.photos = os.path.join(self.dir.name, "gym-photos.ts")
-        self.write_photos("gym-0001")
-
-    def write_photos(self, *ids):
-        entries = "\n".join(f"  '{i}': [{{ file: 'board.jpg', alt: 'A board' }}]," for i in ids)
-        with open(self.photos, "w", encoding="utf-8") as f:
-            f.write("// Photos of the gyms (gym-photos.test.ts checks the files).\n"
-                    f"export const GYM_PHOTOS: Record<string, GymPhoto[]> = {{\n{entries}\n}}\n")
 
     def server(self, rows, **kw):
         return ClampingServer([], tables={"gyms": rows}, columns={"gyms": GYMS_COLUMNS}, **kw)
@@ -75,7 +66,6 @@ class ExportCase(unittest.TestCase):
         code = 0
         with mock.patch.object(sys, "argv", ["export_gyms.py", *argv]), mock.patch.dict(os.environ, env), \
                 mock.patch.object(rest, "urlopen", server), mock.patch.object(rest.time, "sleep"), \
-                mock.patch.object(mod, "PHOTOS_PATH", self.photos), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 mod.main()
@@ -99,7 +89,7 @@ class ExportCase(unittest.TestCase):
     def assert_refused(self, output, code, *words):
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.written(), OLD, "the existing export must be left as it was")
-        self.assertEqual(sorted(os.listdir(self.dir.name)), ["export", "gym-photos.ts"], "no temp file left")
+        self.assertEqual(sorted(os.listdir(self.dir.name)), ["export"], "no temp file left")
         for word in words:
             self.assertIn(word, output)
 
@@ -284,17 +274,20 @@ class RefusalTests(ExportCase):
                 output, code = self.run_cli(server)
                 self.assert_refused(output, code, "REFUSING", "gym-0001")
 
-    def test_a_photo_id_the_table_lacks_writes_nothing(self):
-        self.write_photos("gym-0001", "gym-0700")
-        output, code = self.run_cli(self.server(gyms()))
-        self.assert_refused(output, code, "REFUSING", "gym-0700")
+    def test_the_sites_photo_list_is_not_read(self):
+        """Photos are a table of their own with a backup of their own
+        (export_gym_photos.py); this export must run with site/lib/gym-photos.ts gone."""
+        real_open = open
 
-    def test_a_missing_photo_list_writes_nothing(self):
-        os.remove(self.photos)
-        output, code = self.run_cli(self.server(gyms()))
-        self.assertNotEqual(code, 0, output)
-        self.assertEqual(self.written(), OLD)
-        self.assertIn("REFUSING", output)
+        def no_photo_list(path, *args, **kwargs):
+            if "gym-photos" in str(path):
+                raise FileNotFoundError(path)
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", no_photo_list):
+            output, code = self.run_cli(self.server(gyms()))
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.records()), lib.MIN_GYMS)
 
     def test_missing_address_or_key_exits_before_any_request(self):
         for env in ({**SERVICE_ENV, "SUPABASE_URL": ""}, {**SERVICE_ENV, "SUPABASE_SERVICE_ROLE_KEY": ""}):
@@ -319,25 +312,6 @@ class RefusalTests(ExportCase):
         self.assertNotEqual(code, 0, output)
         self.assertEqual(server.requests, [])
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "nowhere")))
-
-
-class PhotoIdTests(unittest.TestCase):
-    def test_the_real_photo_list_yields_its_gym_ids(self):
-        ids = mod.photo_ids(mod.PHOTOS_PATH)
-        self.assertTrue(ids, "no gym id found in site/lib/gym-photos.ts: has its shape changed?")
-        self.assertIn("gym-0758", ids)
-        self.assertTrue(all(lib.format_id(int(i[4:])) == i for i in ids), ids)
-
-    def test_only_the_keys_of_the_list_count(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "photos.ts")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("// Each file lives at site/public/gym-photos/<gym id>/<file>.\n"
-                        "export const GYM_PHOTOS = {\n"
-                        "  'gym-0012': [{ file: 'a.jpg', alt: 'x' }],\n"
-                        '  "gym-10003": [{ file: \'b.jpg\', alt: \'y\' }],\n'
-                        "}\n")
-            self.assertEqual(mod.photo_ids(path), {"gym-0012", "gym-10003"})
 
 
 if __name__ == "__main__":

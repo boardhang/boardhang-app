@@ -123,6 +123,21 @@ vi.mock('../supabase/client', () => ({
             },
           }),
         }),
+        // The day's-tries save (addAttemptTries): its lookup finds no row, and its
+        // insert answers with the row it was given, like the upsert above.
+        gte: () => query,
+        lt: () => query,
+        maybeSingle: async () => ({ data: null, error: null }),
+        insert: (row: Record<string, unknown>) => ({
+          select: () => ({
+            single: async () => {
+              const outcome = await server.beforeWrite?.()
+              return server.failWrites || outcome === 'fail'
+                ? { data: null, error: { message: 'write failed' } }
+                : { data: row, error: null }
+            },
+          }),
+        }),
         update: () => ({
           eq: async () => {
             const outcome = await server.beforeWrite?.()
@@ -137,6 +152,7 @@ vi.mock('../supabase/client', () => ({
 }))
 
 import {
+  addAttemptTries,
   createAscent,
   deleteAscent,
   getAscentsSnapshot,
@@ -357,6 +373,33 @@ describe('loadAscents — writes made while a load is running', () => {
     expect(state.status).toBe('loaded')
     expect(state.ascents).toHaveLength(2346)
     expect(state.ascents[0].id).toBe('try-today')
+  })
+
+  // The tries save changes the store only once the server has answered, so it is not
+  // an optimistic write: the load has to be told of it all the same.
+  it('keeps tries saved after their page was read', async () => {
+    server.rows = makeRows(2345)
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    await addAttemptTries({
+      sourceCatalogId: 'cat-new',
+      problemName: 'New',
+      problemGrade: '6A',
+      boardLayoutId: 7,
+      date: new Date(Date.UTC(2026, 11, 21, 9, 0, 0)).toISOString(),
+      addTries: 3,
+    })
+    // A tap that cannot wait for the load sees the tries already.
+    expect(getAscentsSnapshot()[0]).toMatchObject({ sourceCatalogId: 'cat-new', tries: 3 })
+    page2.release()
+    await load
+
+    const state = getAscentsState()
+    expect(state.status).toBe('loaded')
+    expect(state.ascents).toHaveLength(2346)
+    expect(state.ascents[0]).toMatchObject({ sourceCatalogId: 'cat-new', tries: 3, sent: false })
   })
 
   it('keeps an edit made after its page was read', async () => {

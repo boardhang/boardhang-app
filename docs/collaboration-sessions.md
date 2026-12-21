@@ -53,6 +53,10 @@ resume (see below).
 | `list_my_live_sessions()` (0016) | caller is a member | Enumerate the caller's **live** sessions (`deleted = false AND expires_at > now()`) for cross-device resume. Returns the `SESSION_COLUMNS` shape **without** `invite_token`. **Pure read** — never bumps `expires_at`, so listing on an idle second device can't revive a dying crew. |
 | `set_session_lit_problem(p_session_id, p_problem_id)` (0017) | member **and** live | Set (or clear, on `null`) the session's "now on the wall" pointer; pins `lit_by = auth.uid()` / `lit_at = now()` server-side. **Never bumps `expires_at`** — see the lit-problem section below. |
 
+Who may call: signed-in people only. Every RPC here is granted to `authenticated` and to no
+signed-out caller (0023; the grant pattern is in
+[`docs/solutions/architecture-patterns/anonymous-writes-through-security-definer-functions.md`](solutions/architecture-patterns/anonymous-writes-through-security-definer-functions.md)).
+
 RLS: `session_members` has **no member-facing INSERT policy** (joins go only through the RPC);
 the creator is seated by an owner-seat trigger. DELETE is self-leave **or** owner-removes-member.
 

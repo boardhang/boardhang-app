@@ -52,6 +52,22 @@ Two things are easy to get wrong here, and neither shows up in a client test:
 Revoke first, then grant, for every object. The end state is then the same on a project
 whose defaults grant everything and on one whose defaults grant nothing.
 
+`revoke ... from public` alone is the trap. It takes away the right every role has by
+default and leaves the grants the project made to `anon` and `authenticated` by name, so the
+function stays callable through the API while its comment says it is private. The two
+session nudge helpers of 0012 and 0013 were left open this way until
+`0022_session_nudge_helpers_private.sql` revoked them by name, and ten functions meant for
+signed-in people stayed open to signed-out callers until
+`0023_signed_in_only_functions.sql` did the same. A revoke also takes away only what the role
+running it gave, and answers with a warning when that is nothing: 0023 reads the privilege
+list again after its revoke and raises if it did not take hold. Who is on the revoke depends
+on who calls the function: one for signed-in people is revoked from `public` and `anon` and
+granted to `authenticated`; a helper only a trigger runs is revoked from all three and
+granted to nobody. In a test, read the privilege
+list entry by entry (`aclexplode(proacl)`): `has_function_privilege('anon', ...)` also
+answers true for a function that only PUBLIC may run, and it answers true for a superuser
+owner whatever the list says.
+
 ### 2. Give the caller very little to decide
 
 - Check every argument before anything is read or written. Types do part of it (a `uuid`
