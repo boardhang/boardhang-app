@@ -83,6 +83,11 @@ PROBLEM_KEYS = ("id", "boardsesh_uuid", "name", "grade", "userGrade", "setter", 
                 "isBenchmark", "method", "holds", "hold_key", "upstream_last_seen")
 # Fields boardsesh owns (the merge overwrites them from the feed); we own the rest (R9).
 UPSTREAM_FIELDS = ("name", "grade", "userGrade", "setter", "stars", "repeats", "isBenchmark", "method")
+# The two of them the feed only gives a row the merge mints. On a row the snapshot already has
+# they are the official app's counts, set by a pass over the snapshots, and the merge leaves
+# them as they are: a fresh feed's are close on most rows and wrong on some (another angle's,
+# a namesake's), and nothing in the feed says which.
+COUNT_FIELDS = ("stars", "repeats")
 # The columns the import uploads, plus `deleted` — the shape both sides of the import diff share.
 ROW_COLUMNS = ("source_catalog_id", "layout_id", "angle", "name", "grade", "user_grade", "setter",
                "stars", "repeats", "is_benchmark", "method", "holds", "deleted")
@@ -162,8 +167,9 @@ def nullable_text(value):
 def upstream_fields(problem):
     """The eight boardsesh-owned fields of a snapshot- or fetch-shaped problem, normalized the
     one way every path uses: '' collapses to null on the two nullable text fields, setters are
-    stripped, stars and repeats are ints, the flag is a bool. The merge overwrites exactly these
-    from the feed (R9); the import diff and the seed export compare and store exactly these."""
+    stripped, stars and repeats are ints, the flag is a bool. The merge overwrites these from
+    the feed (R9), bar COUNT_FIELDS on a row it already has; the import diff and the seed export
+    compare and store exactly these."""
     return {
         "name": problem.get("name") or "",
         "grade": problem.get("grade") or "",

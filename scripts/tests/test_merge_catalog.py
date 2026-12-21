@@ -144,7 +144,7 @@ class PortedReconcileTest(MergeCase):
         row = by_id(out)["old-uuid"]
         self.assertEqual(row["boardsesh_uuid"], "new-uuid")
         self.assertEqual(row["name"], "Bingo")  # boardsesh's current name wins (R9)
-        self.assertEqual(row["repeats"], 79)
+        self.assertEqual(row["repeats"], 78)    # the row's own count stays; the feed's is not taken
         self.assertEqual([(r.id, r.old_name, r.new_name, r.evidence, r.old_uuid, r.new_uuid) for r in report.renamed],
                          [("old-uuid", "BINGO", "Bingo", "name", "old-uuid", "new-uuid")])
         self.assertEqual(report.minted, [])
@@ -248,8 +248,9 @@ class UuidMatchTest(MergeCase):
         self.assertEqual(row["id"], "p1")
         self.assertEqual(row["holds"], H1)  # ours; the re-ordered list is not taken
         self.assertEqual(row["hold_key"], lib.hold_key(H1))
-        self.assertEqual((row["name"], row["repeats"], row["stars"], row["grade"], row["userGrade"],
-                          row["method"], row["isBenchmark"]), ("New Name", 42, 2, "7A", "7A+", "Footless", True))
+        self.assertEqual((row["name"], row["grade"], row["userGrade"], row["method"], row["isBenchmark"]),
+                         ("New Name", "7A", "7A+", "Footless", True))
+        self.assertEqual((row["repeats"], row["stars"]), (10, 3))  # the row's own counts, not the feed's 42 and 2
         self.assertEqual(row["upstream_last_seen"], DATE)
         self.assertEqual(report.updated, 1)
         self.assertEqual(report.changed, 1)
@@ -261,11 +262,33 @@ class UuidMatchTest(MergeCase):
         out, _ = run(snap, fetch([incoming("p1", "P1", H1)]))
         self.assertEqual(by_id(out)["gone"], absent)  # R10, R11: nothing removed, nothing touched
 
-    def test_existing_row_dropping_to_three_repeats_is_updated_not_dropped(self):
+    def test_existing_row_the_feed_has_at_three_repeats_is_kept_with_its_own_count(self):
         snap = snapshot([snap_problem("p1", "P1", H1, repeats=50)])
         out, report = run(snap, fetch([incoming("p1", "P1", H1, repeats=3)]))
-        self.assertEqual(by_id(out)["p1"]["repeats"], 3)
+        self.assertEqual(by_id(out)["p1"]["repeats"], 50)
+        self.assertEqual(by_id(out)["p1"]["upstream_last_seen"], DATE)
         self.assertEqual(report.dropped, 0)
+
+    def test_feed_counts_alone_are_not_a_change_to_an_existing_row(self):
+        # Stars and repeats on a row we have are the official app's; the feed's are mostly older.
+        before = snap_problem("p1", "P1", H1, repeats=13, stars=4)
+        out, report = run(snapshot([dict(before)]), fetch([incoming("p1", "P1", H1, repeats=25, stars=2)]))
+        row = by_id(out)["p1"]
+        self.assertEqual((row["repeats"], row["stars"]), (13, 4))
+        self.assertEqual((report.updated, report.changed), (1, 0))
+
+    def test_minted_row_takes_the_feeds_counts(self):
+        out, report = run(snapshot([]), fetch([incoming("u1", "New", H1, repeats=31, stars=5)]))
+        row = by_id(out)["u1"]
+        self.assertEqual((row["repeats"], row["stars"]), (31, 5))
+        self.assertEqual([m.id for m in report.minted], ["u1"])
+
+    def test_pin_on_a_count_still_sets_an_existing_row(self):
+        snap = snapshot([snap_problem("p1", "P1", H1, repeats=13, stars=4)])
+        out, _ = run(snap, fetch([incoming("p1", "P1", H1, repeats=25, stars=2)]),
+                     overrides([pin("p1", "repeats", 40), pin("p1", "stars", 5)]))
+        row = by_id(out)["p1"]
+        self.assertEqual((row["repeats"], row["stars"]), (40, 5))
 
     def test_empty_upstream_text_is_stored_as_null(self):
         # The seed stores null for an empty method/userGrade; the feed must not flip it to "".
