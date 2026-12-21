@@ -285,6 +285,16 @@ benchmark list (507, which the snapshot now matches): EASTWARD and GLINTBLADE (e
 unflagged); bejczmark, Drink 'N Drive, pinch deez, Twist and Turn, Wing Zero and 青唐辛子 (hand
 ids). Flag, grade, repeats and stars pinned on all eight (counts from the official app).
 
+Entered this way on 2026-12-21, Mini MoonBoard 2025 at 40°, checked against the official app's whole
+benchmark list (350, which the snapshot now matches): J12 is even worse (existing row, unflagged,
+6B+ → 6C); 60 Days, Banana split, basic crimping, Bat Power, Betabreak, Black Flash, Breastplate,
+Broken Symmetry, Brıdge, Extra melonpan, Foot first, GeeNine, Gon' Put It In Reverse, good luck
+babe, Inverted Spear of Heaven, khazad-dûm, La ligne gauche, lavender, Milking the Sandwagon,
+Pacific divo, Pensavo che fosse, Purveyr’s Plaza, SALVATION DENIED, Snacky sneaker, Subdivisions,
+super grover, Tension #2, Tiger Style, Timeless Witness, vase of glass, Vegetationsrekonstruktion,
+vibe set, Way to sweaty, Wisdom Teeth and Zwischenzug (hand ids). Flag, grade, repeats and stars
+pinned on all thirty-six (counts from the official app).
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
