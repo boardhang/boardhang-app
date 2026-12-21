@@ -11,29 +11,46 @@
 --        stubs do what the assertions below rely on.
 --   (R)  Safe to run twice: the second application of the file changed nothing in a database
 --        that was in use (the switch on, a waiting request with its sealed login, a finished
---        import, a waiting climb, climbs in the logbook).
+--        import, a waiting climb, climbs in the logbook). The two triggers and the policy for
+--        listening are there once each, the second application posted nothing and nudged
+--        nobody, and the sweep is scheduled once, every 5 minutes.
 --   (S)  Table shape, defaults, checks and foreign keys are the fixed contract. Every table
 --        goes when its account goes; the service's account is a plain id.
 --   (P)  Privileges. anon reads and writes nothing. A signed-in person reads their own request
---        rows and nothing else, and writes nothing. PUBLIC and anon execute nothing; a signed-in
---        person executes the four functions meant for them and none of the private helpers.
---        Row level security is a second layer, and the helpers have no rights of their own.
+--        rows and nothing else, and writes nothing. The service role holds nothing on the
+--        sealed logins and does not run the sweep. PUBLIC and anon execute nothing; a
+--        signed-in caller executes the four functions for a person and the seven for the
+--        import service, and none of the private helpers. Row level security is a second
+--        layer, the helpers have no rights of their own, and the seven refuse a caller with no
+--        user id by themselves.
 --   (N)  The named safety properties:
 --          (N1) no API role can read a sealed login;
 --          (N2) no account can read or change another's request, invite or climbs through any
 --               function of this file;
 --          (N3) a person cannot set the invite;
---          (N4) a sealed login cannot outlive 24 hours as long as a person makes one call.
+--          (N4) a sealed login cannot outlive 24 hours as long as a person makes one call;
+--          (N4b) nor as long as the scheduler or the import service makes one call.
 --   (A)  Asking: who the import is available to (the invite, the switch, a sweep that went
 --        stale), an accepted request, the refusals and the order they come in, a retry.
 --   (C)  Cancelling, and what stays reachable when the switch goes off or the invite goes.
 --   (T)  Tidying: expiry after 24 hours, a request whose invite is gone, a sealed login without
 --        a waiting request, a running request that went silent. Never waiting on another caller.
+--   (V)  The import service's seven functions: only the account the config row names may call
+--        them (V0); the peek (V1); the pickup, what it hands over and when it hands over
+--        nothing (V2 to V2f); the stage and the sign of life (V3); a failure and what it does
+--        to the line (V4); stopping and opening the line (V5); the emergency stop (V6).
+--   (W)  The sweep: the tidy and the stamp, together or not at all.
 --   (O)  The overview: the whole answer, the seen mark, counts that are the caller's own.
---   (G)  The owner ping for a stale sweep: once per stale spell, a fixed message, and a post
---        that fails undoes nothing.
+--   (G)  The owner ping: a stale sweep once per stale spell (G1, G2); a new request, a failure
+--        on our side, an expiry, a silent request and a stop by the import service, one post
+--        each (G3 to G6); fixed sentences with no id and no name; nothing for a rejected login
+--        or a cancel; and a post that fails undoes nothing (G7, G8).
+--   (B)  The live nudge: one private, empty broadcast on the person's own topic for every new
+--        request row and every change of status or stage; who may listen, and that a topic
+--        that is not well formed is closed without raising; a nudge that fails undoes nothing.
 --   (I)  Only at READ COMMITTED: under a frozen snapshot the functions raise.
---   (L)  Races, over two real connections.
+--   (L)  Races, over two and three real connections: two requests, two tidies, two pickups, a
+--        pickup beside a cancel, the emergency stop beside a request, a cancel and a pickup.
 --   (D)  Deleting an account removes everything of it; deleting the service's account does not
 --        touch the config row.
 --
@@ -177,12 +194,73 @@ begin
     raise notice 'PASS: (R) applying 0021 a second time, on a database in use, changed no row: the switch, the config, the invite, the requests, the sealed login, the waiting climb and the logbook are as they were';
 end $$;
 
+-- (Rb) The two triggers on the request rows and the policy for listening are there once each
+-- after two applications. And the second application said nothing to anyone: what was posted
+-- and sent is exactly what the three request rows of the between-runs seed caused when they
+-- were added, by hand, after the first application: one post for the one waiting request, and
+-- one nudge per row to the person they belong to.
+do $$
+declare v_triggers text[]; v_events text[]; v_topics text[];
+begin
+    select array_agg(pg_get_triggerdef(tg.oid) order by tg.tgname) into v_triggers
+    from pg_trigger tg where tg.tgrelid = 'public.logbook_import_jobs'::regclass and not tg.tgisinternal;
+    assert v_triggers = array[
+        'CREATE TRIGGER logbook_import_jobs_nudge AFTER INSERT OR UPDATE OF status, stage ON public.logbook_import_jobs FOR EACH ROW EXECUTE FUNCTION logbook_import_jobs_nudge()',
+        'CREATE TRIGGER logbook_import_jobs_ping AFTER INSERT OR UPDATE OF status ON public.logbook_import_jobs FOR EACH ROW EXECUTE FUNCTION logbook_import_jobs_ping()'],
+        'FAIL: (Rb) the triggers on the request rows are not exactly the nudge and the ping, once each: ' || coalesce(v_triggers::text, '<none>');
+    assert (select count(*) from pg_policies p where p.schemaname = 'realtime' and p.tablename = 'messages'
+              and p.policyname = 'People receive their own logbook import nudges') = 1,
+        'FAIL: (Rb) the policy for listening is not there exactly once';
+
+    select array_agg(c.body ->> 'event' order by c.id) into v_events from net._test_calls c;
+    assert v_events = array['logbook_import_new_request']
+       and (select c.url = 'https://example.test/rerun-hook' from net._test_calls c),
+        'FAIL: (Rb) what was posted is not the one post for the waiting request of the between-runs seed: ' || coalesce(v_events::text, '<nothing>');
+    select array_agg(m.topic order by m.id) into v_topics from realtime.messages m;
+    assert v_topics = array['logbook-import:0e000000-0000-4000-8000-000000000001',
+                            'logbook-import:0e000000-0000-4000-8000-000000000001',
+                            'logbook-import:0e000000-0000-4000-8000-000000000001'],
+        'FAIL: (Rb) what was sent is not one nudge for each of the three request rows of the between-runs seed: ' || coalesce(v_topics::text, '<nothing>');
+    delete from net._test_calls;
+    delete from realtime.messages;
+    raise notice 'PASS: (Rb) after two applications the request rows have the nudge and the ping trigger once each and the policy for listening is there once; the second application posted nothing and nudged nobody';
+end $$;
+
+-- (Rc) The schedule. Each application asked the scheduler for the sweep under one fixed name,
+-- every 5 minutes, and never took a job away: after two applications there is ONE job. Its
+-- command is run here as the scheduler would run it, and it is the sweep: the stamp moves.
+do $$
+declare v_calls text[]; v_command text;
+begin
+    select array_agg(c.fn order by c.id) into v_calls from cron._test_calls c where c.job_name like 'logbook_import_sweep%';
+    assert v_calls = array['schedule', 'schedule'],
+        'FAIL: (Rc) two applications of 0021 did not ask the scheduler for the sweep exactly twice, and for nothing else: '
+        || coalesce(v_calls::text, '<no call>');
+    assert (select count(*) from cron.job j where j.jobname = 'logbook_import_sweep') = 1,
+        'FAIL: (Rc) there is not exactly one scheduled job named logbook_import_sweep';
+    assert (select j.schedule = '*/5 * * * *' and j.active from cron.job j where j.jobname = 'logbook_import_sweep'),
+        'FAIL: (Rc) the sweep is not scheduled every 5 minutes';
+    assert (select count(*) from cron._test_calls c
+            where c.job_name = 'logbook_import_sweep' and c.schedule = '*/5 * * * *'
+              and c.command = 'select public.logbook_import_sweep()') = 2,
+        'FAIL: (Rc) the two applications did not schedule the same thing';
+    select j.command into v_command from cron.job j where j.jobname = 'logbook_import_sweep';
+    assert v_command = 'select public.logbook_import_sweep()', 'FAIL: (Rc) the scheduled command: ' || v_command;
+    update public.logbook_import_config set last_sweep_at = null;
+    execute v_command;
+    assert (select last_sweep_at = now() from public.logbook_import_config),
+        'FAIL: (Rc) running the scheduled command did not stamp the sweep''s time';
+    raise notice 'PASS: (Rc) two applications of 0021 leave one scheduled job, logbook_import_sweep, every 5 minutes; its command runs the sweep';
+end $$;
+
 -- That database is cleared the way an account goes: its rows follow it (D checks each table).
 delete from auth.users
 where id in ('0e000000-0000-4000-8000-000000000001', '0e000000-0000-4000-8000-000000000002');
 update public.logbook_import_config
    set enabled = false, line_stopped = false, stop_reason = null, service_user_id = null,
        webhook_url = '', last_sweep_at = null, stale_ping_at = null, key_id = '';
+delete from net._test_calls;       -- the sweep that (Rc) ran expired the seed's old request, which is news
+delete from realtime.messages;
 drop table public._t_rerun_before;
 do $$
 begin
@@ -322,7 +400,8 @@ as $f$
 $f$;
 
 -- The end of a scenario: no sealed login may exist for a request that is not waiting. Then the
--- tables are cleared and the config row is put back as the migration made it.
+-- tables are cleared, what the stubs recorded (owner pings, nudges) is cleared, and the config
+-- row is put back as the migration made it.
 create function public._t_end(p_scenario text) returns void
     language plpgsql
 as $f$
@@ -341,9 +420,155 @@ begin
     delete from public.logbook_import_access;
     delete from public.ascents;
     delete from net._test_calls;
+    delete from realtime.messages;
     update public.logbook_import_config
        set enabled = false, line_stopped = false, stop_reason = null, service_user_id = null,
            webhook_url = '', last_sweep_at = null, stale_ping_at = null, key_id = '';
+end $f$;
+
+-- The import service's account: an ordinary account, not invited, that the config row names.
+create function public._t_service() returns uuid
+    language plpgsql
+as $f$
+declare v_id uuid := public._t_person(false);
+begin
+    update public.logbook_import_config set service_user_id = v_id;
+    return v_id;
+end $f$;
+
+-- _t_try(account, statement[, role]): like _t_as, for a statement that may raise. Hands back
+-- 'answered: <the jsonb value>', or '<SQLSTATE>: <message>' when the statement raised.
+create function public._t_try(p_uid uuid, p_sql text, p_role text default 'authenticated') returns text
+    language plpgsql
+as $f$
+declare v jsonb; v_state text; v_msg text;
+begin
+    perform set_config('test.uid', coalesce(p_uid::text, ''), true);
+    execute format('set local role %I', p_role);
+    begin
+        execute p_sql into v;
+    exception when others then
+        get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+        reset role;
+        perform set_config('test.uid', '', true);
+        return v_state || ': ' || v_msg;
+    end;
+    reset role;
+    perform set_config('test.uid', '', true);
+    return 'answered: ' || coalesce(v::text, 'null');
+end $f$;
+
+-- The seven functions of the import service, each as one statement that hands back one jsonb
+-- value, so that _t_as, _t_try and the two-connection helpers can all run them. A pickup comes
+-- back the way the API answers it: a list of rows, empty when nothing was handed over. The two
+-- functions that return nothing come back as `true`.
+create function public._t_sql_peek() returns text
+    language sql immutable
+as $f$ select 'select public.logbook_import_peek()' $f$;
+
+create function public._t_sql_claim() returns text
+    language sql immutable
+as $f$ select 'select coalesce(jsonb_agg(to_jsonb(c)), ''[]''::jsonb) from public.logbook_import_claim() c' $f$;
+
+create function public._t_sql_stage(p_job uuid, p_stage text) returns text
+    language sql immutable
+as $f$ select format('select public.logbook_import_stage(%L, %L)', p_job, p_stage) $f$;
+
+create function public._t_sql_fail(p_job uuid, p_code text) returns text
+    language sql immutable
+as $f$ select format('select public.logbook_import_fail(%L, %L)', p_job, p_code) $f$;
+
+create function public._t_sql_stop(p_reason text) returns text
+    language sql immutable
+as $f$ select format('select to_jsonb(public.logbook_import_stop_line(%L) is not null)', p_reason) $f$;
+
+create function public._t_sql_resume() returns text
+    language sql immutable
+as $f$ select 'select to_jsonb(public.logbook_import_resume_line() is not null)' $f$;
+
+create function public._t_sql_estop() returns text
+    language sql immutable
+as $f$ select 'select public.logbook_import_emergency_stop()' $f$;
+
+create function public._t_peek(p_svc uuid) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_peek()) $f$;
+
+create function public._t_claim(p_svc uuid) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_claim()) $f$;
+
+create function public._t_stage(p_svc uuid, p_job uuid, p_stage text) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_stage(p_job, p_stage)) $f$;
+
+create function public._t_fail(p_svc uuid, p_job uuid, p_code text) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_fail(p_job, p_code)) $f$;
+
+create function public._t_stop(p_svc uuid, p_reason text) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_stop(p_reason)) $f$;
+
+create function public._t_resume(p_svc uuid) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_resume()) $f$;
+
+create function public._t_estop(p_svc uuid) returns jsonb
+    language sql
+as $f$ select public._t_as(p_svc, public._t_sql_estop()) $f$;
+
+-- The owner pings. _t_ping_body(event) is the whole body the owner is sent for that event, the
+-- sentences written down here a second time, so that what the migration sends is compared with
+-- something this file states. _t_pings() is every body posted so far, oldest first.
+create function public._t_ping_body(p_event text) returns jsonb
+    language sql immutable
+as $f$
+    select jsonb_build_object('content', s.m, 'text', s.m, 'event', 'logbook_import_' || p_event)
+    from (select case
+        when p_event = 'new_request' then
+            'Boardhang: a new logbook import request is waiting.'
+        when p_event = 'expired' then
+            'Boardhang: a logbook import request waited 24 hours without being picked up and has expired.'
+        when p_event = 'login_unclear' then
+            'Boardhang: a logbook import failed because the sign-in gave no clear answer (login_unclear). The line of waiting requests is stopped.'
+        when p_event = 'service_error' then
+            'Boardhang: a logbook import failed on our side (service_error). The line of waiting requests is stopped.'
+        when p_event = 'silent_job' then
+            'Boardhang: a running logbook import gave no sign of life for 10 minutes and was failed (silent_job). The line of waiting requests is stopped.'
+        when p_event like 'stopped\_%' then
+            'Boardhang: the import service stopped the line of waiting logbook import requests (' || substr(p_event, 9) || ').'
+    end) s(m)
+$f$;
+
+create function public._t_pings() returns jsonb
+    language sql
+as $f$ select coalesce(jsonb_agg(c.body order by c.id), '[]'::jsonb) from net._test_calls c $f$;
+
+-- The live nudges. _t_nudges() is the topic of every broadcast sent so far, oldest first.
+-- _t_receives(account, topic[, role]) is how many broadcasts that account may read when it
+-- listens on that topic: 0 means the topic is closed to it, -1 that the check itself raised.
+create function public._t_nudges() returns text[]
+    language sql
+as $f$ select coalesce(array_agg(m.topic order by m.id), '{}') from realtime.messages m $f$;
+
+create function public._t_receives(p_uid uuid, p_topic text, p_role text default 'authenticated') returns int
+    language plpgsql
+as $f$
+declare n int;
+begin
+    perform set_config('test.uid', coalesce(p_uid::text, ''), true);
+    perform set_config('realtime.topic', coalesce(p_topic, ''), true);
+    execute format('set local role %I', p_role);
+    begin
+        select count(*) into n from realtime.messages;
+    exception when others then
+        n := -1;
+    end;
+    reset role;
+    perform set_config('test.uid', '', true);
+    perform set_config('realtime.topic', '', true);
+    return n;
 end $f$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -557,17 +782,25 @@ begin
             end loop;
         end loop;
     end loop;
-    -- The migration hands the service role nothing either. That role has no default grants in
-    -- this harness (stub_default_privileges.sql), so anything it held here would be a GRANT
-    -- written in the migration. Nothing in the import uses that role.
+    -- The service role. On the sealed logins it must hold NOTHING, and the migration is what
+    -- sees to that: between the two applications the role was granted every privilege on that
+    -- table (0021_logbook_import_jobs_between_runs.sql, which also saw it read a sealed login),
+    -- so what is checked here is the second application's REVOKE. On the other four tables the
+    -- migration hands that role nothing: it has no default grants in this harness
+    -- (stub_default_privileges.sql), so anything it held there would be a GRANT written in the
+    -- migration. Nothing in the import uses that role.
     foreach t in array array['logbook_import_config', 'logbook_import_access', 'logbook_import_jobs',
                              'logbook_import_secrets', 'logbook_import_waiting'] loop
         foreach p in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
             assert not has_table_privilege('service_role', 'public.' || t, p),
-                format('FAIL: (P1) the migration grants the service role %s on %s', p, t);
+                format('FAIL: (P1) the service role holds %s on %s', p, t);
+        end loop;
+        foreach p in array array['select', 'insert', 'update', 'references'] loop
+            assert not has_any_column_privilege('service_role', 'public.' || t, p),
+                format('FAIL: (P1) the service role holds a column-level %s on %s', p, t);
         end loop;
     end loop;
-    raise notice 'PASS: (P1) the only client privilege on the five tables is SELECT on logbook_import_jobs for authenticated; the migration grants the service role nothing';
+    raise notice 'PASS: (P1) the only client privilege on the five tables is SELECT on logbook_import_jobs for authenticated; the service role holds nothing on the sealed logins (taken away by the migration) and is granted nothing on the other four';
 end $$;
 
 -- Row level security is on for all five, and the one policy is a person's read of their own
@@ -688,14 +921,23 @@ end $$;
 
 -- (P3) Who may execute what, read from the catalog.
 do $$
-declare f text;
+declare f text; v_names text[];
 begin
-    -- The four functions for a signed-in person: not PUBLIC, not anon.
+    -- The four functions for a signed-in person, and the functions for the import service
+    -- (which signs in as an ordinary account, so the grant is to `authenticated` and the
+    -- function itself tells the service from everyone else: see (V0)). Not PUBLIC, not anon.
     foreach f in array array[
         'public.logbook_import_overview()',
         'public.request_logbook_import(uuid, text, text)',
         'public.cancel_logbook_import(uuid)',
-        'public.logbook_import_mark_seen(uuid)'
+        'public.logbook_import_mark_seen(uuid)',
+        'public.logbook_import_peek()',
+        'public.logbook_import_claim()',
+        'public.logbook_import_stage(uuid, text)',
+        'public.logbook_import_fail(uuid, text)',
+        'public.logbook_import_stop_line(text)',
+        'public.logbook_import_resume_line()',
+        'public.logbook_import_emergency_stop()'
     ] loop
         assert not has_function_privilege('public', f, 'execute'), 'FAIL: (P3) PUBLIC can execute ' || f;
         assert not has_function_privilege('anon', f, 'execute'), 'FAIL: (P3) anon can execute ' || f;
@@ -710,22 +952,40 @@ begin
        and (select prorettype = 'jsonb'::regtype from pg_proc where oid = 'public.cancel_logbook_import(uuid)'::regprocedure)
        and (select prorettype = 'void'::regtype from pg_proc where oid = 'public.logbook_import_mark_seen(uuid)'::regprocedure),
         'FAIL: (P3) a function for a signed-in person does not return what the contract says';
+    assert pg_get_function_result('public.logbook_import_peek()'::regprocedure) = 'jsonb'
+       and pg_get_function_result('public.logbook_import_claim()'::regprocedure)
+           = 'TABLE(job_id uuid, user_id uuid, key_id text, sealed text)'
+       and pg_get_function_result('public.logbook_import_stage(uuid, text)'::regprocedure) = 'jsonb'
+       and pg_get_function_result('public.logbook_import_fail(uuid, text)'::regprocedure) = 'jsonb'
+       and pg_get_function_result('public.logbook_import_stop_line(text)'::regprocedure) = 'void'
+       and pg_get_function_result('public.logbook_import_resume_line()'::regprocedure) = 'void'
+       and pg_get_function_result('public.logbook_import_emergency_stop()'::regprocedure) = 'jsonb',
+        'FAIL: (P3) a function for the import service does not return what the contract says';
     -- The API passes arguments by name, so the names are part of the contract.
     assert pg_get_function_identity_arguments('public.request_logbook_import(uuid, text, text)'::regprocedure)
            = 'p_job_id uuid, p_key_id text, p_sealed text'
        and pg_get_function_identity_arguments('public.cancel_logbook_import(uuid)'::regprocedure) = 'p_job_id uuid'
-       and pg_get_function_identity_arguments('public.logbook_import_mark_seen(uuid)'::regprocedure) = 'p_job_id uuid',
+       and pg_get_function_identity_arguments('public.logbook_import_mark_seen(uuid)'::regprocedure) = 'p_job_id uuid'
+       and pg_get_function_identity_arguments('public.logbook_import_stage(uuid, text)'::regprocedure) = 'p_job uuid, p_stage text'
+       and pg_get_function_identity_arguments('public.logbook_import_fail(uuid, text)'::regprocedure) = 'p_job uuid, p_code text'
+       and pg_get_function_identity_arguments('public.logbook_import_stop_line(text)'::regprocedure) = 'p_reason text',
         'FAIL: (P3) the argument names differ from the contract';
 
     -- The private helpers: no client role, and no rights of their own (they run as whoever
-    -- calls them, which is one of the functions above or the owner).
+    -- calls them, which is one of the functions above, the scheduler or the owner).
     foreach f in array array[
         'public.logbook_import_lock_person(uuid)',
         'public.logbook_import_ping_owner(text)',
         'public.logbook_import_is_on()',
         'public.logbook_import_tidy()',
         'public.logbook_import_limits(uuid)',
-        'public.logbook_import_job_json(public.logbook_import_jobs)'
+        'public.logbook_import_job_json(public.logbook_import_jobs)',
+        'public.logbook_import_assert_service()',
+        'public.logbook_import_line()',
+        'public.logbook_import_sweep()',
+        'public.logbook_import_jobs_ping()',
+        'public.logbook_import_nudge_person(uuid)',
+        'public.logbook_import_jobs_nudge()'
     ] loop
         assert not has_function_privilege('public', f, 'execute')
            and not has_function_privilege('anon', f, 'execute')
@@ -735,21 +995,29 @@ begin
                 from pg_proc p where p.oid = f::regprocedure),
             'FAIL: (P3) the private helper ' || f || ' is SECURITY DEFINER or has no pinned search path';
     end loop;
+    -- The sweep is for the scheduler and the owner alone: no API role runs it, the service
+    -- role included. (Between the two applications that role was handed EXECUTE on it, as a
+    -- hosted project hands it out; the migration took it away.)
+    assert not has_function_privilege('service_role', 'public.logbook_import_sweep()', 'execute'),
+        'FAIL: (P3) the service role can execute the sweep';
 
-    -- Exactly these ten, each name with one signature. A function added to this file must be
-    -- added here, with its privileges stated above.
-    assert (select array_agg(proname::text order by proname) from pg_proc
-            where pronamespace = 'public'::regnamespace
-              and proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)')
-           = array['cancel_logbook_import', 'logbook_import_is_on', 'logbook_import_job_json',
-                   'logbook_import_limits', 'logbook_import_lock_person', 'logbook_import_mark_seen',
-                   'logbook_import_overview', 'logbook_import_ping_owner', 'logbook_import_tidy',
-                   'request_logbook_import'],
-        'FAIL: (P3) the import''s functions are not exactly the ten of the contract, each with one signature: '
-        || (select array_agg(proname::text order by proname)::text from pg_proc
-            where pronamespace = 'public'::regnamespace
-              and proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)');
-    raise notice 'PASS: (P3) PUBLIC and anon execute none of the import''s functions; authenticated executes the four meant for a person and none of the six private helpers; ten functions, one signature each';
+    -- Exactly these, each name with one signature. A function added to this file must be added
+    -- here, with its privileges stated above.
+    select array_agg(proname::text order by proname) into v_names from pg_proc
+    where pronamespace = 'public'::regnamespace
+      and proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)';
+    assert v_names
+           = array['cancel_logbook_import', 'logbook_import_assert_service', 'logbook_import_claim',
+                   'logbook_import_emergency_stop', 'logbook_import_fail', 'logbook_import_is_on',
+                   'logbook_import_job_json', 'logbook_import_jobs_nudge', 'logbook_import_jobs_ping',
+                   'logbook_import_limits', 'logbook_import_line',
+                   'logbook_import_lock_person', 'logbook_import_mark_seen', 'logbook_import_nudge_person',
+                   'logbook_import_overview',
+                   'logbook_import_peek', 'logbook_import_ping_owner', 'logbook_import_resume_line',
+                   'logbook_import_stage', 'logbook_import_stop_line', 'logbook_import_sweep',
+                   'logbook_import_tidy', 'request_logbook_import'],
+        'FAIL: (P3) the import''s functions are not exactly those of the contract, each with one signature: ' || v_names::text;
+    raise notice 'PASS: (P3) PUBLIC and anon execute none of the import''s functions; authenticated executes the four meant for a person and those meant for the import service, and none of the private helpers; % functions, one signature each', array_length(v_names, 1);
 end $$;
 
 -- (P4) The same, by doing it.
@@ -787,7 +1055,13 @@ begin
             $q$select public.logbook_import_is_on()$q$,
             $q$select public.logbook_import_tidy()$q$,
             $q$select public.logbook_import_limits(gen_random_uuid())$q$,
-            $q$select public.logbook_import_job_json(null)$q$
+            $q$select public.logbook_import_job_json(null)$q$,
+            $q$select public.logbook_import_assert_service()$q$,
+            $q$select count(*) from public.logbook_import_line()$q$,
+            $q$select public.logbook_import_sweep()$q$,
+            $q$select public.logbook_import_nudge_person(gen_random_uuid())$q$,
+            $q$select public.logbook_import_jobs_ping()$q$,
+            $q$select public.logbook_import_jobs_nudge()$q$
         ] loop
             v_fn := substring(v_sql from 'public\.(\w+)');
             perform set_config('test.uid', gen_random_uuid()::text, true);
@@ -804,8 +1078,23 @@ begin
         end loop;
     end loop;
     perform set_config('test.uid', '', true);
+
+    -- Nor does the service role run the sweep.
+    set local role service_role;
+    begin
+        perform public.logbook_import_sweep();
+        raise exception 'FAIL: (P4) the service role executed the sweep';
+    exception when insufficient_privilege then
+        get stacked diagnostics v_msg = message_text;
+    end;
+    reset role;
+    assert v_msg = 'permission denied for function logbook_import_sweep',
+        'FAIL: (P4) the service role was refused the sweep by something other than the grant: ' || v_msg;
+
     assert public._t_state() = v_before, 'FAIL: (P4) a refused call changed something';
-    raise notice 'PASS: (P4) anon and a role with only PUBLIC''s rights are refused the four functions at the grant; every client role is refused the six private helpers';
+    assert (select count(*) from realtime.messages) = 0 and (select count(*) from net._test_calls) = 0,
+        'FAIL: (P4) a refused call sent a nudge or a post';
+    raise notice 'PASS: (P4) anon and a role with only PUBLIC''s rights are refused the four functions for a person at the grant; every client role is refused every private helper, and the service role the sweep';
 end $$;
 
 -- (P5) The second layers. Handed back for the length of one transaction, which is then rolled
@@ -818,7 +1107,9 @@ grant all on table public.logbook_import_config, public.logbook_import_access, p
                    public.logbook_import_secrets, public.logbook_import_waiting
     to anon, authenticated;
 grant execute on function public.logbook_import_tidy(), public.logbook_import_is_on(),
-                          public.logbook_import_ping_owner(text), public.logbook_import_limits(uuid)
+                          public.logbook_import_ping_owner(text), public.logbook_import_limits(uuid),
+                          public.logbook_import_assert_service(), public.logbook_import_line(),
+                          public.logbook_import_sweep()
     to anon, authenticated;
 do $$
 declare
@@ -831,6 +1122,8 @@ begin
     v_job_b := public._t_job(b, 'queued');
     insert into public.logbook_import_waiting (id, user_id, layout_id, angle, hold_key, climb)
     values (gen_random_uuid(), a, 7, 40, repeat('0', 64), '{"kind": "send"}');
+    delete from net._test_calls;        -- the two requests made above, as the owner, were news
+    delete from realtime.messages;
     v_before := public._t_state();
 
     foreach r in array array['anon', 'authenticated'] loop
@@ -900,7 +1193,10 @@ begin
             $q$select public.logbook_import_tidy()$q$,
             $q$select public.logbook_import_is_on()$q$,
             $q$select public.logbook_import_ping_owner('sweep_stale')$q$,
-            format($q$select public.logbook_import_limits(%L)$q$, a)
+            format($q$select public.logbook_import_limits(%L)$q$, a),
+            $q$select public.logbook_import_assert_service()$q$,
+            $q$select count(*) from public.logbook_import_line()$q$,
+            $q$select public.logbook_import_sweep()$q$
         ] loop
             execute format('set local role %I', r);
             begin
@@ -910,7 +1206,10 @@ begin
                 get stacked diagnostics v_msg = message_text;
             end;
             reset role;
-            assert v_msg like 'permission denied for table logbook_import_%',
+            -- (The caller check refuses a caller with no user id before it reads the config
+            -- row: no table reached either way.)
+            assert v_msg like 'permission denied for table logbook_import_%'
+                or (r = 'anon' and v_sql like '%logbook_import_assert_service%' and v_msg = 'not the import service'),
                 format('FAIL: (P5) %s was stopped by something other than the table privilege (%s): %s', r, v_msg, v_sql);
         end loop;
         grant all on table public.logbook_import_config, public.logbook_import_access, public.logbook_import_jobs,
@@ -921,22 +1220,67 @@ begin
 
     assert public._t_state() = v_before, 'FAIL: (P5) something changed with the privileges handed back';
     assert (select count(*) from net._test_calls) = 0, 'FAIL: (P5) a client role made the owner ping fire';
+    assert (select count(*) from realtime.messages) = 0, 'FAIL: (P5) a client role made a nudge go out';
     raise notice 'PASS: (P5) with every table privilege handed back, RLS shows a client nothing but a person''s own request rows and takes no write; with EXECUTE handed back, the helpers reach no table';
+end $$;
+rollback;
+
+-- (P6) The second layer under the import service's seven functions. EXECUTE is handed to anon
+-- (as a mistake would) and to the service role (as a hosted project's defaults do), for the
+-- length of one transaction that is then rolled back. A caller with no user id is still
+-- refused, by the function itself: the grant is not what tells the import service from
+-- everyone else. Nothing changes, whether the config row names an account or not.
+begin;
+grant execute on function public.logbook_import_peek(), public.logbook_import_claim(),
+                          public.logbook_import_stage(uuid, text), public.logbook_import_fail(uuid, text),
+                          public.logbook_import_stop_line(text), public.logbook_import_resume_line(),
+                          public.logbook_import_emergency_stop()
+    to anon, service_role;
+do $$
+declare
+    a uuid := public._t_person();   b uuid := public._t_person();
+    svc uuid := public._t_person(false);
+    v_waiting uuid; v_running uuid; r text; v_sql text; v_got text; v_named text; v_before jsonb;
+begin
+    perform public._t_switch_on();
+    v_waiting := public._t_job(a, 'queued', '1 hour');
+    v_running := public._t_job(b, 'running', '5 minutes', p_beat_ago => '1 minute');
+    foreach v_named in array array['nobody', 'the service'] loop
+        update public.logbook_import_config set service_user_id = case when v_named = 'the service' then svc end;
+        v_before := public._t_state();
+        foreach r in array array['anon', 'service_role'] loop
+            foreach v_sql in array array[
+                public._t_sql_peek(), public._t_sql_claim(), public._t_sql_stage(v_running, 'reading'),
+                public._t_sql_fail(v_running, 'service_error'), public._t_sql_stop('test'), public._t_sql_resume(),
+                public._t_sql_estop()
+            ] loop
+                v_got := public._t_try(null, v_sql, r);
+                assert v_got = '42501: not the import service',
+                    format('FAIL: (P6) with EXECUTE handed over and %s named, %s with no user id ran %s: %s', v_named, r, v_sql, v_got);
+            end loop;
+        end loop;
+        assert public._t_state() = v_before, 'FAIL: (P6) a call with no user id changed something';
+    end loop;
+    raise notice 'PASS: (P6) with EXECUTE handed to anon and to the service role, a caller with no user id is refused by each of the seven service functions itself, and nothing changes';
 end $$;
 rollback;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (N) The named safety properties
 
--- (N1) NO API ROLE CAN READ A SEALED LOGIN. Not a signed-out caller, not another account, not
--- the person it belongs to, not the import service's own account. And nothing a function of
--- this file answers ever carries one.
+-- (N1) NO API ROLE CAN READ A SEALED LOGIN, AND IT IS HANDED OVER ONCE, TO THE IMPORT SERVICE.
+-- The table is closed to a signed-out caller, to another account, to the person the login
+-- belongs to, to the import service's own account and to the service role. Nothing a function
+-- answers to a person carries a sealed login, and nothing a refusal says does. The one answer
+-- that carries it is the pickup's, to the import service's account, once: the login is deleted
+-- in that step and no later answer has it.
 do $$
 declare
     a   uuid := public._t_person();
     b   uuid := public._t_person();
     svc uuid := public._t_person(false);
     v_job uuid := gen_random_uuid();
+    v_again uuid := gen_random_uuid();
     v_sealed constant text := rpad('', 683, 'TG9naW5PZkE') || '=';   -- A's, and unlike any other
     v_who text; v_uid uuid; v_sql text; v_msg text; v jsonb; v_said text := '';
 begin
@@ -947,7 +1291,7 @@ begin
     assert (select sealed = v_sealed from public.logbook_import_secrets where job_id = v_job),
         'FAIL: (N1) setup: the sealed login was not stored as sent';
 
-    foreach v_who in array array['anon', 'another account', 'its owner', 'the service account'] loop
+    foreach v_who in array array['anon', 'another account', 'its owner', 'the service account', 'the service role'] loop
         v_uid := case v_who when 'another account' then b when 'its owner' then a when 'the service account' then svc end;
         foreach v_sql in array array[
             $q$select sealed from public.logbook_import_secrets$q$,
@@ -956,7 +1300,8 @@ begin
             $q$select s.sealed from public.logbook_import_jobs j join public.logbook_import_secrets s on s.job_id = j.id$q$
         ] loop
             perform set_config('test.uid', coalesce(v_uid::text, ''), true);
-            execute format('set local role %I', case when v_who = 'anon' then 'anon' else 'authenticated' end);
+            execute format('set local role %I', case v_who when 'anon' then 'anon' when 'the service role' then 'service_role'
+                                                             else 'authenticated' end);
             begin
                 execute v_sql;
                 raise exception 'FAIL: (N1) % read the sealed logins: %', v_who, v_sql;
@@ -970,32 +1315,72 @@ begin
     end loop;
     perform set_config('test.uid', '', true);
 
-    -- Everything the four functions answer, to the owner, to another account and to the
-    -- service's account, and everything a person can read of their own request row.
+    -- Everything the four functions for a person answer, to the owner, to another account and
+    -- to the service's account, and everything a person can read of their own request row.
     foreach v_uid in array array[a, b, svc] loop
         v_said := v_said || public._t_overview(v_uid)::text
                          || public._t_request(v_uid, v_job, 'key-1', v_sealed)::text   -- a retry, or another account using the id
                          || public._t_request(v_uid, gen_random_uuid())::text
                          || public._t_as(v_uid, 'select coalesce(jsonb_agg(to_jsonb(j)), ''[]''::jsonb) from public.logbook_import_jobs j')::text;
     end loop;
+    -- Everything the import service's functions say to a person, the login's owner included
+    -- (each is a refusal), and to the service role with no user id.
+    foreach v_sql in array array[
+        public._t_sql_peek(), public._t_sql_claim(), public._t_sql_stage(v_job, 'reading'),
+        public._t_sql_fail(v_job, 'service_error'), public._t_sql_stop('test'), public._t_sql_resume(),
+        public._t_sql_estop()
+    ] loop
+        v_said := v_said || public._t_try(a, v_sql) || public._t_try(b, v_sql);
+        v_msg := public._t_try(null, v_sql, 'service_role');
+        assert v_msg like '42501: %', format('FAIL: (N1) the service role ran %s: %s', v_sql, v_msg);
+        v_said := v_said || v_msg;
+    end loop;
+    assert (select sealed = v_sealed from public.logbook_import_secrets where job_id = v_job),
+        'FAIL: (N1) a refused call touched the sealed login';
+    -- What the import service's own account is told by everything but the pickup.
+    v_said := v_said || public._t_peek(svc)::text || public._t_stage(svc, v_job, 'reading')::text
+                     || public._t_fail(svc, v_job, 'login_rejected')::text;
     v_said := v_said || public._t_cancel(b, v_job)::text || public._t_cancel(svc, v_job)::text
                      || public._t_cancel(a, v_job)::text || public._t_overview(a)::text;
     assert position(v_sealed in v_said) = 0 and position('TG9naW5PZkE' in v_said) = 0,
         'FAIL: (N1) an answer carried a sealed login: ' || v_said;
     assert not exists (select 1 from public.logbook_import_secrets where job_id = v_job),
         'FAIL: (N1) the cancel at the end left the sealed login behind';
-    raise notice 'PASS: (N1) no API role can read a sealed login: anon, another account, its owner and the service account are all stopped at the table, and no function''s answer carries one';
+
+    -- The one answer that carries it. A asks again; the import service's account picks the
+    -- request up and is handed the sealed login as A sent it. That is the only time: the row
+    -- is gone, and nothing said afterwards has it, to anyone.
+    delete from public.logbook_import_jobs where user_id = b;
+    v := public._t_request(a, v_again, 'key-1', v_sealed);
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (N1) setup: ' || v::text;
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = v_again and v #>> '{0,sealed}' = v_sealed,
+        'FAIL: (N1) the pickup did not hand the sealed login to the import service''s account: ' || v::text;
+    assert (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (N1) the sealed login is still in the table after it was handed over';
+    v_said := public._t_claim(svc)::text || public._t_peek(svc)::text || public._t_stage(svc, v_again, 'reading')::text
+              || public._t_overview(a)::text || public._t_request(a, v_again, 'key-1', v_sealed)::text
+              || public._t_as(a, 'select coalesce(jsonb_agg(to_jsonb(j)), ''[]''::jsonb) from public.logbook_import_jobs j')::text
+              || public._t_fail(svc, v_again, 'login_rejected')::text || public._t_estop(svc)::text
+              || public._t_overview(a)::text;
+    assert position('TG9naW5PZkE' in v_said) = 0,
+        'FAIL: (N1) a sealed login was said a second time, after the pickup: ' || v_said;
+    raise notice 'PASS: (N1) no API role can read a sealed login: anon, another account, its owner, the service account and the service role are all stopped at the table; no answer to a person and no refusal carries one; the pickup hands it to the import service''s account once and it is gone';
     perform public._t_end('N1');
 end $$;
 
--- (N2) NO ACCOUNT CAN READ OR CHANGE ANOTHER'S REQUEST, INVITE OR CLIMBS THROUGH ANY FUNCTION OF
--- THIS FILE. B is invited too, and tries each function with A's ids. A has a waiting request, an
--- ended one that A has not seen, an imported climb, a hand-logged climb and a waiting climb.
+-- (N2) NO PERSON CAN READ OR CHANGE ANOTHER'S REQUEST, INVITE OR CLIMBS THROUGH ANY FUNCTION OF
+-- THIS FILE. B is invited too, and tries each function with A's ids: the four for a person, and
+-- the seven of the import service, which refuse B outright. A has a waiting request, an ended
+-- one that A has not seen, an imported climb, a hand-logged climb and a waiting climb. (The
+-- import service's account is the one account that reaches other people's requests, through
+-- its seven functions and nothing else; (V) has what each of them may do.)
 do $$
 declare
     a uuid := public._t_person();
     b uuid := public._t_person();
-    v_open uuid; v_ended uuid; v jsonb; v_before jsonb;
+    svc uuid := public._t_service();
+    v_open uuid; v_ended uuid; v jsonb; v_before jsonb; v_sql text; v_got text;
 begin
     perform public._t_switch_on();
     v_ended := public._t_job(a, 'failed', '3 hours', 'service_error');
@@ -1030,13 +1415,24 @@ begin
     assert v = '{"result": "update_app"}'::jsonb,
         'FAIL: (N2) a request under another account''s ended request id: ' || v::text;
 
+    -- B calls the import service's functions with A's ids: refused, each of them.
+    foreach v_sql in array array[
+        public._t_sql_peek(), public._t_sql_claim(), public._t_sql_stage(v_open, 'reading'),
+        public._t_sql_fail(v_open, 'login_rejected'), public._t_sql_stage(v_ended, 'reading'),
+        public._t_sql_fail(v_ended, 'service_error'), public._t_sql_stop('test'), public._t_sql_resume(),
+        public._t_sql_estop()
+    ] loop
+        v_got := public._t_try(b, v_sql);
+        assert v_got = '42501: not the import service', format('FAIL: (N2) a person ran %s: %s', v_sql, v_got);
+    end loop;
+
     assert public._t_state() = v_before,
         'FAIL: (N2) a call by another account changed a row. Before: ' || v_before::text || ' After: ' || public._t_state()::text;
 
     -- And A still has all of it: the waiting request can be cancelled by A, and only then is it gone.
     v := public._t_cancel(a, v_open);
     assert v = '{"result": "ok"}'::jsonb, 'FAIL: (N2) the owner could not cancel afterwards: ' || v::text;
-    raise notice 'PASS: (N2) no account can read or change another''s request, invite or climbs through the overview, the request, the cancel or the seen mark; the answers say nothing about the other account';
+    raise notice 'PASS: (N2) no person can read or change another''s request, invite or climbs through the overview, the request, the cancel or the seen mark, and the import service''s seven functions refuse a person; the answers say nothing about the other account';
     perform public._t_end('N2');
 end $$;
 
@@ -1135,6 +1531,57 @@ begin
         'FAIL: (N4) a request younger than 24 hours lost its login or expired';
     raise notice 'PASS: (N4) a sealed login cannot outlive 24 hours as long as a person makes one call: an overview by anyone signed in, or a refused request, expires the request and deletes the login, with no scheduler and the import switched off';
     perform public._t_end('N4');
+end $$;
+
+-- (N4b) ... OR THE SCHEDULER MAKES ONE CALL, OR THE IMPORT SERVICE DOES. Nobody opens the screen
+-- and the import is switched off. One sweep is enough. With no scheduler at all, one peek by
+-- the import service is enough, and so is one pickup (which hands nothing over). A login that
+-- is itself 24 hours old goes the same way, whatever the age of its request. A request that is
+-- not yet 24 hours old keeps its login through all three.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_job uuid; v jsonb; v_call text; v_case text;
+begin
+    foreach v_call in array array['one sweep', 'one peek', 'one pickup'] loop
+        foreach v_case in array array['a request made 24 hours and a second ago', 'a login that is 24 hours old', 'a request made 23 hours 59 minutes ago'] loop
+            delete from public.logbook_import_jobs;
+            update public.logbook_import_config set last_sweep_at = null;
+            if v_case = 'a request made 24 hours and a second ago' then
+                v_job := public._t_job(a, 'queued', '24 hours 1 second');
+            elsif v_case = 'a login that is 24 hours old' then
+                v_job := public._t_job(a, 'queued', '2 hours');
+                update public.logbook_import_secrets set created_at = now() - interval '24 hours' where job_id = v_job;
+            else
+                v_job := public._t_job(a, 'queued', '23 hours 59 minutes');
+            end if;
+            assert exists (select 1 from public.logbook_import_secrets where job_id = v_job), 'FAIL: (N4b) setup';
+
+            if v_call = 'one sweep' then
+                v := public.logbook_import_sweep();
+            elsif v_call = 'one peek' then
+                v := public._t_peek(svc);
+            else
+                v := public._t_claim(svc);
+                assert v = '[]'::jsonb, format('FAIL: (N4b) with the import switched off a pickup handed over %s: %s', v_case, v);
+            end if;
+
+            if v_case = 'a request made 23 hours 59 minutes ago' then
+                assert exists (select 1 from public.logbook_import_secrets where job_id = v_job)
+                   and (select status = 'queued' from public.logbook_import_jobs where id = v_job),
+                    format('FAIL: (N4b) %s lost its login or expired at %s', v_case, v_call);
+            else
+                assert not exists (select 1 from public.logbook_import_secrets where job_id = v_job),
+                    format('FAIL: (N4b) the sealed login of %s survived %s', v_case, v_call);
+                assert (select status = case when v_case = 'a login that is 24 hours old' then 'queued' else 'expired' end
+                        from public.logbook_import_jobs where id = v_job),
+                    format('FAIL: (N4b) after %s, %s is not as the tidy leaves it', v_call, v_case);
+            end if;
+        end loop;
+    end loop;
+    raise notice 'PASS: (N4b) a sealed login cannot outlive 24 hours as long as the scheduler or the import service makes one call: one sweep, one peek or one pickup expires the request and deletes the login, with nobody opening the screen and the import switched off';
+    perform public._t_end('N4b');
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1986,6 +2433,989 @@ begin
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- (V) The import service's functions
+-- Seven functions that only the import service's account may call: it looks at the line, picks
+-- up a request, reports a stage, fails a request, stops and restarts the line, and runs the
+-- emergency stop. The account is an ordinary signed-in one that the config row names.
+
+-- (V0) ONLY THE IMPORT SERVICE'S ACCOUNT. A is invited and has a waiting request with its sealed
+-- login, B has a running one, the import is on and the owner's address is set: every one of the
+-- seven calls below would do something if it were let through. A signed-out caller and a role
+-- with only PUBLIC's rights are refused at the grant. A signed-in caller who is not the account
+-- the config row names is refused by the function itself, with SQLSTATE 42501, and that is
+-- everyone while the config row names nobody. Nothing changes, nothing is posted, nobody is
+-- nudged. At the end the same seven statements run for the service's own account and answer,
+-- so the refusals were about the caller and nothing else.
+do $$
+declare
+    a   uuid := public._t_person();
+    b   uuid := public._t_person();
+    c   uuid := public._t_person(false);
+    svc uuid := public._t_person(false);
+    v_waiting uuid; v_running uuid;
+    v_statements text[]; v_sql text; v_fn text; v_who text; v_uid uuid; v_got text; v_named text;
+    v_before jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    v_waiting := public._t_job(a, 'queued', '1 hour');
+    v_running := public._t_job(b, 'running', '5 minutes', p_beat_ago => '1 minute');
+    delete from net._test_calls;
+    delete from realtime.messages;
+    v_before := public._t_state();
+
+    v_statements := array[
+        public._t_sql_peek(),
+        public._t_sql_claim(),
+        public._t_sql_stage(v_running, 'reading'),
+        public._t_sql_fail(v_running, 'service_error'),
+        public._t_sql_stop('test'),
+        public._t_sql_resume(),
+        public._t_sql_estop()
+    ];
+
+    -- Signed out, or with nothing but PUBLIC's rights: refused at the grant.
+    foreach v_who in array array['anon', 'logbook_import_no_grants'] loop
+        foreach v_sql in array v_statements loop
+            v_fn := substring(v_sql from 'public\.(\w+)');
+            v_got := public._t_try(null, v_sql, v_who);
+            assert v_got = '42501: permission denied for function ' || v_fn,
+                format('FAIL: (V0) %s was not refused %s at the grant: %s', v_who, v_fn, v_got);
+        end loop;
+    end loop;
+
+    -- Signed in, and not the import service. First with nobody named in the config row (then
+    -- the account that will be named is nobody special either), then with the service named.
+    foreach v_named in array array['nobody', 'the service'] loop
+        update public.logbook_import_config
+           set service_user_id = case when v_named = 'the service' then svc end;
+        v_before := public._t_state();
+        foreach v_who in array array['a person with a waiting request', 'a person with a running request',
+                                     'an account that is not invited', 'a signed-in caller with no user id',
+                                     'the account that is not named yet'] loop
+            continue when v_who = 'the account that is not named yet' and v_named = 'the service';
+            v_uid := case v_who when 'a person with a waiting request' then a
+                                when 'a person with a running request' then b
+                                when 'an account that is not invited' then c
+                                when 'the account that is not named yet' then svc end;
+            foreach v_sql in array v_statements loop
+                v_fn := substring(v_sql from 'public\.(\w+)');
+                v_got := public._t_try(v_uid, v_sql);
+                assert v_got = '42501: not the import service',
+                    format('FAIL: (V0) with %s named in the config row, %s called %s and got: %s', v_named, v_who, v_fn, v_got);
+            end loop;
+        end loop;
+        assert public._t_state() = v_before,
+            'FAIL: (V0) a refused call changed something. Before: ' || v_before::text || ' After: ' || public._t_state()::text;
+    end loop;
+    assert (select count(*) from net._test_calls) = 0, 'FAIL: (V0) a refused call pinged the owner';
+    assert (select count(*) from realtime.messages) = 0, 'FAIL: (V0) a refused call nudged someone';
+
+    -- The same seven statements, by the service's account: each answers.
+    foreach v_sql in array v_statements loop
+        v_fn := substring(v_sql from 'public\.(\w+)');
+        v_got := public._t_try(svc, v_sql);
+        assert v_got like 'answered: %', format('FAIL: (V0) the import service called %s and got: %s', v_fn, v_got);
+    end loop;
+    raise notice 'PASS: (V0) anon and a role with only PUBLIC''s rights are refused the seven service functions at the grant; every signed-in caller but the account the config row names is refused with 42501, everyone while it names nobody; nothing changes, nothing is posted, nobody is nudged; the service''s own account is answered';
+    perform public._t_end('V0');
+end $$;
+
+-- (V1) Peek: the master switch, the stop mark with its reason, how many requests a pickup
+-- could hand over, the running request and the current key id. It tidies first, and it reads:
+-- it never stamps the sweep's time and changes nothing a tidy would not.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();      b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person(false); e uuid := public._t_person();   f uuid := public._t_person();
+    g uuid := public._t_person();
+    v jsonb; v_running uuid; v_second uuid; v_old uuid; v_uninvited uuid; v_no_login uuid; v_before jsonb;
+begin
+    -- Not for a person: refused by the function, whoever they are. ((V0) has every caller.)
+    assert public._t_try(a, public._t_sql_peek()) = '42501: not the import service',
+        'FAIL: (V1) a person peeked: ' || public._t_try(a, public._t_sql_peek());
+
+    -- As the migration leaves the config row: everything off and empty.
+    v := public._t_peek(svc);
+    assert v = '{"enabled": false, "line_stopped": false, "stop_reason": null, "waiting": 0, "running_job": null, "key_id": ""}'::jsonb,
+        'FAIL: (V1) the peek on an import that was never switched on: ' || v::text;
+
+    perform public._t_switch_on();
+    update public.logbook_import_config set last_sweep_at = now() - interval '1 hour';
+    perform public._t_job(a, 'queued', '2 hours');
+    perform public._t_job(b, 'queued', '1 hour');
+    v_no_login  := public._t_job(c, 'queued', '3 hours', p_login => false);   -- waiting with no sealed login: nothing to hand over
+    v_uninvited := public._t_job(d, 'queued', '30 minutes');                  -- its person is not invited: the tidy cancels it
+    v_old       := public._t_job(e, 'queued', '25 hours');                    -- the tidy expires it
+    v_running   := public._t_job(f, 'running', '10 minutes', p_beat_ago => '1 minute');
+    v := public._t_peek(svc);
+    assert v = jsonb_build_object('enabled', true, 'line_stopped', false, 'stop_reason', null,
+                                  'waiting', 2, 'running_job', v_running, 'key_id', 'key-1'),
+        'FAIL: (V1) the peek with two requests to hand over and one running: ' || v::text;
+    assert jsonb_typeof(v -> 'waiting') = 'number' and jsonb_typeof(v -> 'running_job') = 'string',
+        'FAIL: (V1) waiting is not a number or running_job is not an id: ' || v::text;
+
+    -- It tidied first: with no scheduler, the peek expired the old request, canceled the one
+    -- whose person is not invited, and deleted both logins.
+    assert (select status = 'expired' and finished_at = now() from public.logbook_import_jobs where id = v_old)
+       and (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where id = v_uninvited)
+       and not exists (select 1 from public.logbook_import_secrets where job_id in (v_old, v_uninvited)),
+        'FAIL: (V1) the peek did not tidy before it answered';
+    assert (select status = 'queued' from public.logbook_import_jobs where id = v_no_login),
+        'FAIL: (V1) the peek touched a waiting request that has no sealed login';
+    assert (select last_sweep_at = now() - interval '1 hour' from public.logbook_import_config),
+        'FAIL: (V1) the peek stamped the sweep''s time: only the sweep does that';
+
+    -- A second peek has nothing left to tidy, changes nothing and says the same.
+    v_before := public._t_state();
+    assert public._t_peek(svc) = v, 'FAIL: (V1) a second peek answered differently';
+    assert public._t_state() = v_before, 'FAIL: (V1) a peek with nothing to tidy changed something';
+
+    -- One request runs at a time. Should two ever be running (the second set by hand here,
+    -- picked up later than the first), the peek names the one that was picked up first.
+    v_second := public._t_job(g, 'running', '5 minutes', p_beat_ago => '1 minute');
+    assert public._t_peek(svc) -> 'running_job' = to_jsonb(v_running),
+        'FAIL: (V1) with two requests running the peek does not name the one picked up first: ' || public._t_peek(svc)::text;
+    delete from public.logbook_import_jobs where id = v_second;
+
+    -- The stop mark and its reason; requests are still counted while the line is stopped.
+    update public.logbook_import_config set line_stopped = true, stop_reason = 'service_error';
+    v := public._t_peek(svc);
+    assert v -> 'line_stopped' = 'true'::jsonb and v ->> 'stop_reason' = 'service_error' and v -> 'waiting' = '2'::jsonb,
+        'FAIL: (V1) the peek while the line is stopped: ' || v::text;
+
+    -- The master switch off, the running request ended, the key changed.
+    update public.logbook_import_config set enabled = false, line_stopped = false, stop_reason = null, key_id = 'key-2';
+    update public.logbook_import_jobs set status = 'succeeded', stage = null, finished_at = now() where id = v_running;
+    v := public._t_peek(svc);
+    assert v = '{"enabled": false, "line_stopped": false, "stop_reason": null, "waiting": 2, "running_job": null, "key_id": "key-2"}'::jsonb,
+        'FAIL: (V1) the peek with the switch off and nothing running: ' || v::text;
+    raise notice 'PASS: (V1) the peek answers the master switch, the stop mark and its reason, the requests a pickup could hand over, the running request and the key id; it tidies first, never stamps the sweep''s time and changes nothing else';
+    perform public._t_end('V1');
+end $$;
+
+-- (V2) The pickup. The oldest request in the line is handed over with its sealed login, the
+-- login is deleted in the same step, and the request is running at signing_in. One at a time:
+-- while a request runs, nothing else is handed over. A login is handed over once.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_job_a uuid := gen_random_uuid();   v_job_b uuid := gen_random_uuid();
+    v_sealed_a constant text := rpad('', 683, 'TG9naW5PZkE') || '=';   -- what A sent, unlike any other
+    v_sealed_b constant text := rpad('', 683, 'TG9naW5PZkI') || '=';   -- what B sent
+    v jsonb; r public.logbook_import_jobs; v_before jsonb;
+begin
+    perform public._t_switch_on();
+    -- Not for a person. ((V0) has every caller.)
+    assert public._t_try(a, public._t_sql_claim()) = '42501: not the import service',
+        'FAIL: (V2) a person called the pickup: ' || public._t_try(a, public._t_sql_claim());
+
+    -- Nothing waits: nothing is handed over, and the answer is an empty list.
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2) a pickup with nothing waiting: ' || v::text;
+
+    -- A asked two hours ago and B one hour ago, each through the request function, so the
+    -- sealed text beside each request is what that person sent.
+    assert public._t_request(a, v_job_a, 'key-1', v_sealed_a) = '{"result": "ok"}'::jsonb
+       and public._t_request(b, v_job_b, 'key-1', v_sealed_b) = '{"result": "ok"}'::jsonb, 'FAIL: (V2) setup';
+    update public.logbook_import_jobs set created_at = now() - interval '2 hours' where id = v_job_a;
+    update public.logbook_import_jobs set created_at = now() - interval '1 hour' where id = v_job_b;
+
+    -- The pickup: one row, and exactly the four things the import service needs.
+    v := public._t_claim(svc);
+    assert v = jsonb_build_array(jsonb_build_object('job_id', v_job_a, 'user_id', a, 'key_id', 'key-1', 'sealed', v_sealed_a)),
+        'FAIL: (V2) the pickup did not hand over the oldest request, its person, the key id and the sealed login as sent: ' || v::text;
+    select * into r from public.logbook_import_jobs where id = v_job_a;
+    assert r.status = 'running' and r.stage = 'signing_in' and r.claimed_at = now() and r.heartbeat_at = now()
+       and r.finished_at is null and r.code is null and r.counts is null and not r.seen,
+        'FAIL: (V2) after the pickup the request is not running at signing_in, picked up now: ' || to_jsonb(r)::text;
+    assert not exists (select 1 from public.logbook_import_secrets where job_id = v_job_a),
+        'FAIL: (V2) the sealed login was not deleted in the step that handed it over';
+    assert (select status = 'queued' and claimed_at is null from public.logbook_import_jobs where id = v_job_b)
+       and (select sealed = v_sealed_b from public.logbook_import_secrets where job_id = v_job_b)
+       and (select count(*) from public.logbook_import_secrets) = 1,
+        'FAIL: (V2) the pickup touched the request behind the one it handed over';
+
+    -- While A's request runs, nothing else is handed over and nothing changes.
+    v_before := public._t_state();
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2) a second pickup while a request runs handed something over: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V2) a pickup that handed nothing over changed something';
+
+    -- A's request ends (here by hand). The next pickup is B's. A's login is never handed over again.
+    -- In between the owner has changed the key: B's login is handed over with the id of the
+    -- key it was sealed under, not with the one requests are sealed under now.
+    update public.logbook_import_jobs set status = 'succeeded', stage = null, finished_at = now() where id = v_job_a;
+    update public.logbook_import_config set key_id = 'key-2';
+    v := public._t_claim(svc);
+    assert v = jsonb_build_array(jsonb_build_object('job_id', v_job_b, 'user_id', b, 'key_id', 'key-1', 'sealed', v_sealed_b)),
+        'FAIL: (V2) the next pickup did not hand over the next request, with the id of the key its login was sealed under: ' || v::text;
+    assert public._t_peek(svc) ->> 'key_id' = 'key-2', 'FAIL: (V2) setup: the peek does not show the key id of now';
+    assert position('TG9naW5PZkE' in v::text) = 0, 'FAIL: (V2) a sealed login was handed over a second time';
+    assert (select count(*) from public.logbook_import_secrets) = 0
+       and (select status = 'running' and stage = 'signing_in' from public.logbook_import_jobs where id = v_job_b),
+        'FAIL: (V2) after the second pickup a sealed login is left, or the request is not running';
+    raise notice 'PASS: (V2) the pickup hands over the oldest request with its person, the id of the key its login was sealed under and the sealed login as sent, deletes the login in the same step and leaves the request running at signing_in; one at a time; a login is handed over once';
+    perform public._t_end('V2');
+end $$;
+
+-- (V2b) When nothing is handed over: the master switch is off, the line is stopped, or another
+-- request is running. Each time the waiting request and its login stay exactly as they were.
+-- With all three out of the way it is handed over, so each refusal was for its own reason.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_job uuid; v_running uuid; v jsonb; v_before jsonb; v_case text;
+begin
+    perform public._t_switch_on();
+    v_job := public._t_job(a, 'queued', '1 hour');
+    foreach v_case in array array['the switch is off', 'the line is stopped', 'another request is running'] loop
+        if v_case = 'the switch is off' then
+            update public.logbook_import_config set enabled = false;
+        elsif v_case = 'the line is stopped' then
+            update public.logbook_import_config set enabled = true, line_stopped = true, stop_reason = 'login_unclear';
+        else
+            update public.logbook_import_config set line_stopped = false, stop_reason = null;
+            v_running := public._t_job(b, 'running', '5 minutes', p_beat_ago => '1 minute');
+        end if;
+        v_before := public._t_state();
+        v := public._t_claim(svc);
+        assert v = '[]'::jsonb, format('FAIL: (V2b) while %s a pickup handed over: %s', v_case, v);
+        assert public._t_state() = v_before, format('FAIL: (V2b) while %s a pickup changed something', v_case);
+    end loop;
+    update public.logbook_import_jobs set status = 'failed', stage = null, code = 'login_rejected', finished_at = now()
+    where id = v_running;
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = v_job,
+        'FAIL: (V2b) with the switch on, the line open and nothing running, the waiting request was not handed over: ' || v::text;
+
+    -- The sweep's time plays no part in a pickup: it is what keeps NEW logins out while nobody
+    -- sweeps, and a pickup takes a login out. Stale, or never run, a waiting request is handed over.
+    update public.logbook_import_jobs set status = 'failed', stage = null, code = 'login_rejected', finished_at = now()
+    where id = v_job;
+    update public.logbook_import_config set last_sweep_at = null;
+    v_job := public._t_job(b, 'queued', '2 hours');
+    assert public._t_overview(b) ->> 'available' = 'false', 'FAIL: (V2b) setup: the import should read as off to a person';
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = v_job,
+        'FAIL: (V2b) with the sweep never run, a waiting request was not handed over: ' || v::text;
+    raise notice 'PASS: (V2b) nothing is handed over while the switch is off, the line is stopped or another request runs, and the waiting request stays as it was; a sweep that is stale or never ran does not hold a pickup back';
+    perform public._t_end('V2b');
+end $$;
+
+-- (V2c) What is never handed over, because the pickup tidies first: a request made 24 hours ago
+-- or more (it expires), a request whose person is no longer invited (it is canceled), a login
+-- that is itself 24 hours old (it is deleted). And a waiting request with no sealed login is
+-- passed over: the next one in the line is handed over, never a row without a login.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person(false);   c uuid := public._t_person();
+    d uuid := public._t_person();   e uuid := public._t_person();        f uuid := public._t_person();
+    g uuid := public._t_person();
+    v_old uuid; v_exact uuid; v_uninvited uuid; v_old_login uuid; v_no_login uuid; v_good uuid; v_twin uuid;
+    v jsonb;
+begin
+    perform public._t_switch_on();
+    v_old       := public._t_job(a, 'queued', '25 hours');
+    v_exact     := public._t_job(g, 'queued', '24 hours');
+    v_uninvited := public._t_job(b, 'queued', '5 hours');
+    v_old_login := public._t_job(c, 'queued', '4 hours');
+    update public.logbook_import_secrets set created_at = now() - interval '24 hours' where job_id = v_old_login;
+    v_no_login  := public._t_job(d, 'queued', '3 hours', p_login => false);
+
+    -- Five requests wait, and none of them may be handed over.
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2c) a pickup handed over a request that should never be: ' || v::text;
+    assert (select status = 'expired' from public.logbook_import_jobs where id = v_old)
+       and (select status = 'expired' from public.logbook_import_jobs where id = v_exact)
+       and (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where id = v_uninvited)
+       and (select status = 'queued' from public.logbook_import_jobs where id = v_old_login)
+       and (select status = 'queued' and claimed_at is null from public.logbook_import_jobs where id = v_no_login)
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (V2c) the pickup did not tidy first: an old request, one whose invite is gone or an old login is still there';
+
+    -- Two more ask at the same moment, behind the two that wait without a login. The pickup
+    -- passes over those two and hands over the first of the pair (by id, when the time is the same).
+    v_good := public._t_job(e, 'queued', '1 hour');
+    v_twin := public._t_job(f, 'queued', '1 hour');
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = least(v_good, v_twin)
+       and v #>> '{0,sealed}' = public._t_sealed() and v #>> '{0,key_id}' = 'key-1',
+        'FAIL: (V2c) with login-less requests ahead in the line, the next request was not handed over: ' || v::text;
+    assert (select count(*) from public.logbook_import_jobs
+            where id in (v_old_login, v_no_login) and status = 'queued' and claimed_at is null) = 2,
+        'FAIL: (V2c) a waiting request without a sealed login was picked up or changed';
+    raise notice 'PASS: (V2c) a request 24 hours old, one whose invite is gone and a login 24 hours old are tidied away and never handed over; a waiting request without a login is passed over for the next in the line, oldest first and then by id';
+    perform public._t_end('V2c');
+end $$;
+
+-- (V2d) The pickup tidies BEFORE it looks at the line's stop mark. A running request that went
+-- silent is failed by the pickup's own tidy, which stops the line, so that same pickup hands
+-- nothing over although a request waits and the line was open when it was called.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_silent uuid; v_waiting uuid; v jsonb;
+begin
+    perform public._t_switch_on();
+    v_silent  := public._t_job(a, 'running', '1 hour', p_beat_ago => '11 minutes');
+    v_waiting := public._t_job(b, 'queued', '30 minutes');
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2d) a pickup handed over a request in the call that stopped the line: ' || v::text;
+    assert (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_silent)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config)
+       and (select status = 'queued' from public.logbook_import_jobs where id = v_waiting)
+       and exists (select 1 from public.logbook_import_secrets where job_id = v_waiting),
+        'FAIL: (V2d) the pickup''s tidy did not fail the silent request and stop the line, or the waiting request was touched';
+    raise notice 'PASS: (V2d) a pickup that finds a silent request fails it, stops the line and hands nothing over in that same call';
+    perform public._t_end('V2d');
+end $$;
+
+-- (V2e) The line's own rules, with the tidy taken out of the picture. The pickup and the peek
+-- lean on logbook_import_line() and not on a tidy having run: a tidy leaves a row alone when
+-- someone else holds it. Here the tidy is replaced by one that does nothing (inside a
+-- transaction that is rolled back), and still nothing that should not be is counted or handed
+-- over.
+begin;
+create or replace function public.logbook_import_tidy() returns jsonb
+    language sql set search_path = ''
+as $f$ select '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 0}'::jsonb $f$;
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person(false);   c uuid := public._t_person();
+    d uuid := public._t_person();   e uuid := public._t_person();        f uuid := public._t_person();
+    v_old uuid; v_uninvited uuid; v_old_login uuid; v_no_login uuid; v_first uuid; v_second uuid;
+    v jsonb; v_line uuid[];
+begin
+    perform public._t_switch_on();
+    v_old       := public._t_job(a, 'queued', '24 hours');                    -- 24 hours old: not in the line,
+    update public.logbook_import_secrets set created_at = now() where job_id = v_old;   -- however new its login
+    v_uninvited := public._t_job(b, 'queued', '5 hours');                     -- its person is not invited
+    v_old_login := public._t_job(c, 'queued', '4 hours');                     -- its login is 24 hours old
+    update public.logbook_import_secrets set created_at = now() - interval '24 hours' where job_id = v_old_login;
+    v_no_login  := public._t_job(d, 'queued', '3 hours', p_login => false);   -- no login to hand over
+    v_second    := public._t_job(f, 'queued', '1 hour');
+    v_first     := public._t_job(e, 'queued', '23 hours 59 minutes');
+    perform public._t_job(public._t_person(), 'failed', '2 hours', 'login_rejected', p_login => true);   -- ended, with a stray login
+
+    select array_agg(l.job_id order by l.created_at) into v_line from public.logbook_import_line() l;
+    assert v_line = array[v_first, v_second],
+        'FAIL: (V2e) the line is not exactly the two requests that may be handed over: ' || coalesce(v_line::text, '<none>');
+    assert (select array_agg(l.user_id order by l.created_at) from public.logbook_import_line() l) = array[e, f]
+       and (select bool_and(l.created_at = j.created_at) from public.logbook_import_line() l
+            join public.logbook_import_jobs j on j.id = l.job_id),
+        'FAIL: (V2e) the line does not name each request''s own person and when it was made';
+    v := public._t_peek(svc);
+    assert v -> 'waiting' = '2'::jsonb, 'FAIL: (V2e) the peek counts a request that may not be handed over: ' || v::text;
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = v_first and (v #>> '{0,user_id}')::uuid = e,
+        'FAIL: (V2e) the pickup did not hand over the oldest request of the line: ' || v::text;
+    update public.logbook_import_jobs set status = 'succeeded', stage = null, finished_at = now() where id = v_first;
+    v := public._t_claim(svc);
+    assert (v #>> '{0,job_id}')::uuid = v_second, 'FAIL: (V2e) the second pickup: ' || v::text;
+    update public.logbook_import_jobs set status = 'succeeded', stage = null, finished_at = now() where id = v_second;
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb,
+        'FAIL: (V2e) with no tidy, the pickup handed over a request that is 24 hours old, has no invite, has a login 24 hours old or has none: ' || v::text;
+    assert (select count(*) from public.logbook_import_jobs
+            where id in (v_old, v_uninvited, v_old_login, v_no_login) and status = 'queued' and claimed_at is null) = 4,
+        'FAIL: (V2e) a request outside the line was picked up or changed';
+    raise notice 'PASS: (V2e) with the tidy taken away, the line still holds only waiting requests younger than 24 hours, with an invite and a login younger than 24 hours; the peek counts exactly those and the pickup hands over exactly those, oldest first';
+end $$;
+rollback;
+
+-- (V2f) What the pickup looks at AGAIN once it holds the person's lock. Between choosing a
+-- request and taking it, a cancel or a tidy on another connection can end that request. Here
+-- the line is replaced by one that lists every request, as a read from before that moment
+-- would (and the tidy by one that does nothing, so a stray login stays where it is). A request
+-- that has ended is not set running and its login is not handed over; a waiting request whose
+-- login is gone is not set running.
+begin;
+create or replace function public.logbook_import_tidy() returns jsonb
+    language sql set search_path = ''
+as $f$ select '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 0}'::jsonb $f$;
+create or replace function public.logbook_import_line()
+    returns table (job_id uuid, user_id uuid, created_at timestamptz)
+    language sql stable set search_path = ''
+as $f$ select j.id, j.user_id, j.created_at from public.logbook_import_jobs j $f$;
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_ended uuid; v_no_login uuid; v jsonb; v_before jsonb;
+begin
+    perform public._t_switch_on();
+    v_ended := public._t_job(a, 'canceled', '2 hours', 'canceled_by_user', p_login => true);
+    v_before := public._t_state();
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2f) the pickup handed over the login of a request that had ended: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V2f) the pickup changed a request that had ended, or its login';
+
+    delete from public.logbook_import_jobs where id = v_ended;
+    v_no_login := public._t_job(b, 'queued', '1 hour', p_login => false);
+    v_before := public._t_state();
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V2f) the pickup handed over a request whose login was gone: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V2f) the pickup set a request running without a login to hand over';
+    raise notice 'PASS: (V2f) under the person''s lock the pickup looks again: a request that has ended since it was chosen is not set running and its login is not handed over, and a waiting request whose login is gone stays waiting';
+end $$;
+rollback;
+
+-- (V3) The stage of a running request, which is also its sign of life. Each of the three stages
+-- is accepted, in any order; sending the current stage again refreshes the sign of life and
+-- changes nothing else. A stage outside the three raises. For a request that is not running
+-- (missing, waiting or ended) the answer is `gone` and nothing changes.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    v_job uuid; v_waiting uuid; v_ended uuid[]; v_id uuid;
+    v jsonb; v_before jsonb; v_other jsonb; v_stage text; v_got text;
+    r public.logbook_import_jobs;
+begin
+    perform public._t_switch_on();
+    v_job     := public._t_job(a, 'running', '1 hour', p_beat_ago => '9 minutes');
+    v_waiting := public._t_job(b, 'queued', '10 minutes');
+    select to_jsonb(j) into v_other from public.logbook_import_jobs j where j.id = v_waiting;
+    -- Not for a person, not even for the person whose request it is. ((V0) has every caller.)
+    v_before := public._t_state();
+    assert public._t_try(a, public._t_sql_stage(v_job, 'reading')) = '42501: not the import service',
+        'FAIL: (V3) a person set a stage: ' || public._t_try(a, public._t_sql_stage(v_job, 'reading'));
+    assert public._t_state() = v_before, 'FAIL: (V3) a refused stage changed something';
+
+    -- Each stage in turn; then the current one again; then back to an earlier one.
+    foreach v_stage in array array['signing_in', 'reading', 'saving', 'saving', 'reading'] loop
+        update public.logbook_import_jobs set heartbeat_at = now() - interval '9 minutes' where id = v_job;
+        v := public._t_stage(svc, v_job, v_stage);
+        assert v = '{"result": "ok"}'::jsonb, format('FAIL: (V3) the stage %s on a running request: %s', v_stage, v);
+        select * into r from public.logbook_import_jobs where id = v_job;
+        assert r.status = 'running' and r.stage = v_stage and r.heartbeat_at = now(),
+            format('FAIL: (V3) after the stage %s the request is not running at that stage with a sign of life now: %s', v_stage, to_jsonb(r));
+        assert r.created_at = now() - interval '1 hour' and r.claimed_at = now() - interval '1 hour'
+           and r.finished_at is null and r.code is null and r.counts is null and r.removed_at is null and not r.seen,
+            format('FAIL: (V3) the stage %s changed more than the stage and the sign of life: %s', v_stage, to_jsonb(r));
+    end loop;
+    assert public._t_state() - 'jobs' = v_before - 'jobs'
+       and (select to_jsonb(j) from public.logbook_import_jobs j where j.id = v_waiting) = v_other,
+        'FAIL: (V3) a stage for one request changed another request, a sealed login or the config row';
+
+    -- The sign of life is what the tidy goes by. Silent for 11 minutes and not yet failed: a
+    -- stage that arrives before any tidy still counts, and the tidy then leaves the request.
+    update public.logbook_import_jobs set heartbeat_at = now() - interval '11 minutes' where id = v_job;
+    assert public._t_stage(svc, v_job, 'saving') = '{"result": "ok"}'::jsonb, 'FAIL: (V3) a late sign of life was not accepted';
+    v := public.logbook_import_tidy();
+    assert v -> 'silent' = '0'::jsonb
+       and (select status = 'running' from public.logbook_import_jobs where id = v_job)
+       and (select not line_stopped from public.logbook_import_config),
+        'FAIL: (V3) a request that just gave a sign of life was failed as silent';
+
+    -- The switch and the stop mark are about what is picked up next. The request that is
+    -- already running goes on reporting.
+    update public.logbook_import_config set enabled = false, line_stopped = true, stop_reason = 'test';
+    update public.logbook_import_jobs set heartbeat_at = now() - interval '9 minutes' where id = v_job;
+    v := public._t_stage(svc, v_job, 'reading');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select stage = 'reading' and heartbeat_at = now() from public.logbook_import_jobs where id = v_job),
+        'FAIL: (V3) with the switch off and the line stopped, a running request could not report its stage: ' || v::text;
+    assert (select not enabled and line_stopped and stop_reason = 'test' from public.logbook_import_config),
+        'FAIL: (V3) a stage changed the switch or the stop mark';
+    update public.logbook_import_config set enabled = true, line_stopped = false, stop_reason = null;
+
+    -- A stage outside the three raises, for a running request and for any other, and changes nothing.
+    update public.logbook_import_jobs set heartbeat_at = now() - interval '9 minutes' where id = v_job;
+    v_before := public._t_state();
+    foreach v_stage in array array['done', 'Reading', '', ' reading', 'succeeded', 'queued'] loop
+        foreach v_id in array array[v_job, v_waiting, gen_random_uuid()] loop
+            v_got := public._t_try(svc, public._t_sql_stage(v_id, v_stage));
+            assert v_got = '22023: unknown stage', format('FAIL: (V3) the stage "%s" did not raise: %s', v_stage, v_got);
+        end loop;
+    end loop;
+    v_got := public._t_try(svc, format('select public.logbook_import_stage(%L, null)', v_job));
+    assert v_got = '22023: unknown stage', 'FAIL: (V3) a stage of null did not raise: ' || v_got;
+    assert public._t_state() = v_before, 'FAIL: (V3) a refused stage changed something';
+
+    -- gone: no such request, no id, a waiting request, and each ending.
+    v_ended := array[
+        public._t_job(c, 'succeeded', '5 hours', p_counts => '{"added": 1, "skipped": 0, "waiting": 0, "invalid": 0}'),
+        public._t_job(c, 'failed', '4 hours', 'login_rejected'),
+        public._t_job(c, 'failed', '3 hours', 'service_error'),
+        public._t_job(c, 'canceled', '2 hours', 'canceled_by_user'),
+        public._t_job(c, 'expired', '30 hours', p_finished_ago => '6 hours')
+    ];
+    v_before := public._t_state();
+    foreach v_id in array v_ended || array[v_waiting, gen_random_uuid()] loop
+        v := public._t_stage(svc, v_id, 'reading');
+        assert v = '{"result": "gone"}'::jsonb,
+            format('FAIL: (V3) a stage for a request that is not running (%s) answered: %s',
+                   coalesce((select status from public.logbook_import_jobs where id = v_id), 'no such request'), v);
+    end loop;
+    v := public._t_as(svc, $q$select public.logbook_import_stage(null, 'reading')$q$);
+    assert v = '{"result": "gone"}'::jsonb, 'FAIL: (V3) a stage with no request id answered: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V3) a stage that answered gone changed something';
+    raise notice 'PASS: (V3) each of the three stages is accepted on a running request in any order and is its sign of life, whatever the switch and the stop mark; another stage raises; a request that is not running answers gone and nothing changes';
+    perform public._t_end('V3');
+end $$;
+
+-- (V4) Failing a running request. login_rejected ends it and leaves the line open; login_unclear
+-- and service_error end it and stop the line with that reason. Any other code raises. For a
+-- request that is not running the answer is `gone`, nothing changes and the line is not stopped.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person();   e uuid := public._t_person();
+    v_job uuid; v_waiting uuid; v_ended uuid[]; v_id uuid;
+    v jsonb; v_before jsonb; v_code text; v_got text;
+    r public.logbook_import_jobs;
+begin
+    perform public._t_switch_on();
+    v_job     := public._t_job(a, 'running', '1 hour', p_beat_ago => '2 minutes');
+    update public.logbook_import_jobs set stage = 'reading' where id = v_job;
+    v_waiting := public._t_job(b, 'queued', '10 minutes');
+    -- Not for a person, not even for the person whose request it is. ((V0) has every caller.)
+    v_before := public._t_state();
+    assert public._t_try(a, public._t_sql_fail(v_job, 'login_rejected')) = '42501: not the import service',
+        'FAIL: (V4) a person failed a request: ' || public._t_try(a, public._t_sql_fail(v_job, 'login_rejected'));
+    assert public._t_state() = v_before, 'FAIL: (V4) a refused fail changed something';
+
+    -- A code outside the three raises and changes nothing: not for a running request, not for
+    -- any other. (The codes the tidy and the cancel write are theirs alone.)
+    foreach v_code in array array['canceled_by_user', 'canceled_by_service', 'silent_job', 'expired', 'test',
+                                  'LOGIN_REJECTED', ' service_error', ''] loop
+        foreach v_id in array array[v_job, v_waiting, gen_random_uuid()] loop
+            v_got := public._t_try(svc, public._t_sql_fail(v_id, v_code));
+            assert v_got = '22023: unknown failure code', format('FAIL: (V4) the code "%s" did not raise: %s', v_code, v_got);
+        end loop;
+    end loop;
+    v_got := public._t_try(svc, format('select public.logbook_import_fail(%L, null)', v_job));
+    assert v_got = '22023: unknown failure code', 'FAIL: (V4) a code of null did not raise: ' || v_got;
+    assert public._t_state() = v_before, 'FAIL: (V4) a fail with an unknown code changed something';
+
+    -- login_rejected: the request ends, the line stays open.
+    v := public._t_fail(svc, v_job, 'login_rejected');
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (V4) a fail with login_rejected on a running request: ' || v::text;
+    select * into r from public.logbook_import_jobs where id = v_job;
+    assert r.status = 'failed' and r.stage is null and r.code = 'login_rejected' and r.finished_at = now() and not r.seen,
+        'FAIL: (V4) after login_rejected the request is not failed with that code, ended now, without a stage and unseen: ' || to_jsonb(r)::text;
+    assert r.created_at = now() - interval '1 hour' and r.claimed_at = now() - interval '1 hour'
+       and r.heartbeat_at = now() - interval '2 minutes' and r.counts is null and r.removed_at is null,
+        'FAIL: (V4) the fail changed more of the request than its ending: ' || to_jsonb(r)::text;
+    assert (select enabled and not line_stopped and stop_reason is null from public.logbook_import_config),
+        'FAIL: (V4) a rejected login stopped the line or touched the switch';
+    assert (select status = 'queued' from public.logbook_import_jobs where id = v_waiting)
+       and (select count(*) from public.logbook_import_secrets where job_id = v_waiting) = 1,
+        'FAIL: (V4) failing one request touched another, or its sealed login';
+
+    -- Failing it a second time, even with a code that would stop the line: gone, nothing changes.
+    v_before := public._t_state();
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "gone"}'::jsonb, 'FAIL: (V4) a second fail for the same request: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V4) a second fail changed the request or stopped the line';
+
+    -- login_unclear: the request ends and the line stops with that reason.
+    v_job := public._t_job(c, 'running', '30 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'login_unclear');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and stage is null and code = 'login_unclear' and finished_at = now() and not seen
+            from public.logbook_import_jobs where id = v_job),
+        'FAIL: (V4) a fail with login_unclear: ' || v::text;
+    assert (select enabled and line_stopped and stop_reason = 'login_unclear' from public.logbook_import_config),
+        'FAIL: (V4) login_unclear did not stop the line with that reason, or touched the switch';
+
+    -- service_error: the same, and the newer reason replaces the older one.
+    v_job := public._t_job(d, 'running', '20 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and stage is null and code = 'service_error' and finished_at = now() and not seen
+            from public.logbook_import_jobs where id = v_job),
+        'FAIL: (V4) a fail with service_error: ' || v::text;
+    assert (select enabled and line_stopped and stop_reason = 'service_error' from public.logbook_import_config),
+        'FAIL: (V4) service_error did not stop the line with that reason, or touched the switch';
+
+    -- A rejected login while the line is already stopped for something else leaves that mark alone.
+    update public.logbook_import_config set stop_reason = 'test';
+    v_job := public._t_job(e, 'running', '15 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'login_rejected');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and code = 'login_rejected' from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'test' from public.logbook_import_config),
+        'FAIL: (V4) a rejected login changed a stop mark that was already there';
+
+    -- gone: no such request, no id, a waiting request, and each ending. With the line open
+    -- again, a `gone` leaves it open, service_error or not.
+    update public.logbook_import_config set line_stopped = false, stop_reason = null;
+    v_ended := array[
+        public._t_job(e, 'succeeded', '5 hours', p_counts => '{"added": 1, "skipped": 0, "waiting": 0, "invalid": 0}'),
+        public._t_job(e, 'canceled', '2 hours', 'canceled_by_user'),
+        public._t_job(e, 'expired', '30 hours', p_finished_ago => '6 hours'),
+        v_job
+    ];
+    v_before := public._t_state();
+    foreach v_code in array array['service_error', 'login_unclear', 'login_rejected'] loop
+        foreach v_id in array v_ended || array[v_waiting, gen_random_uuid()] loop
+            v := public._t_fail(svc, v_id, v_code);
+            assert v = '{"result": "gone"}'::jsonb,
+                format('FAIL: (V4) a fail with %s for a request that is not running (%s) answered: %s', v_code,
+                       coalesce((select status from public.logbook_import_jobs where id = v_id), 'no such request'), v);
+        end loop;
+        v := public._t_as(svc, format('select public.logbook_import_fail(null, %L)', v_code));
+        assert v = '{"result": "gone"}'::jsonb, 'FAIL: (V4) a fail with no request id answered: ' || v::text;
+    end loop;
+    assert public._t_state() = v_before,
+        'FAIL: (V4) a fail that answered gone changed a request, deleted a login or stopped the line';
+    assert (select status = 'queued' from public.logbook_import_jobs where id = v_waiting)
+       and (select count(*) from public.logbook_import_secrets where job_id = v_waiting) = 1,
+        'FAIL: (V4) a waiting request was failed, or lost its sealed login';
+
+    -- A request whose account was deleted while it ran: its row went with the account, so the
+    -- fail and the stage answer gone, and the line stays open.
+    v_job := public._t_job(d, 'running', '10 minutes', p_beat_ago => '1 minute');
+    delete from auth.users where id = d;
+    assert not exists (select 1 from public.logbook_import_jobs where id = v_job), 'FAIL: (V4) setup: the request should have gone with its account';
+    assert public._t_fail(svc, v_job, 'service_error') = '{"result": "gone"}'::jsonb
+       and public._t_stage(svc, v_job, 'saving') = '{"result": "gone"}'::jsonb,
+        'FAIL: (V4) a fail or a stage for a request whose account was deleted did not answer gone';
+    assert (select enabled and not line_stopped and stop_reason is null from public.logbook_import_config),
+        'FAIL: (V4) a fail for a request whose account was deleted stopped the line';
+
+    -- The switch plays no part: with the import switched off, a running request can still be failed.
+    update public.logbook_import_config set enabled = false;
+    v_job := public._t_job(a, 'running', '10 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_job)
+       and (select not enabled and line_stopped and stop_reason = 'service_error' from public.logbook_import_config),
+        'FAIL: (V4) with the import switched off, a running request could not be failed: ' || v::text;
+    raise notice 'PASS: (V4) login_rejected ends a running request and leaves the line open; login_unclear and service_error end it and stop the line with that reason; another code raises; a request that is not running, or went with its account, answers gone and the line stays as it was; the switch plays no part';
+    perform public._t_end('V4');
+end $$;
+
+-- (V5) Stopping the line and opening it again. A stop takes one of seven reasons and nothing
+-- else; the newest reason is the one shown. While the line is stopped a pickup hands nothing
+-- over; after the restart it does. Neither touches the master switch, a request or a login.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_job uuid; v_reason text; v_got text; v jsonb; v_before jsonb; v_rows jsonb;
+begin
+    perform public._t_switch_on();
+    v_job := public._t_job(a, 'queued', '1 hour');
+    v_rows := public._t_state() - 'config';
+    -- Not for a person. ((V0) has every caller.)
+    v_before := public._t_state();
+    assert public._t_try(a, public._t_sql_stop('test')) = '42501: not the import service'
+       and public._t_try(a, public._t_sql_resume()) = '42501: not the import service',
+        'FAIL: (V5) a person stopped or restarted the line: ' || public._t_try(a, public._t_sql_stop('test'))
+        || ' / ' || public._t_try(a, public._t_sql_resume());
+    assert public._t_state() = v_before, 'FAIL: (V5) a refused stop or restart changed something';
+
+    -- Each of the seven reasons is accepted, on an open line and over the reason before it.
+    foreach v_reason in array array['login_unclear', 'service_error', 'silent_job', 'service_not_ready',
+                                    'login_left_behind', 'source_changed', 'test'] loop
+        v_got := public._t_try(svc, public._t_sql_stop(v_reason));
+        assert v_got = 'answered: true', format('FAIL: (V5) a stop with the reason %s: %s', v_reason, v_got);
+        assert (select line_stopped and stop_reason = v_reason and enabled from public.logbook_import_config),
+            format('FAIL: (V5) after a stop with the reason %s the line is not stopped with it, or the switch was touched', v_reason);
+        v := public._t_claim(svc);
+        assert v = '[]'::jsonb, format('FAIL: (V5) with the line stopped (%s) a pickup handed over: %s', v_reason, v);
+    end loop;
+    assert public._t_state() - 'config' = v_rows, 'FAIL: (V5) a stop changed a request or a sealed login';
+
+    -- The same reason again: nothing changes.
+    v_before := public._t_state();
+    v_got := public._t_try(svc, public._t_sql_stop('test'));
+    assert v_got = 'answered: true', 'FAIL: (V5) the same stop a second time: ' || v_got;
+    assert public._t_state() = v_before, 'FAIL: (V5) the same stop a second time changed something';
+
+    -- Any other reason raises, and the line stays as it was. (login_rejected is a way for a
+    -- request to end, never a reason to stop the line.)
+    foreach v_reason in array array['login_rejected', 'canceled_by_service', 'canceled_by_user', 'expired',
+                                    'sweep_stale', 'Test', ' test', 'because', ''] loop
+        v_got := public._t_try(svc, public._t_sql_stop(v_reason));
+        assert v_got = '22023: unknown stop reason', format('FAIL: (V5) a stop with the reason "%s" did not raise: %s', v_reason, v_got);
+    end loop;
+    v_got := public._t_try(svc, 'select to_jsonb(public.logbook_import_stop_line(null) is not null)');
+    assert v_got = '22023: unknown stop reason', 'FAIL: (V5) a stop with no reason did not raise: ' || v_got;
+    assert public._t_state() = v_before, 'FAIL: (V5) a refused stop changed something';
+
+    -- The restart clears the mark and its reason, and the waiting request is picked up.
+    v_got := public._t_try(svc, public._t_sql_resume());
+    assert v_got = 'answered: true', 'FAIL: (V5) the restart: ' || v_got;
+    assert (select not line_stopped and stop_reason is null and enabled from public.logbook_import_config),
+        'FAIL: (V5) after the restart the line is not open with no reason, or the switch was touched';
+    assert public._t_state() - 'config' = v_rows, 'FAIL: (V5) the restart changed a request or a sealed login';
+    -- A restart of an open line changes nothing.
+    v_before := public._t_state();
+    v_got := public._t_try(svc, public._t_sql_resume());
+    assert v_got = 'answered: true' and public._t_state() = v_before, 'FAIL: (V5) a restart of an open line: ' || v_got;
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,job_id}')::uuid = v_job,
+        'FAIL: (V5) after the restart the waiting request was not handed over: ' || v::text;
+
+    -- With the import switched off both still work, and neither switches it on.
+    update public.logbook_import_config set enabled = false;
+    v_got := public._t_try(svc, public._t_sql_stop('source_changed'));
+    assert v_got = 'answered: true'
+       and (select not enabled and line_stopped and stop_reason = 'source_changed' from public.logbook_import_config),
+        'FAIL: (V5) a stop while the import is switched off: ' || v_got;
+    v_got := public._t_try(svc, public._t_sql_resume());
+    assert v_got = 'answered: true'
+       and (select not enabled and not line_stopped and stop_reason is null from public.logbook_import_config),
+        'FAIL: (V5) a restart while the import is switched off: ' || v_got;
+    raise notice 'PASS: (V5) a stop takes each of the seven reasons and no other, and the newest reason shows; a stopped line hands nothing over; the restart clears the mark and the next pickup works; neither touches the switch, a request or a login';
+    perform public._t_end('V5');
+end $$;
+
+-- (V6) THE EMERGENCY STOP. Every sealed login is deleted, every waiting request is canceled
+-- with the code canceled_by_service, and the master switch is turned off. A running request is
+-- untouched and can still report and be failed. A second call changes nothing. Nothing in the
+-- import service's reach switches the import on again.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person();   e uuid := public._t_person();
+    v_first uuid; v_second uuid; v_no_login uuid; v_running uuid; v_ended uuid;
+    v jsonb; v_before jsonb; v_untouched jsonb; v_config jsonb; v_got text; v_id uuid;
+    r public.logbook_import_jobs;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set line_stopped = true, stop_reason = 'test';
+    v_first    := public._t_job(a, 'queued', '2 hours');
+    v_second   := public._t_job(b, 'queued', '1 hour');
+    v_no_login := public._t_job(c, 'queued', '30 minutes', p_login => false);
+    v_running  := public._t_job(d, 'running', '10 minutes', p_beat_ago => '1 minute');
+    -- An ended request with a login still beside it (made by hand: no function leaves one).
+    -- "Every sealed login" means this one too.
+    v_ended    := public._t_job(e, 'failed', '3 hours', 'login_rejected', p_login => true);
+    select jsonb_agg(to_jsonb(j) order by j.id) into v_untouched
+    from public.logbook_import_jobs j where j.id in (v_running, v_ended);
+    select to_jsonb(cfg) - 'enabled' into v_config from public.logbook_import_config cfg;
+
+    -- Not for a person. ((V0) has every caller.)
+    v_before := public._t_state();
+    v_got := public._t_try(a, public._t_sql_estop());
+    assert v_got = '42501: not the import service', 'FAIL: (V6) a person ran the emergency stop: ' || v_got;
+    assert public._t_state() = v_before, 'FAIL: (V6) a refused emergency stop changed something';
+
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 3, "canceled": 3}'::jsonb, 'FAIL: (V6) the emergency stop answered: ' || v::text;
+    assert (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (V6) a sealed login is left after the emergency stop';
+    foreach v_id in array array[v_first, v_second, v_no_login] loop
+        select * into r from public.logbook_import_jobs where id = v_id;
+        assert r.status = 'canceled' and r.code = 'canceled_by_service' and r.finished_at = now() and not r.seen
+           and r.stage is null and r.claimed_at is null and r.heartbeat_at is null and r.counts is null,
+            'FAIL: (V6) a waiting request is not canceled by the service, ended now and unseen: ' || to_jsonb(r)::text;
+    end loop;
+    assert (select jsonb_agg(to_jsonb(j) order by j.id) from public.logbook_import_jobs j where j.id in (v_running, v_ended))
+           = v_untouched,
+        'FAIL: (V6) the emergency stop changed a running request or one that had ended';
+    assert (select not enabled from public.logbook_import_config), 'FAIL: (V6) the master switch is still on';
+    assert (select to_jsonb(cfg) - 'enabled' from public.logbook_import_config cfg) = v_config,
+        'FAIL: (V6) the emergency stop changed more of the config row than the master switch';
+
+    -- A second call changes nothing more.
+    v_before := public._t_state();
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 0, "canceled": 0}'::jsonb, 'FAIL: (V6) a second emergency stop answered: ' || v::text;
+    assert public._t_state() = v_before, 'FAIL: (V6) a second emergency stop changed something';
+
+    -- The people: a canceled request they did not cancel is shown to them as not yet seen, the
+    -- import reads as off, and a new request is refused.
+    v := public._t_overview(a);
+    assert v ->> 'available' = 'false' and v -> 'open_job' = 'null'::jsonb
+       and v #>> '{unseen,status}' = 'canceled' and v #>> '{unseen,code}' = 'canceled_by_service',
+        'FAIL: (V6) after the emergency stop the person''s overview: ' || v::text;
+    v := public._t_request(a, gen_random_uuid());
+    assert v = '{"result": "switched_off"}'::jsonb, 'FAIL: (V6) a request after the emergency stop: ' || v::text;
+    assert (select count(*) from public.logbook_import_secrets) = 0, 'FAIL: (V6) a sealed login came in after the emergency stop';
+
+    -- The import service: nothing to pick up, and the peek says why.
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb, 'FAIL: (V6) a pickup after the emergency stop handed over: ' || v::text;
+    v := public._t_peek(svc);
+    assert v = jsonb_build_object('enabled', false, 'line_stopped', true, 'stop_reason', 'test',
+                                  'waiting', 0, 'running_job', v_running, 'key_id', 'key-1'),
+        'FAIL: (V6) the peek after the emergency stop: ' || v::text;
+    -- Opening the line again does not switch the import on: only the owner does that.
+    v := public._t_resume(svc);
+    assert (select not enabled and not line_stopped from public.logbook_import_config),
+        'FAIL: (V6) restarting the line switched the import on again, or did not open the line';
+
+    -- The request that was running goes on: it reports a stage, and it can be failed.
+    v := public._t_stage(svc, v_running, 'reading');
+    assert v = '{"result": "ok"}'::jsonb and (select stage = 'reading' from public.logbook_import_jobs where id = v_running),
+        'FAIL: (V6) after the emergency stop the running request could not report its stage: ' || v::text;
+    v := public._t_fail(svc, v_running, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_running)
+       and (select not enabled and line_stopped and stop_reason = 'service_error' from public.logbook_import_config),
+        'FAIL: (V6) after the emergency stop the running request could not be failed: ' || v::text;
+    raise notice 'PASS: (V6) the emergency stop deletes every sealed login, cancels every waiting request with canceled_by_service and switches the import off; a running request is untouched and can still report and be failed; a second call changes nothing; nothing the import service can call switches the import on again';
+    perform public._t_end('V6');
+end $$;
+
+-- (V6b) The emergency stop with the import already switched off: what waits is still canceled
+-- and every login still deleted. And with nothing at all to do it answers two zeros.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_job uuid; v jsonb; v_before jsonb;
+begin
+    v_before := public._t_state();
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 0, "canceled": 0}'::jsonb and public._t_state() = v_before,
+        'FAIL: (V6b) an emergency stop with nothing to do: ' || v::text;
+
+    update public.logbook_import_config set key_id = 'key-1';   -- the switch stays off
+    v_job := public._t_job(a, 'queued', '1 hour');
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 1, "canceled": 1}'::jsonb, 'FAIL: (V6b) the emergency stop with the switch already off: ' || v::text;
+    assert (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where id = v_job)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (V6b) with the switch already off, the waiting request was not canceled or its login not deleted';
+    raise notice 'PASS: (V6b) with the import already switched off the emergency stop still cancels what waits and deletes every login; with nothing to do it answers two zeros and changes nothing';
+    perform public._t_end('V6b');
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (W) The sweep
+-- What the scheduler runs every 5 minutes: the tidy, and the stamp that says the sweep is
+-- alive. It is called here as the scheduler calls it, as the owner of the tables.
+
+-- (W1) One sweep over a database with everything in it. A request made 25 hours ago expires and
+-- its login is deleted; one made 23 hours ago is untouched. A running request silent for 11
+-- minutes fails with service_error and the line stops; one silent for 9 minutes is untouched.
+-- A waiting request whose invite is gone is canceled. The stamp is now, so the import reads as
+-- on again. The answer is the tidy's.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person();   e uuid := public._t_person(false);
+    v_old uuid; v_young uuid; v_silent uuid; v_quiet uuid; v_uninvited uuid;
+    v jsonb; v_before jsonb; v_untouched jsonb;
+begin
+    -- With no request at all and the import never switched on, the sweep still stamps: the
+    -- stamp says the scheduler is alive, whatever there is to do.
+    v := public.logbook_import_sweep();
+    assert v = '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 0}'::jsonb
+       and (select last_sweep_at = now() and not enabled from public.logbook_import_config),
+        'FAIL: (W1) a sweep over an empty database did not stamp its time, or did more: ' || v::text;
+
+    perform public._t_switch_on();
+    update public.logbook_import_config set last_sweep_at = now() - interval '1 hour';
+    v_old       := public._t_job(a, 'queued', '25 hours');
+    v_young     := public._t_job(b, 'queued', '23 hours');
+    v_silent    := public._t_job(c, 'running', '1 hour', p_beat_ago => '11 minutes');
+    v_quiet     := public._t_job(d, 'running', '1 hour', p_beat_ago => '9 minutes');
+    v_uninvited := public._t_job(e, 'queued', '1 hour');
+    select jsonb_agg(to_jsonb(j) order by j.id) into v_untouched
+    from public.logbook_import_jobs j where j.id in (v_young, v_quiet);
+    assert not public.logbook_import_is_on(), 'FAIL: (W1) setup: with the sweep an hour stale the import should read as off';
+    update public.logbook_import_config set stale_ping_at = null;
+
+    v := public.logbook_import_sweep();
+    assert v = '{"expired": 1, "canceled": 1, "logins_deleted": 2, "silent": 1}'::jsonb,
+        'FAIL: (W1) the sweep answered: ' || v::text;
+    assert (select status = 'expired' and finished_at = now() from public.logbook_import_jobs where id = v_old)
+       and (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where id = v_uninvited)
+       and (select status = 'failed' and code = 'service_error' and stage is null and finished_at = now()
+            from public.logbook_import_jobs where id = v_silent),
+        'FAIL: (W1) the sweep did not expire the 25-hour-old request, cancel the one without an invite and fail the silent one';
+    assert (select array_agg(s.job_id) from public.logbook_import_secrets s) = array[v_young],
+        'FAIL: (W1) after the sweep the sealed logins are not exactly the one of the 23-hour-old request';
+    assert (select jsonb_agg(to_jsonb(j) order by j.id) from public.logbook_import_jobs j where j.id in (v_young, v_quiet))
+           = v_untouched,
+        'FAIL: (W1) the sweep touched a request made 23 hours ago or one silent for 9 minutes';
+    assert (select line_stopped and stop_reason = 'silent_job' and enabled from public.logbook_import_config),
+        'FAIL: (W1) the sweep failed a silent request without stopping the line, or touched the switch';
+    assert (select last_sweep_at = now() from public.logbook_import_config),
+        'FAIL: (W1) the sweep did not stamp its time';
+    v := public._t_overview(b);
+    assert v ->> 'available' = 'true', 'FAIL: (W1) after a sweep the import does not read as on: ' || v::text;
+
+    -- A second sweep finds nothing to do. It still stamps.
+    update public.logbook_import_config set last_sweep_at = now() - interval '20 minutes';
+    v_before := public._t_state();
+    v := public.logbook_import_sweep();
+    assert v = '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 0}'::jsonb,
+        'FAIL: (W1) a second sweep answered: ' || v::text;
+    assert (select last_sweep_at = now() from public.logbook_import_config), 'FAIL: (W1) a sweep with nothing to do did not stamp its time';
+    update public.logbook_import_config set last_sweep_at = now() - interval '20 minutes';
+    assert public._t_state() = v_before, 'FAIL: (W1) a sweep with nothing to do changed more than its stamp';
+    raise notice 'PASS: (W1) one sweep expires a 25-hour-old request and deletes its login, leaves a 23-hour-old one, fails a request silent for 11 minutes and stops the line, leaves one silent for 9, cancels a request whose invite is gone, and stamps its time, so the import reads as on again';
+    perform public._t_end('W1');
+end $$;
+
+-- (W2) A pickup whose answer never arrived. The request is running, at signing_in, and nothing
+-- follows. 9 minutes after the pickup a sweep leaves it; at 10 minutes the sweep fails it with
+-- service_error and stops the line. The login was deleted at the pickup, so nothing of it is
+-- left to delete.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_job uuid; v jsonb;
+begin
+    perform public._t_switch_on();
+    v_job := public._t_job(a, 'queued', '1 hour');
+    v := public._t_claim(svc);
+    assert (v #>> '{0,job_id}')::uuid = v_job and (select count(*) from public.logbook_import_secrets) = 0, 'FAIL: (W2) setup: ' || v::text;
+
+    update public.logbook_import_jobs set claimed_at = now() - interval '9 minutes', heartbeat_at = now() - interval '9 minutes'
+    where id = v_job;
+    v := public.logbook_import_sweep();
+    assert v -> 'silent' = '0'::jsonb and (select status = 'running' and stage = 'signing_in' from public.logbook_import_jobs where id = v_job),
+        'FAIL: (W2) 9 minutes after the pickup the sweep did not leave the request running: ' || v::text;
+
+    update public.logbook_import_jobs set claimed_at = now() - interval '10 minutes', heartbeat_at = now() - interval '10 minutes'
+    where id = v_job;
+    v := public.logbook_import_sweep();
+    assert v = '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 1}'::jsonb, 'FAIL: (W2) the sweep 10 minutes after the pickup: ' || v::text;
+    assert (select status = 'failed' and code = 'service_error' and stage is null and not seen from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config),
+        'FAIL: (W2) 10 minutes after a pickup that was never followed up, the request is not failed with service_error and the line stopped';
+    raise notice 'PASS: (W2) a request picked up and never heard of again is left at 9 minutes and failed with service_error at 10, and the line stops';
+    perform public._t_end('W2');
+end $$;
+
+-- (W3) The sweep stamps only when its tidy went through. Here the tidy is replaced by one that
+-- raises (inside a transaction that is rolled back): the sweep raises too, and the stamp is as
+-- it was, so a sweep that cannot do its work goes stale and the import closes.
+begin;
+create or replace function public.logbook_import_tidy() returns jsonb
+    language plpgsql set search_path = ''
+as $f$ begin raise exception 'the tidy failed' using errcode = 'P0001'; end $f$;
+do $$
+declare v_msg text;
+begin
+    update public.logbook_import_config set enabled = true, last_sweep_at = now() - interval '1 hour';
+    begin
+        perform public.logbook_import_sweep();
+        raise exception 'FAIL: (W3) the sweep answered although its tidy failed';
+    exception when raise_exception then
+        get stacked diagnostics v_msg = message_text;
+        if v_msg like 'FAIL%' then raise; end if;
+        assert v_msg = 'the tidy failed', 'FAIL: (W3) the sweep raised something else: ' || v_msg;
+    end;
+    assert (select last_sweep_at = now() - interval '1 hour' from public.logbook_import_config),
+        'FAIL: (W3) a sweep whose tidy failed left its stamp behind';
+    raise notice 'PASS: (W3) a sweep whose tidy fails raises and leaves no stamp';
+end $$;
+rollback;
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- (O) The overview
 
 -- (O1) The whole answer, for a person with a history. Counts and lists are the caller's own.
@@ -2305,6 +3735,502 @@ begin
     perform public._t_end('G2');
 end $$;
 
+-- (G3) A new request: one post, the fixed sentence, to the address in the config row. Nothing
+-- else a person does posts anything: not a retry, not a refused request, not an overview, not
+-- the seen mark, not a cancel.
+do $$
+declare
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person(false);
+    v_job uuid := gen_random_uuid(); v jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    v := public._t_request(a, v_job);
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (G3) setup: ' || v::text;
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('new_request')),
+        'FAIL: (G3) a new request did not post exactly the one fixed sentence: ' || public._t_pings()::text;
+    assert (select array_agg(url) from net._test_calls) = array['https://example.test/owner-hook'],
+        'FAIL: (G3) the post did not go to the address in the config row';
+
+    v := public._t_request(a, v_job);                    -- the same request again
+    v := public._t_request(a, gen_random_uuid());        -- a second one while the first waits
+    assert v = '{"result": "open_request"}'::jsonb, 'FAIL: (G3) setup: ' || v::text;
+    v := public._t_request(c, gen_random_uuid());        -- not invited
+    v := public._t_request(b, gen_random_uuid(), 'another-key');
+    v := public._t_overview(a);
+    v := public._t_cancel(a, v_job);
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (G3) setup: ' || v::text;
+    perform public._t_seen(a, v_job);
+    assert jsonb_array_length(public._t_pings()) = 1,
+        'FAIL: (G3) a retry, a refused request, an overview, a cancel or the seen mark posted something: ' || public._t_pings()::text;
+
+    -- The next accepted request, by anyone: one more.
+    v := public._t_request(b, gen_random_uuid());
+    assert v = '{"result": "ok"}'::jsonb
+       and public._t_pings() = jsonb_build_array(public._t_ping_body('new_request'), public._t_ping_body('new_request')),
+        'FAIL: (G3) a second accepted request did not post exactly once more: ' || public._t_pings()::text;
+    assert public._t_pings()::text !~* '[0-9a-f]{8}-[0-9a-f]{4}' and position('Person' in public._t_pings()::text) = 0,
+        'FAIL: (G3) a post carries an id or a name: ' || public._t_pings()::text;
+    raise notice 'PASS: (G3) a new request posts one fixed sentence to the owner''s address; a retry, a refused request, an overview, a cancel and the seen mark post nothing';
+    perform public._t_end('G3');
+end $$;
+
+-- (G4) How a request ends, as the import service reports it. service_error: exactly one post,
+-- the failure's, though it stops the line as well. login_unclear: the same. login_rejected:
+-- none. Nothing for a pickup, a stage, a `gone`, or opening the line again.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    v_job uuid; v jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    v_job := public._t_job(a, 'queued', '1 hour');
+    delete from net._test_calls;
+
+    v := public._t_claim(svc);
+    assert (v #>> '{0,job_id}')::uuid = v_job, 'FAIL: (G4) setup: ' || v::text;
+    v := public._t_stage(svc, v_job, 'reading');
+    v := public._t_stage(svc, v_job, 'saving');
+    v := public._t_fail(svc, v_job, 'login_rejected');
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (G4) setup: ' || v::text;
+    assert public._t_pings() = '[]'::jsonb,
+        'FAIL: (G4) a pickup, a stage or a rejected login posted something: ' || public._t_pings()::text;
+
+    v_job := public._t_job(b, 'running', '10 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'login_unclear');
+    assert v = '{"result": "ok"}'::jsonb and (select line_stopped from public.logbook_import_config), 'FAIL: (G4) setup: ' || v::text;
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('login_unclear')),
+        'FAIL: (G4) login_unclear did not post exactly one sentence, the failure''s: ' || public._t_pings()::text;
+
+    delete from net._test_calls;
+    v := public._t_resume(svc);
+    v_job := public._t_job(c, 'running', '10 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb and (select line_stopped from public.logbook_import_config), 'FAIL: (G4) setup: ' || v::text;
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('service_error')),
+        'FAIL: (G4) service_error did not post exactly one sentence, the failure''s, although it stops the line too: '
+        || public._t_pings()::text;
+
+    -- The same failure reported again answers gone and posts nothing; neither does a peek, nor
+    -- a row that is written again without its status changing.
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "gone"}'::jsonb, 'FAIL: (G4) setup: ' || v::text;
+    v := public._t_peek(svc);
+    update public.logbook_import_jobs set status = status, seen = true where id = v_job;
+    assert jsonb_array_length(public._t_pings()) = 1,
+        'FAIL: (G4) a gone, a peek or a row written without a change of status posted something: ' || public._t_pings()::text;
+    assert public._t_pings()::text !~* '[0-9a-f]{8}-[0-9a-f]{4}' and position('Person' in public._t_pings()::text) = 0,
+        'FAIL: (G4) a post carries an id or a name: ' || public._t_pings()::text;
+    raise notice 'PASS: (G4) service_error and login_unclear each post exactly one sentence, the failure''s, though they stop the line too; a rejected login, a pickup, a stage, a gone and a restart post nothing';
+    perform public._t_end('G4');
+end $$;
+
+-- (G5) What the tidy does. An expiry posts one sentence per expired request. A running request
+-- that went silent posts one sentence of its own, not the service_error one beside it. A
+-- request canceled because its invite is gone posts nothing (the owner took the invite away).
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person(false);   e uuid := public._t_person();   f uuid := public._t_person();
+    v_job uuid; v jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    perform public._t_job(a, 'queued', '25 hours');
+    perform public._t_job(b, 'queued', '26 hours');
+    perform public._t_job(c, 'queued', '23 hours');
+    perform public._t_job(d, 'queued', '1 hour');
+    delete from net._test_calls;
+    v := public.logbook_import_tidy();
+    assert v = '{"expired": 2, "canceled": 1, "logins_deleted": 3, "silent": 0}'::jsonb, 'FAIL: (G5) setup: ' || v::text;
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('expired'), public._t_ping_body('expired')),
+        'FAIL: (G5) two expired requests and one canceled for its invite did not post exactly two expiry sentences: '
+        || public._t_pings()::text;
+
+    -- A silent request, found here by a person's overview.
+    delete from net._test_calls;
+    v_job := public._t_job(e, 'running', '1 hour', p_beat_ago => '11 minutes');
+    assert public._t_pings() = '[]'::jsonb, 'FAIL: (G5) a running request made by hand posted something';
+    v := public._t_overview(c);
+    assert (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config), 'FAIL: (G5) setup';
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('silent_job')),
+        'FAIL: (G5) a silent request did not post exactly one sentence, its own: ' || public._t_pings()::text;
+
+    -- The mark that told the two apart is gone again: a service_error reported by the import
+    -- service right after it, in the same transaction, gets the service_error sentence.
+    assert current_setting('logbook_import.silent_job', true) is distinct from 'on',
+        'FAIL: (G5) the tidy left its mark for a silent request behind';
+    delete from net._test_calls;
+    v_job := public._t_job(f, 'running', '10 minutes', p_beat_ago => '1 minute');
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('service_error')),
+        'FAIL: (G5) a service_error after a silent request was posted as something else: ' || public._t_pings()::text;
+    assert public._t_pings()::text !~* '[0-9a-f]{8}-[0-9a-f]{4}' and position('Person' in public._t_pings()::text) = 0,
+        'FAIL: (G5) a post carries an id or a name: ' || public._t_pings()::text;
+    raise notice 'PASS: (G5) the tidy posts one sentence per expired request and one of its own for a silent request; a request canceled because its invite is gone posts nothing';
+    perform public._t_end('G5');
+end $$;
+
+-- (G6) A stop by the import service that is not a request failing: one post, which names the
+-- reason. The same stop again changes nothing and posts nothing; another reason is news and
+-- posts once. Opening the line and the emergency stop post nothing.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_reason text; v jsonb; v_got text; v_expected jsonb := '[]'::jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    perform public._t_job(a, 'queued', '1 hour');
+    delete from net._test_calls;
+
+    foreach v_reason in array array['login_unclear', 'service_error', 'silent_job', 'service_not_ready',
+                                    'login_left_behind', 'source_changed', 'test'] loop
+        v := public._t_stop(svc, v_reason);
+        v_expected := v_expected || jsonb_build_array(public._t_ping_body('stopped_' || v_reason));
+        assert public._t_pings() = v_expected,
+            format('FAIL: (G6) a stop with the reason %s did not post exactly one sentence naming it: %s', v_reason, public._t_pings());
+        v := public._t_stop(svc, v_reason);            -- the same stop again
+        assert public._t_pings() = v_expected,
+            format('FAIL: (G6) the same stop (%s) a second time posted again: %s', v_reason, public._t_pings());
+    end loop;
+    assert public._t_ping_body('stopped_test') ->> 'content'
+           = 'Boardhang: the import service stopped the line of waiting logbook import requests (test).',
+        'FAIL: (G6) the sentence for a stop is not the one written down';
+
+    -- Stopped again for the same reason after the line was open in between: that is news.
+    v := public._t_resume(svc);
+    v := public._t_stop(svc, 'test');
+    v_expected := v_expected || jsonb_build_array(public._t_ping_body('stopped_test'));
+    assert public._t_pings() = v_expected, 'FAIL: (G6) a stop after a restart did not post: ' || public._t_pings()::text;
+
+    -- A refused stop, a restart and the emergency stop post nothing.
+    v_got := public._t_try(svc, public._t_sql_stop('because'));
+    v := public._t_resume(svc);
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 1, "canceled": 1}'::jsonb, 'FAIL: (G6) setup: ' || v::text;
+    assert public._t_pings() = v_expected,
+        'FAIL: (G6) a refused stop, a restart or the emergency stop posted something: ' || public._t_pings()::text;
+    assert public._t_pings()::text !~* '[0-9a-f]{8}-[0-9a-f]{4}' and position('Person' in public._t_pings()::text) = 0,
+        'FAIL: (G6) a post carries an id or a name: ' || public._t_pings()::text;
+    raise notice 'PASS: (G6) a stop by the import service posts one sentence naming its reason, once per stop; a restart, a refused stop and the emergency stop post nothing';
+    perform public._t_end('G6');
+end $$;
+
+-- (G7) With no address nothing is posted, and with a post that raises nothing is undone: the
+-- request is accepted, the failure recorded, the line stopped, the old request expired, the
+-- silent one failed, each exactly as with a working address.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person();
+    v_mode text; v_job uuid; v_running uuid; v_old uuid; v_silent uuid; v jsonb; n int;
+begin
+    foreach v_mode in array array['no address', 'a post that raises'] loop
+        delete from public.logbook_import_jobs;
+        perform public._t_switch_on();
+        update public.logbook_import_config
+           set line_stopped = false, stop_reason = null,
+               webhook_url = case when v_mode = 'no address' then '' else 'https://example.test/owner-hook' end;
+        v_running := public._t_job(b, 'running', '10 minutes', p_beat_ago => '1 minute');
+        v_old     := public._t_job(c, 'queued', '25 hours');
+        delete from net._test_calls;
+        if v_mode = 'a post that raises' then
+            alter schema net rename to _net_gone;      -- pg_net is not there at all
+        end if;
+
+        v_job := gen_random_uuid();
+        v := public._t_request(a, v_job);
+        assert v = '{"result": "ok"}'::jsonb and exists (select 1 from public.logbook_import_secrets where job_id = v_job),
+            format('FAIL: (G7) with %s the request was not accepted: %s', v_mode, v);
+        assert (select status = 'expired' from public.logbook_import_jobs where id = v_old),
+            format('FAIL: (G7) with %s the old request did not expire', v_mode);
+        v := public._t_fail(svc, v_running, 'service_error');
+        assert v = '{"result": "ok"}'::jsonb
+           and (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_running)
+           and (select line_stopped and stop_reason = 'service_error' from public.logbook_import_config),
+            format('FAIL: (G7) with %s the failure was not recorded or the line not stopped: %s', v_mode, v);
+        v := public._t_stop(svc, 'test');
+        assert (select line_stopped and stop_reason = 'test' from public.logbook_import_config),
+            format('FAIL: (G7) with %s the stop was not recorded', v_mode);
+        v_silent := public._t_job(d, 'running', '1 hour', p_beat_ago => '11 minutes');
+        v := public.logbook_import_sweep();
+        assert (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_silent)
+           and (select line_stopped and stop_reason = 'silent_job' and last_sweep_at = now() from public.logbook_import_config),
+            format('FAIL: (G7) with %s the sweep did not fail the silent request, stop the line and stamp its time', v_mode);
+
+        if v_mode = 'a post that raises' then
+            alter schema _net_gone rename to net;
+        end if;
+        select count(*) into n from net._test_calls;
+        assert n = 0, format('FAIL: (G7) with %s, %s post(s) were recorded', v_mode, n);
+    end loop;
+    raise notice 'PASS: (G7) with no address nothing is posted, and a post that raises undoes nothing: the request, the failure, the stop, the expiry and the silent failure all stand';
+    perform public._t_end('G7');
+end $$;
+
+-- (G8) The helper posts for the events it knows and for nothing else. A stop reason outside the
+-- seven makes no sentence, so nothing a caller could put together is ever sent.
+do $$
+declare v_event text; n int;
+begin
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+    foreach v_event in array array['stopped_', 'stopped_because', 'stopped_login_rejected', 'stopped_Test', 'stopped',
+                                   'stopped_test ', 'new_request ', 'New_request', 'succeeded', 'canceled',
+                                   'canceled_by_service', 'login_rejected', ''] loop
+        perform public.logbook_import_ping_owner(v_event);
+        select count(*) into n from net._test_calls;
+        assert n = 0, format('FAIL: (G8) the helper posted for "%s": %s', v_event, public._t_pings());
+    end loop;
+    foreach v_event in array array['sweep_stale', 'new_request', 'expired', 'login_unclear', 'service_error', 'silent_job',
+                                   'stopped_login_unclear', 'stopped_service_error', 'stopped_silent_job',
+                                   'stopped_service_not_ready', 'stopped_login_left_behind', 'stopped_source_changed',
+                                   'stopped_test'] loop
+        delete from net._test_calls;
+        perform public.logbook_import_ping_owner(v_event);
+        select count(*) into n from net._test_calls;
+        assert n = 1, format('FAIL: (G8) the helper did not post once for %s', v_event);
+        assert v_event = 'sweep_stale' or public._t_pings() = jsonb_build_array(public._t_ping_body(v_event)),
+            format('FAIL: (G8) the helper''s sentence for %s is not the one written down: %s', v_event, public._t_pings());
+        assert (select c.body - 'content' - 'text' - 'event' = '{}'::jsonb and c.body ->> 'content' = c.body ->> 'text'
+                       and c.body ->> 'content' like 'Boardhang: %' and c.body ->> 'event' = 'logbook_import_' || v_event
+                from net._test_calls c),
+            format('FAIL: (G8) the post for %s is not one sentence under content and text, with its event name: %s', v_event, public._t_pings());
+    end loop;
+    raise notice 'PASS: (G8) the helper posts one fixed sentence for each of its thirteen events and nothing for anything else';
+    perform public._t_end('G8');
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (B) The live nudge
+-- A person's screen hears that something about their request changed, and reads the overview
+-- again. The nudge says nothing else: an empty payload on a topic only that person may hear.
+
+-- (B1) Every new request row and every change of a request's status or stage sends ONE private
+-- broadcast, event import-changed, empty payload, on the topic logbook-import:<the person's
+-- id>. A change of anything else sends none. Whoever makes the change: the person, the import
+-- service, the tidy, the emergency stop, the owner by hand.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person();
+    d uuid := public._t_person(false);
+    v_topic_a text; v_topic_b text; v_topic_c text; v_topic_d text;
+    v_job uuid := gen_random_uuid(); v_job_b uuid := gen_random_uuid(); v_id uuid;
+    v jsonb; v_step text;
+begin
+    v_topic_a := 'logbook-import:' || a::text;   v_topic_b := 'logbook-import:' || b::text;
+    v_topic_c := 'logbook-import:' || c::text;   v_topic_d := 'logbook-import:' || d::text;
+    perform public._t_switch_on();
+    assert public._t_nudges() = '{}', 'FAIL: (B1) setup: a nudge was sent before anything happened';
+
+    -- A asks: one nudge, and this is all of it.
+    v := public._t_request(a, v_job);
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (B1) setup: ' || v::text;
+    assert (select jsonb_agg(to_jsonb(m) - 'id' - 'inserted_at') from realtime.messages m)
+           = jsonb_build_array(jsonb_build_object('topic', v_topic_a, 'event', 'import-changed', 'payload', '{}'::jsonb,
+                                                  'private', true, 'extension', 'broadcast')),
+        'FAIL: (B1) a new request did not send exactly one private, empty broadcast on the person''s topic: '
+        || coalesce((select jsonb_agg(to_jsonb(m)) from realtime.messages m)::text, '<none>');
+
+    -- What does not change a status or a stage sends nothing.
+    v := public._t_request(a, v_job);                -- a retry
+    v := public._t_request(a, gen_random_uuid());    -- refused: one is open
+    v := public._t_overview(a);
+    v := public._t_peek(svc);
+    assert public._t_nudges() = array[v_topic_a], 'FAIL: (B1) a retry, a refused request, an overview or a peek sent a nudge: ' || public._t_nudges()::text;
+
+    -- The pickup changes the status and the stage in one step: one nudge.
+    v := public._t_claim(svc);
+    assert (v #>> '{0,job_id}')::uuid = v_job, 'FAIL: (B1) setup: ' || v::text;
+    assert public._t_nudges() = array[v_topic_a, v_topic_a], 'FAIL: (B1) the pickup did not send exactly one nudge: ' || public._t_nudges()::text;
+    -- The stage the request is already at: a sign of life, no nudge. A new stage: one each.
+    v := public._t_stage(svc, v_job, 'signing_in');
+    assert public._t_nudges() = array[v_topic_a, v_topic_a], 'FAIL: (B1) a sign of life sent a nudge: ' || public._t_nudges()::text;
+    v := public._t_stage(svc, v_job, 'reading');
+    v := public._t_stage(svc, v_job, 'reading');
+    v := public._t_stage(svc, v_job, 'saving');
+    assert public._t_nudges() = array[v_topic_a, v_topic_a, v_topic_a, v_topic_a],
+        'FAIL: (B1) two new stages and one repeated did not send exactly two nudges: ' || public._t_nudges()::text;
+    -- The ending: one.
+    v := public._t_fail(svc, v_job, 'login_rejected');
+    assert public._t_nudges() = array[v_topic_a, v_topic_a, v_topic_a, v_topic_a, v_topic_a],
+        'FAIL: (B1) the ending did not send exactly one nudge: ' || public._t_nudges()::text;
+    -- The seen mark, and a change by hand to a column that is neither status nor stage: none.
+    perform public._t_seen(a, v_job);
+    update public.logbook_import_jobs set removed_at = now(), counts = '{"added": 0}', heartbeat_at = now() where id = v_job;
+    update public.logbook_import_jobs set status = status, stage = stage where id = v_job;   -- written, not changed
+    assert public._t_nudges() = array[v_topic_a, v_topic_a, v_topic_a, v_topic_a, v_topic_a],
+        'FAIL: (B1) the seen mark or a change to another column sent a nudge: ' || public._t_nudges()::text;
+
+    -- B asks and cancels: one each, on B's topic and not on A's.
+    delete from realtime.messages;
+    v := public._t_request(b, v_job_b);
+    v := public._t_cancel(b, v_job_b);
+    assert v = '{"result": "ok"}'::jsonb, 'FAIL: (B1) setup: ' || v::text;
+    assert public._t_nudges() = array[v_topic_b, v_topic_b], 'FAIL: (B1) a request and its cancel did not send two nudges on that person''s topic: ' || public._t_nudges()::text;
+
+    -- The tidy: an expiry, a cancel for a lost invite and a silent failure, one nudge each, each
+    -- on its own person's topic.
+    perform public._t_job(a, 'queued', '25 hours');
+    perform public._t_job(d, 'queued', '1 hour');
+    perform public._t_job(c, 'running', '1 hour', p_beat_ago => '11 minutes');
+    delete from realtime.messages;
+    v := public.logbook_import_tidy();
+    assert v = '{"expired": 1, "canceled": 1, "logins_deleted": 2, "silent": 1}'::jsonb, 'FAIL: (B1) setup: ' || v::text;
+    assert (select array_agg(m.topic order by m.topic) from realtime.messages m)
+           = (select array_agg(tp order by tp) from unnest(array[v_topic_a, v_topic_d, v_topic_c]) tp),
+        'FAIL: (B1) the tidy did not send one nudge to each of the three people it touched: ' || public._t_nudges()::text;
+
+    -- The emergency stop: one nudge for each request it cancels.
+    v := public._t_resume(svc);
+    perform public._t_job(a, 'queued', '1 hour');
+    perform public._t_job(b, 'queued', '2 hours');
+    delete from realtime.messages;
+    v := public._t_estop(svc);
+    assert v = '{"logins_deleted": 2, "canceled": 2}'::jsonb, 'FAIL: (B1) setup: ' || v::text;
+    assert (select array_agg(m.topic order by m.topic) from realtime.messages m)
+           = (select array_agg(tp order by tp) from unnest(array[v_topic_a, v_topic_b]) tp),
+        'FAIL: (B1) the emergency stop did not send one nudge to each person whose request it canceled: ' || public._t_nudges()::text;
+
+    -- By hand, as the owner: a new row of any status, and a status set by hand, are changes too.
+    delete from realtime.messages;
+    v_id := public._t_job(c, 'succeeded', '1 hour', p_counts => '{"added": 2}');
+    update public.logbook_import_jobs set status = 'failed', code = 'login_rejected' where id = v_id;
+    assert public._t_nudges() = array[v_topic_c, v_topic_c], 'FAIL: (B1) a row added and a status set by hand did not send one nudge each: ' || public._t_nudges()::text;
+
+    -- Every one of them was private, empty and the same event.
+    assert (select bool_and(m.private and m.payload = '{}'::jsonb and m.event = 'import-changed' and m.extension = 'broadcast')
+            from realtime.messages m),
+        'FAIL: (B1) a nudge was not private, not empty or not the import-changed event';
+    raise notice 'PASS: (B1) every new request row and every change of status or stage sends one private, empty import-changed broadcast on logbook-import:<the person''s id>, whoever made the change; a sign of life, the seen mark and other columns send none';
+    perform public._t_end('B1');
+end $$;
+
+-- (B2) WHO MAY LISTEN. A signed-in person receives on the topic that carries their own id and
+-- on no other. A topic that is not exactly logbook-import:<a uuid> is closed to everyone, and
+-- the check answers no without raising, whatever the topic looks like. Nobody can publish.
+do $$
+declare
+    a uuid := public._t_person();   b uuid := public._t_person();   c uuid := public._t_person(false);
+    v_topic text; v_role text; n int; v_msg text;
+begin
+    perform public._t_switch_on();
+    assert public._t_request(a, gen_random_uuid()) = '{"result": "ok"}'::jsonb
+       and public._t_request(b, gen_random_uuid()) = '{"result": "ok"}'::jsonb, 'FAIL: (B2) setup';
+    assert (select count(*) from realtime.messages) = 2, 'FAIL: (B2) setup: two requests should have sent two nudges';
+    -- A message of another kind, put there by hand: the policy is for broadcasts only.
+    insert into realtime.messages (topic, event, payload, private, extension)
+    values ('logbook-import:' || a::text, 'something-else', '{}', true, 'presence');
+
+    -- Their own topic: open. Someone else's: closed. Invited or not makes no difference.
+    n := public._t_receives(a, 'logbook-import:' || a::text);
+    assert n = 2, 'FAIL: (B2) a person on their own topic does not receive the broadcasts, and only those (' || n || ')';
+    assert public._t_receives(b, 'logbook-import:' || b::text) = 2,
+        'FAIL: (B2) a person cannot receive on their own topic';
+    assert public._t_receives(c, 'logbook-import:' || c::text) >= 1,
+        'FAIL: (B2) a signed-in person who is not invited cannot receive on their own topic';
+    assert public._t_receives(a, 'logbook-import:' || upper(a::text)) >= 1,
+        'FAIL: (B2) a person cannot receive on their own topic when the id is written in capitals';
+    n := public._t_receives(a, 'logbook-import:' || b::text);
+    assert n = 0, 'FAIL: (B2) a person received on another person''s topic (' || n || ')';
+    n := public._t_receives(b, 'logbook-import:' || a::text);
+    assert n = 0, 'FAIL: (B2) a person received on another person''s topic (' || n || ')';
+    n := public._t_receives(c, 'logbook-import:' || a::text);
+    assert n = 0, 'FAIL: (B2) an account that is not invited received on a person''s topic (' || n || ')';
+
+    -- Not signed in, or signed in with no user id: closed, their "own" topic included.
+    n := public._t_receives(null, 'logbook-import:' || a::text, 'anon');
+    assert n = 0, 'FAIL: (B2) a signed-out caller received on a person''s topic (' || n || ')';
+    n := public._t_receives(a, 'logbook-import:' || a::text, 'anon');
+    assert n = 0, 'FAIL: (B2) the anon role received on a topic (' || n || ')';
+    n := public._t_receives(null, 'logbook-import:' || a::text);
+    assert n = 0, 'FAIL: (B2) a signed-in caller with no user id received on a person''s topic (' || n || ')';
+
+    -- Topics that are not exactly the form: closed, and the check does not raise.
+    foreach v_topic in array array[
+        'logbook-import:', 'logbook-import:garbage', 'logbook-import:' || left(a::text, 35),
+        'logbook-import:' || a::text || 'x', 'logbook-import:' || a::text || ' ', ' logbook-import:' || a::text,
+        'logbook-import:' || a::text || E'\n', 'Logbook-Import:' || a::text, 'logbook_import:' || a::text,
+        'logbook-import::' || a::text, 'logbook-import:' || replace(a::text, '-', ''), 'logbook-import:{' || a::text || '}',
+        'x-logbook-import:' || a::text, a::text, 'session:' || a::text, 'lobby', '', '%', 'logbook-import:%'
+    ] loop
+        n := public._t_receives(a, v_topic);
+        assert n = 0, format('FAIL: (B2) the topic "%s" was not closed without raising (%s)', v_topic, n);
+    end loop;
+
+    -- Nobody publishes: there is no policy for writing, on this topic or any other.
+    foreach v_role in array array['authenticated', 'anon'] loop
+        perform set_config('test.uid', a::text, true);
+        perform set_config('realtime.topic', 'logbook-import:' || a::text, true);
+        execute format('set local role %I', v_role);
+        begin
+            insert into realtime.messages (topic, event, payload, private, extension)
+            values ('logbook-import:' || a::text, 'import-changed', '{}', true, 'broadcast');
+            raise exception 'FAIL: (B2) % published on a topic', v_role;
+        exception when insufficient_privilege then
+            get stacked diagnostics v_msg = message_text;
+        end;
+        reset role;
+        assert v_msg = 'new row violates row-level security policy for table "messages"',
+            'FAIL: (B2) publishing was stopped by something other than row level security: ' || v_msg;
+    end loop;
+    perform set_config('test.uid', '', true);
+    perform set_config('realtime.topic', '', true);
+
+    -- One policy of ours on the table, for reading, for signed-in people; the session
+    -- broadcasts' own policy is still there beside it.
+    assert (select array_agg(p.policyname::text order by p.policyname) from pg_policies p
+            where p.schemaname = 'realtime' and p.tablename = 'messages')
+           = array['Members receive session broadcasts', 'People receive their own logbook import nudges'],
+        'FAIL: (B2) the policies on realtime.messages are not the session one and the import one: '
+        || (select array_agg(p.policyname::text) from pg_policies p where p.schemaname = 'realtime' and p.tablename = 'messages')::text;
+    assert (select p.cmd = 'SELECT' and p.roles = '{authenticated}' and p.permissive = 'PERMISSIVE' from pg_policies p
+            where p.schemaname = 'realtime' and p.policyname = 'People receive their own logbook import nudges'),
+        'FAIL: (B2) the import''s policy is not a SELECT policy for authenticated';
+    raise notice 'PASS: (B2) a signed-in person receives on logbook-import:<their own id> and on no other topic; a malformed topic is closed without raising; anon and a caller with no user id receive nothing; nobody can publish';
+    perform public._t_end('B2');
+end $$;
+
+-- (B3) A nudge that cannot be sent undoes nothing. With Realtime's send gone, a request is
+-- still accepted, picked up and ended. And the helper, handed no person, sends nothing.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();
+    v_job uuid := gen_random_uuid(); v jsonb;
+begin
+    perform public._t_switch_on();
+    perform public.logbook_import_nudge_person(null);
+    assert public._t_nudges() = '{}', 'FAIL: (B3) the helper sent a nudge for no person';
+    perform public.logbook_import_nudge_person(a);
+    assert public._t_nudges() = array['logbook-import:' || a::text], 'FAIL: (B3) the helper did not send one nudge on the person''s topic';
+    delete from realtime.messages;
+
+    alter function realtime.send(jsonb, text, text, boolean) rename to _send_gone;
+    v := public._t_request(a, v_job);
+    assert v = '{"result": "ok"}'::jsonb and exists (select 1 from public.logbook_import_secrets where job_id = v_job),
+        'FAIL: (B3) with the nudge failing, the request was not accepted: ' || v::text;
+    v := public._t_claim(svc);
+    assert (v #>> '{0,job_id}')::uuid = v_job, 'FAIL: (B3) with the nudge failing, the pickup did not hand the request over: ' || v::text;
+    v := public._t_stage(svc, v_job, 'reading');
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped from public.logbook_import_config),
+        'FAIL: (B3) with the nudge failing, the failure was not recorded: ' || v::text;
+    alter function realtime._send_gone(jsonb, text, text, boolean) rename to send;
+    assert public._t_nudges() = '{}', 'FAIL: (B3) setup: a nudge that was meant to fail was recorded';
+    raise notice 'PASS: (B3) a nudge that cannot be sent undoes nothing: the request, the pickup, the stage and the failure all stand; the helper sends nothing for no person';
+    perform public._t_end('B3');
+end $$;
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (I) Only at READ COMMITTED
 -- Each function takes the person's lock and then reads and counts. That is sound only when a
@@ -2345,6 +4271,37 @@ begin
 end $$;
 rollback;
 
+-- (I3) The same for the import service's seven functions: above READ COMMITTED each raises for
+-- the service's account and changes nothing. A caller who is not the import service is told
+-- that first, as at any level.
+begin isolation level repeatable read;
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_waiting uuid; v_running uuid; v_sql text; v_got text; v_before jsonb;
+begin
+    perform public._t_switch_on();
+    v_waiting := public._t_job(a, 'queued', '1 hour');
+    v_running := public._t_job(b, 'running', '5 minutes', p_beat_ago => '1 minute');
+    v_before := public._t_state();
+    foreach v_sql in array array[
+        public._t_sql_peek(), public._t_sql_claim(), public._t_sql_stage(v_running, 'reading'),
+        public._t_sql_fail(v_running, 'service_error'), public._t_sql_stop('test'), public._t_sql_resume(),
+        public._t_sql_estop()
+    ] loop
+        v_got := public._t_try(svc, v_sql);
+        assert v_got = '25000: the logbook import must run at READ COMMITTED isolation, not repeatable read',
+            format('FAIL: (I3) the import service ran %s at REPEATABLE READ: %s', v_sql, v_got);
+        v_got := public._t_try(a, v_sql);
+        assert v_got = '42501: not the import service',
+            format('FAIL: (I3) a person calling %s at REPEATABLE READ was told: %s', v_sql, v_got);
+    end loop;
+    assert public._t_state() = v_before, 'FAIL: (I3) a call refused for its isolation level changed something';
+    raise notice 'PASS: (I3) above READ COMMITTED the import service''s seven functions raise instead of deciding on a frozen snapshot, and change nothing';
+end $$;
+rollback;
+
 -- (I2) The lock helper never runs on without a lock: handed no person, it raises. (Each of the
 -- four functions answers a caller with no user id before it gets that far; this is the layer
 -- under that.)
@@ -2382,6 +4339,9 @@ begin
     perform dblink_exec('one', format('set test.uid = %L', coalesce(p_first_uid::text, '')));
     perform dblink_exec('two', case when p_second_uid is null then 'reset role' else 'set role authenticated' end);
     perform dblink_exec('two', format('set test.uid = %L', coalesce(p_second_uid::text, '')));
+    -- Nothing here should wait for long. A call that would wait for ever (behind a lock that is
+    -- never let go) fails after 20 seconds instead of hanging the run.
+    perform dblink_exec('one', 'set statement_timeout = ''20s''');
     perform dblink_exec('two', 'set statement_timeout = ''20s''');
 end $f$;
 
@@ -2716,9 +4676,622 @@ begin
     raise notice 'PASS: (L8) two overviews at once in one stale spell ping the owner once, and neither waits for the other';
 end $$;
 
+-- The races from here on are the import service's. Its account is committed like everything a
+-- race needs, and the import is put back as it is when it runs: on, the line open.
+insert into auth.users (id) values ('1a000000-0000-4000-8000-00000000000f');
+insert into public.profiles (id, display_name) values ('1a000000-0000-4000-8000-00000000000f', 'Race service');
+update public.logbook_import_config
+   set enabled = true, line_stopped = false, stop_reason = null, webhook_url = '', last_sweep_at = now(),
+       stale_ping_at = null, service_user_id = '1a000000-0000-4000-8000-00000000000f';
+delete from net._test_calls;
+
+-- (L9) Two pickups at once, with two requests waiting: the second waits for the first (the
+-- config row), then finds a request running and hands nothing over. One request runs, never two.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '2 hours') is not null as older_request_made,
+       public._t_job('1a000000-0000-4000-8000-000000000002', 'queued', '1 hour') is not null as younger_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b   constant uuid := '1a000000-0000-4000-8000-000000000002';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(svc, public._t_sql_claim(), svc, public._t_sql_claim());
+    assert jsonb_array_length(r.first_answer) = 1 and (r.first_answer #>> '{0,user_id}')::uuid = a
+       and r.first_answer #>> '{0,sealed}' = public._t_sealed(),
+        'FAIL: (L9) the first of two pickups at once: ' || r.first_answer::text;
+    assert r.second_answer = '[]'::jsonb, 'FAIL: (L9) the second of two pickups at once was handed a request too: ' || r.second_answer::text;
+    assert (select count(*) from public.logbook_import_jobs where status = 'running') = 1
+       and (select status = 'running' from public.logbook_import_jobs where user_id = a)
+       and (select status = 'queued' and claimed_at is null from public.logbook_import_jobs where user_id = b)
+       and (select array_agg(s.job_id) from public.logbook_import_secrets s)
+           = array[(select id from public.logbook_import_jobs where user_id = b)],
+        'FAIL: (L9) two pickups at once did not leave one request running and the other waiting with its login';
+    raise notice 'PASS: (L9) of two pickups at once one is handed the oldest request; the other waits, finds it running and is handed nothing';
+end $$;
+
+-- (L10) A cancel and a pickup at once, the cancel first. The pickup does not wait for the
+-- person: it finds their lock taken and hands nothing over. The request ends canceled.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_alongside(
+        a,   format($q$select public.cancel_logbook_import(%L)$q$, (select id from public.logbook_import_jobs where user_id = a)),
+        svc, public._t_sql_claim());
+    assert r.first_answer = '{"result": "ok"}'::jsonb, 'FAIL: (L10) the cancel: ' || r.first_answer::text;
+    assert r.second_answer = '[]'::jsonb,
+        'FAIL: (L10) a pickup beside an open cancel was handed the request being canceled: ' || r.second_answer::text;
+    assert (select status = 'canceled' and seen and claimed_at is null from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (L10) after a cancel and a pickup at once the request is not canceled with its login gone';
+    raise notice 'PASS: (L10) a pickup beside a cancel in progress does not wait and hands nothing over; the request ends canceled and its login is gone';
+end $$;
+
+-- (L11) The other way round: the pickup first, the cancel second. The cancel waits (the
+-- person's lock, which the pickup holds), then finds the request running: not_waiting. Together
+-- with (L10): the request ends as exactly one of canceled or running, and its login is gone
+-- either way.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(
+        svc, public._t_sql_claim(),
+        a,   format($q$select public.cancel_logbook_import(%L)$q$, (select id from public.logbook_import_jobs where user_id = a)));
+    assert jsonb_array_length(r.first_answer) = 1 and (r.first_answer #>> '{0,user_id}')::uuid = a
+       and r.first_answer #>> '{0,sealed}' = public._t_sealed(),
+        'FAIL: (L11) the pickup: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "not_waiting"}'::jsonb,
+        'FAIL: (L11) a cancel sent while the pickup ran: ' || r.second_answer::text;
+    assert (select status = 'running' and stage = 'signing_in' and not seen from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (L11) after a pickup and a cancel at once the request is not running with its login gone';
+    raise notice 'PASS: (L11) a cancel sent while the pickup runs waits for it and answers not_waiting; the request is running and its login is gone';
+end $$;
+
+-- (L12) The person's lock is the one their own calls take: while ANY call of theirs is open
+-- (here an overview, which touches no row of the request), a pickup hands nothing over and
+-- does not wait. The request is still there afterwards, and the next pickup takes it.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record; v jsonb;
+begin
+    select * into r from public._t_alongside(
+        a,   $q$select public.logbook_import_overview()$q$,
+        svc, public._t_sql_claim());
+    assert r.first_answer #>> '{open_job,status}' = 'queued', 'FAIL: (L12) the overview: ' || r.first_answer::text;
+    assert r.second_answer = '[]'::jsonb,
+        'FAIL: (L12) a pickup took a request while its person''s own call held their lock: ' || r.second_answer::text;
+    assert (select status = 'queued' from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 1,
+        'FAIL: (L12) the request passed over is not waiting with its login';
+    v := public._t_claim(svc);
+    assert jsonb_array_length(v) = 1 and (v #>> '{0,user_id}')::uuid = a,
+        'FAIL: (L12) the next pickup did not hand over the request that was passed over: ' || v::text;
+    raise notice 'PASS: (L12) while a person''s own call is open a pickup hands nothing over and does not wait; the next pickup hands the request over';
+end $$;
+
+-- (L13) Someone holds the waiting request's row, or its sealed login (the owner by hand, say).
+-- The pickup does not wait and hands nothing over, and the request is NOT set running: it is
+-- never set running unless its login was handed over in the same step.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record; v_held text;
+begin
+    foreach v_held in array array['logbook_import_jobs', 'logbook_import_secrets'] loop
+        select * into r from public._t_alongside(
+            null, format($q$select '{}'::jsonb from public.%I for update$q$, v_held),
+            svc,  public._t_sql_claim());
+        assert r.second_answer = '[]'::jsonb,
+            format('FAIL: (L13) a pickup while a row of %s was held handed over: %s', v_held, r.second_answer);
+        assert (select status = 'queued' and stage is null and claimed_at is null from public.logbook_import_jobs where user_id = a)
+           and (select count(*) from public.logbook_import_secrets) = 1,
+            format('FAIL: (L13) a pickup while a row of %s was held changed the request or its login', v_held);
+    end loop;
+    raise notice 'PASS: (L13) a pickup does not wait for a held request row or a held sealed login: it hands nothing over and leaves the request waiting with its login';
+end $$;
+
+-- (L14) A request made 25 hours ago whose row someone holds: the pickup's tidy cannot expire
+-- it, and still it is not handed over. Its login, 25 hours old, is deleted by that pickup: a
+-- sealed login does not outlive 24 hours even while its request's row is held.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '25 hours') is not null as old_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_alongside(
+        null, $q$select '{}'::jsonb from public.logbook_import_jobs for update$q$,
+        svc,  public._t_sql_claim());
+    assert r.second_answer = '[]'::jsonb,
+        'FAIL: (L14) a pickup handed over a request made 25 hours ago: ' || r.second_answer::text;
+    assert (select status = 'queued' from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (L14) the held request was changed, or its 25-hour-old login survived the pickup''s tidy';
+    raise notice 'PASS: (L14) a 25-hour-old request whose row is held is not handed over, and its login is deleted all the same';
+end $$;
+
+-- (L15) Another person is in the middle of asking. A pickup neither waits for that nor is held
+-- up by it: it hands over the request that was already waiting.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b   constant uuid := '1a000000-0000-4000-8000-000000000002';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_alongside(
+        b,   format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000009', 'key-1', %L)$q$, public._t_sealed()),
+        svc, public._t_sql_claim());
+    assert r.first_answer = '{"result": "ok"}'::jsonb, 'FAIL: (L15) the request: ' || r.first_answer::text;
+    assert jsonb_array_length(r.second_answer) = 1 and (r.second_answer #>> '{0,user_id}')::uuid = a,
+        'FAIL: (L15) a pickup beside another person''s request in progress: ' || r.second_answer::text;
+    assert (select status = 'running' from public.logbook_import_jobs where user_id = a)
+       and (select status = 'queued' from public.logbook_import_jobs where user_id = b)
+       and (select count(*) from public.logbook_import_secrets) = 1,
+        'FAIL: (L15) a pickup and another person''s request at once did not leave one running and one waiting with its login';
+    raise notice 'PASS: (L15) a pickup beside another person''s request in progress does not wait and hands over the request that was waiting';
+end $$;
+
+-- (L16) A request is on its way in (its row and its sealed login written, not yet committed)
+-- when the emergency stop is called. The stop waits for it, and then cancels it and deletes its
+-- login like every other: no sealed login slips in behind an emergency stop.
+delete from public.logbook_import_jobs;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(
+        a,   format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000016', 'key-1', %L)$q$, public._t_sealed()),
+        svc, public._t_sql_estop());
+    assert r.first_answer = '{"result": "ok"}'::jsonb, 'FAIL: (L16) the request: ' || r.first_answer::text;
+    assert r.second_answer = '{"logins_deleted": 1, "canceled": 1}'::jsonb,
+        'FAIL: (L16) an emergency stop called while a request was on its way in did not take that request too: ' || r.second_answer::text;
+    assert (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L16) after the emergency stop a request waits, a sealed login is left or the switch is on';
+    raise notice 'PASS: (L16) an emergency stop waits for a request that is on its way in, then cancels it and deletes its login';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L17) The other way round: the emergency stop is under way (not yet committed) when a person
+-- asks. The request waits for it, then finds the import switched off and writes nothing.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000002', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b   constant uuid := '1a000000-0000-4000-8000-000000000002';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(
+        svc, public._t_sql_estop(),
+        a,   format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000017', 'key-1', %L)$q$, public._t_sealed()));
+    assert r.first_answer = '{"logins_deleted": 1, "canceled": 1}'::jsonb, 'FAIL: (L17) the emergency stop: ' || r.first_answer::text;
+    assert r.second_answer = '{"result": "switched_off"}'::jsonb,
+        'FAIL: (L17) a request sent while the emergency stop ran was not refused: ' || r.second_answer::text;
+    assert not exists (select 1 from public.logbook_import_jobs where user_id = a)
+       and (select status = 'canceled' from public.logbook_import_jobs where user_id = b)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L17) a request or a sealed login came in behind the emergency stop';
+    raise notice 'PASS: (L17) a request sent while the emergency stop runs waits for it, is refused as switched off and writes nothing';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L18) A cancel and the emergency stop at once, the cancel first. The stop waits for the
+-- cancel, then finds nothing left to do for that request: it stays canceled by the person.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(
+        a,   format($q$select public.cancel_logbook_import(%L)$q$, (select id from public.logbook_import_jobs where user_id = a)),
+        svc, public._t_sql_estop());
+    assert r.first_answer = '{"result": "ok"}'::jsonb, 'FAIL: (L18) the cancel: ' || r.first_answer::text;
+    assert r.second_answer = '{"logins_deleted": 0, "canceled": 0}'::jsonb,
+        'FAIL: (L18) the emergency stop behind a cancel: ' || r.second_answer::text;
+    assert (select status = 'canceled' and code is null and seen from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L18) after a cancel and the emergency stop at once the request is not the person''s own cancel, or a login is left';
+    raise notice 'PASS: (L18) the emergency stop waits for a cancel in progress and leaves that request as the person canceled it';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L19) THE ORDER OF THE LOCKS. A cancel takes the request row first and the sealed login
+-- second. The emergency stop must take them in the same order, or the two could each hold what
+-- the other waits for. Here ONE is half-way through what a cancel does (it holds the request
+-- row and has not reached the login) when the emergency stop is called on TWO: the stop waits,
+-- and ONE can still delete the login and commit. Had the stop taken the login first, ONE would
+-- be stuck behind it and Postgres would break the knot by ending one of the two with an error.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v jsonb; i int;
+begin
+    perform public._t_connect(null, svc);
+    perform dblink_exec('one', 'begin');
+    perform dblink_exec('one', format(
+        $q$update public.logbook_import_jobs set status = 'canceled', finished_at = now(), seen = true where user_id = %L$q$, a));
+    perform dblink_send_query('two', public._t_sql_estop());
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype in ('advisory', 'transactionid', 'tuple'));
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L19) the emergency stop did not wait for the held request row';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    begin
+        perform dblink_exec('one', 'set local statement_timeout = ''10s''');
+        perform dblink_exec('one', 'delete from public.logbook_import_secrets');
+        perform dblink_exec('one', 'commit');
+        select t.v into v from dblink_get_result('two') as t(v jsonb);
+        perform * from dblink_get_result('two') as t(v jsonb);
+    exception when others then
+        raise exception 'FAIL: (L19) the emergency stop and a half-finished cancel got in each other''s way: %', sqlerrm;
+    end;
+    assert v = '{"logins_deleted": 0, "canceled": 0}'::jsonb, 'FAIL: (L19) the emergency stop behind a half-finished cancel: ' || v::text;
+    assert (select status = 'canceled' and code is null from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L19) the request is not canceled, a login is left or the switch is on';
+    raise notice 'PASS: (L19) the emergency stop takes a request row before its sealed login, as a cancel does: behind a half-finished cancel it waits and the cancel finishes';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L20) A pickup and the emergency stop at once, the pickup first. The stop waits (the config
+-- row), then leaves the request that is now running alone and cancels the one still waiting.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '2 hours') is not null as older_request_made,
+       public._t_job('1a000000-0000-4000-8000-000000000002', 'queued', '1 hour') is not null as younger_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b   constant uuid := '1a000000-0000-4000-8000-000000000002';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(svc, public._t_sql_claim(), svc, public._t_sql_estop());
+    assert jsonb_array_length(r.first_answer) = 1 and (r.first_answer #>> '{0,user_id}')::uuid = a,
+        'FAIL: (L20) the pickup: ' || r.first_answer::text;
+    assert r.second_answer = '{"logins_deleted": 1, "canceled": 1}'::jsonb,
+        'FAIL: (L20) the emergency stop behind a pickup: ' || r.second_answer::text;
+    assert (select status = 'running' and stage = 'signing_in' from public.logbook_import_jobs where user_id = a)
+       and (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where user_id = b)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L20) after a pickup and the emergency stop at once: the picked-up request is not running, the other not canceled, a login is left or the switch is on';
+    raise notice 'PASS: (L20) the emergency stop waits for a pickup in progress, leaves the request it took running and cancels the rest';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L21) The other way round: the emergency stop first, the pickup second. The pickup waits,
+-- then finds the import switched off and is handed nothing.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    r record;
+begin
+    select * into r from public._t_race(svc, public._t_sql_estop(), svc, public._t_sql_claim());
+    assert r.first_answer = '{"logins_deleted": 1, "canceled": 1}'::jsonb, 'FAIL: (L21) the emergency stop: ' || r.first_answer::text;
+    assert r.second_answer = '[]'::jsonb,
+        'FAIL: (L21) a pickup sent while the emergency stop ran was handed a request: ' || r.second_answer::text;
+    assert (select status = 'canceled' and code = 'canceled_by_service' and claimed_at is null from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (L21) after the emergency stop and a pickup at once the request is not canceled or a login is left';
+    raise notice 'PASS: (L21) a pickup sent while the emergency stop runs waits for it and is handed nothing';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L22) People asking do not wait for each other: the lock a request shares with the emergency
+-- stop is shared among requests. B asks while A's request is still on its way in.
+delete from public.logbook_import_jobs;
+do $$
+declare
+    a constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b constant uuid := '1a000000-0000-4000-8000-000000000002';
+    r record;
+begin
+    select * into r from public._t_alongside(
+        a, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000022', 'key-1', %L)$q$, public._t_sealed()),
+        b, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000023', 'key-1', %L)$q$, public._t_sealed()));
+    assert r.first_answer = '{"result": "ok"}'::jsonb and r.second_answer = '{"result": "ok"}'::jsonb,
+        'FAIL: (L22) two people asking at once: ' || r.first_answer::text || ' / ' || r.second_answer::text;
+    assert (select count(*) from public.logbook_import_jobs where status = 'queued') = 2
+       and (select count(*) from public.logbook_import_secrets) = 2,
+        'FAIL: (L22) two people asking at once did not leave two waiting requests with their logins';
+    raise notice 'PASS: (L22) two people asking at once do not wait for each other';
+end $$;
+
+-- (L23) WHAT THE EMERGENCY STOP HOLDS WHILE IT WAITS. It takes its locks in one order: the lock
+-- it shares with the requests, the config row, the waiting request rows, the sealed logins.
+-- So while it waits for one of them it holds nothing that comes later, and nobody is stuck
+-- behind it. A third connection shows it, twice:
+--   • a request is on its way in, so the stop waits for the shared lock. It does not hold the
+--     config row yet: the import service can still stop the line.
+--   • someone holds the config row, so the stop waits for that. It does not hold a request row
+--     yet: the person can still cancel.
+create function public._t_three_as(p_uid uuid, p_timeout text default '5s') returns void
+    language plpgsql
+as $f$
+begin
+    if not ('three' = any (coalesce(dblink_get_connections(), '{}'))) then
+        perform dblink_connect('three', format('host=%s port=%s dbname=%s user=%s',
+            split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'),
+            current_database(), session_user));
+    end if;
+    perform dblink_exec('three', format('set statement_timeout = %L', p_timeout));
+    perform dblink_exec('three', case when p_uid is null then 'reset role' else 'set role authenticated' end);
+    perform dblink_exec('three', format('set test.uid = %L', coalesce(p_uid::text, '')));
+end $f$;
+
+create function public._t_third(p_uid uuid, p_sql text) returns text
+    language plpgsql
+as $f$
+declare v jsonb;
+begin
+    perform public._t_three_as(p_uid);
+    select t.v into v from dblink('three', p_sql) as t(v jsonb);
+    return 'answered: ' || coalesce(v::text, 'null');
+exception when query_canceled or others then   -- a timeout over there arrives here as a cancel
+    return 'did not answer: ' || sqlerrm;
+end $f$;
+
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b   constant uuid := '1a000000-0000-4000-8000-000000000002';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v jsonb; v_got text; i int;
+begin
+    -- A request by B is on its way in; the emergency stop waits for it.
+    perform public._t_connect(b, svc);
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format(
+        $q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000024', 'key-1', %L)$q$, public._t_sealed())) as t(v jsonb);
+    perform dblink_send_query('two', public._t_sql_estop());
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype in ('advisory', 'transactionid', 'tuple'));
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L23) the emergency stop did not wait for the request on its way in';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    v_got := public._t_third(svc, public._t_sql_stop('service_not_ready'));
+    perform dblink_exec('one', 'commit');
+    select t.v into v from dblink_get_result('two') as t(v jsonb);
+    perform * from dblink_get_result('two') as t(v jsonb);
+    assert v_got = 'answered: true',
+        'FAIL: (L23) while the emergency stop waited for a request on its way in, the config row was not free: ' || v_got;
+    assert v = '{"logins_deleted": 2, "canceled": 2}'::jsonb, 'FAIL: (L23) the emergency stop behind a request on its way in: ' || v::text;
+    assert (select not enabled and line_stopped and stop_reason = 'service_not_ready' from public.logbook_import_config)
+       and (select count(*) from public.logbook_import_jobs where status = 'canceled' and code = 'canceled_by_service') = 2
+       and (select count(*) from public.logbook_import_secrets) = 0,
+        'FAIL: (L23) the stop of the line was lost, a request waits or a login is left';
+end $$;
+update public.logbook_import_config set enabled = true, line_stopped = false, stop_reason = null;
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v jsonb; v_got text; i int;
+begin
+    -- Someone holds the config row; the emergency stop waits for it.
+    perform public._t_connect(null, svc);
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', 'select 1 from public.logbook_import_config for update') as t(v int);
+    perform dblink_send_query('two', public._t_sql_estop());
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype in ('advisory', 'transactionid', 'tuple'));
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L23) the emergency stop did not wait for the held config row';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    v_got := public._t_third(a, format($q$select public.cancel_logbook_import(%L)$q$,
+                                       (select id from public.logbook_import_jobs where user_id = a)));
+    perform dblink_exec('one', 'commit');
+    select t.v into v from dblink_get_result('two') as t(v jsonb);
+    perform * from dblink_get_result('two') as t(v jsonb);
+    assert v_got = 'answered: {"result": "ok"}',
+        'FAIL: (L23) while the emergency stop waited for the config row, a person could not cancel: ' || v_got;
+    assert v = '{"logins_deleted": 0, "canceled": 0}'::jsonb, 'FAIL: (L23) the emergency stop behind a held config row: ' || v::text;
+    assert (select status = 'canceled' and code is null and seen from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L23) the request is not the person''s own cancel, a login is left or the switch is on';
+    raise notice 'PASS: (L23) while the emergency stop waits for a request on its way in it does not hold the config row, and while it waits for the config row it holds no request row: the import service can still stop the line and a person can still cancel';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L24) WHAT A SWEEP AND A PICKUP HOLD WHILE THEY WAIT. Both tidy, and a tidy takes rows: a
+-- stray sealed login it deletes stays locked until its caller is done. Both also wait for the
+-- config row (the sweep to stamp it, the pickup to hold it). So the config row comes FIRST and
+-- the tidy second: while they wait they hold nothing. Here the emergency stop holds the config
+-- row and is itself waiting for a request row that someone holds (a cancel in progress, say)
+-- when a sweep, and then a pickup, arrives. Each waits for the stop and lets it finish. Had it
+-- tidied first, it would hold the stray login the stop is about to delete while the stop holds
+-- the config row it wants, and Postgres would break the knot by ending one of the two with an
+-- error: possibly the emergency stop.
+create function public._t_stop_meets(p_what text, p_uid uuid, p_sql text,
+                                     out stop_answer jsonb, out other_answer jsonb)
+    language plpgsql
+as $f$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    i int;
+begin
+    perform public._t_connect(null, svc);
+    perform public._t_three_as(p_uid, '20s');
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format(
+        'select 1 from public.logbook_import_jobs where user_id = %L for update', a)) as t(v int);
+    perform dblink_send_query('two', public._t_sql_estop());
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype in ('advisory', 'transactionid', 'tuple'));
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L24) the emergency stop did not wait for the held request row';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    perform dblink_send_query('three', p_sql);
+    for i in 1 .. 400 loop
+        exit when (select count(distinct l.pid) from pg_locks l
+                   where not l.granted and l.locktype in ('advisory', 'transactionid', 'tuple')) >= 2;
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L24) % did not wait for the config row the emergency stop holds', p_what;
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    perform dblink_exec('one', 'rollback');      -- the held request row is let go
+    begin
+        select t.v into stop_answer from dblink_get_result('two') as t(v jsonb);
+        perform * from dblink_get_result('two') as t(v jsonb);
+        select t.v into other_answer from dblink_get_result('three') as t(v jsonb);
+        perform * from dblink_get_result('three') as t(v jsonb);
+    exception when query_canceled or others then
+        raise exception 'FAIL: (L24) the emergency stop and % got in each other''s way: %', p_what, sqlerrm;
+    end;
+end $f$;
+
+delete from public.logbook_import_jobs;
+update public.logbook_import_config set last_sweep_at = now() - interval '5 minutes';
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+select public._t_job('1a000000-0000-4000-8000-000000000002', 'failed', '2 hours', 'login_rejected', p_login => true)
+       is not null as ended_request_with_a_stray_login_made;
+do $$
+declare
+    a constant uuid := '1a000000-0000-4000-8000-000000000001';
+    v record;
+begin
+    select * into v from public._t_stop_meets('a sweep', null, 'select public.logbook_import_sweep()');
+    assert v.stop_answer = '{"logins_deleted": 2, "canceled": 1}'::jsonb,
+        'FAIL: (L24) the emergency stop with a sweep behind it: ' || v.stop_answer::text;
+    assert v.other_answer = '{"expired": 0, "canceled": 0, "logins_deleted": 0, "silent": 0}'::jsonb,
+        'FAIL: (L24) the sweep behind the emergency stop: ' || v.other_answer::text;
+    assert (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled and last_sweep_at >= now() from public.logbook_import_config),
+        'FAIL: (L24) after the emergency stop and the sweep a request waits, a login is left, the switch is on or the sweep left no stamp';
+end $$;
+update public.logbook_import_config set enabled = true;
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'queued', '1 hour') is not null as waiting_request_made;
+select public._t_job('1a000000-0000-4000-8000-000000000002', 'failed', '2 hours', 'login_rejected', p_login => true)
+       is not null as ended_request_with_a_stray_login_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v record;
+begin
+    select * into v from public._t_stop_meets('a pickup', svc, public._t_sql_claim());
+    assert v.stop_answer = '{"logins_deleted": 2, "canceled": 1}'::jsonb,
+        'FAIL: (L24) the emergency stop with a pickup behind it: ' || v.stop_answer::text;
+    assert v.other_answer = '[]'::jsonb,
+        'FAIL: (L24) the pickup behind the emergency stop was handed something: ' || v.other_answer::text;
+    assert (select status = 'canceled' and code = 'canceled_by_service' from public.logbook_import_jobs where user_id = a)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and not exists (select 1 from public.logbook_import_jobs where status = 'running')
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L24) after the emergency stop and the pickup a request waits or runs, a login is left or the switch is on';
+    raise notice 'PASS: (L24) a sweep and a pickup wait for the config row before they tidy: behind an emergency stop that is itself waiting they hold nothing it needs, and it finishes';
+end $$;
+update public.logbook_import_config set enabled = true;
+
+-- (L25) A REQUEST TAKES THE PERSON'S LOCK FIRST and the lock it shares with the emergency stop
+-- second. So a request that is waiting for the same person's other call (here their overview,
+-- still open on ONE) holds nothing yet, and the emergency stop does not wait for it. Had the
+-- request taken the shared lock first, the stop would be stuck behind a call that is itself
+-- stuck behind another.
+delete from public.logbook_import_jobs;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v jsonb; v_got text; i int;
+begin
+    perform public._t_connect(a, a);
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', 'select public.logbook_import_overview()') as t(v jsonb);
+    perform dblink_send_query('two', format(
+        $q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000025', 'key-1', %L)$q$, public._t_sealed()));
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype in ('advisory', 'transactionid', 'tuple'));
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L25) the request did not wait for the same person''s open call';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    v_got := public._t_third(svc, public._t_sql_estop());
+    perform dblink_exec('one', 'commit');
+    select t.v into v from dblink_get_result('two') as t(v jsonb);
+    perform * from dblink_get_result('two') as t(v jsonb);
+    assert v_got = 'answered: {"canceled": 0, "logins_deleted": 0}',
+        'FAIL: (L25) the emergency stop waited for a request that was itself waiting for its person''s other call: ' || v_got;
+    assert v = '{"result": "switched_off"}'::jsonb,
+        'FAIL: (L25) the request that came through after the emergency stop: ' || v::text;
+    assert (select count(*) from public.logbook_import_jobs) = 0
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select not enabled from public.logbook_import_config),
+        'FAIL: (L25) a request or a login is left, or the switch is on';
+    raise notice 'PASS: (L25) a request takes its person''s lock before the lock it shares with the emergency stop: while it waits for the person''s other call it does not hold the stop up';
+end $$;
+update public.logbook_import_config set enabled = true;
+do $$ begin perform dblink_disconnect('three'); end $$;
+
 do $$ begin perform dblink_disconnect('one'); perform dblink_disconnect('two'); end $$;
 select public._t_end('L');
-delete from auth.users where id in ('1a000000-0000-4000-8000-000000000001', '1a000000-0000-4000-8000-000000000002');
+delete from auth.users where id in ('1a000000-0000-4000-8000-000000000001', '1a000000-0000-4000-8000-000000000002',
+                                    '1a000000-0000-4000-8000-00000000000f');
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (D) Deleting an account

@@ -9,7 +9,10 @@
 --   2. puts the database in use: the switch on, every config column set, an invited person with
 --      a finished import, a waiting request and its sealed login, a waiting climb and an
 --      imported climb in the logbook;
---   3. keeps a picture of all of it in public._t_rerun_before.
+--   3. keeps a picture of all of it in public._t_rerun_before;
+--   4. hands the service role every privilege on the sealed logins and the right to run the
+--      sweep, as a hosted project's default privileges do for every new table and function,
+--      so that the second application has something to take away.
 -- The second application then runs on top, and 0021_logbook_import_jobs_rls.sql starts by
 -- comparing the database with that picture.
 --
@@ -113,3 +116,33 @@ values
 
 -- 3. The picture.
 create table public._t_rerun_before as select public._t_state() as state;
+
+-- 4. The service role and the sealed logins. On a hosted project every table `postgres` creates
+-- is granted in full to the service role, and the migration takes that away again for the
+-- sealed logins. This harness hands that role no defaults (stub_default_privileges.sql), so the
+-- migration's REVOKE had nothing to do the first time. Here the role gets what a hosted project
+-- would have given it, and is seen to read the sealed login with it. The second application
+-- must take it away: (P1) and (N1) in the assertion file fail if it does not.
+grant all on table public.logbook_import_secrets to service_role;
+do $$
+declare v_sealed text;
+begin
+    set local role service_role;
+    select s.sealed into v_sealed from public.logbook_import_secrets s
+    where s.job_id = '0e000000-0000-4000-8000-0000000000a3';
+    reset role;
+    assert v_sealed = 'a-sealed-login-that-must-survive',
+        'FAIL: (between runs) with the table privilege granted, the service role did not read the sealed login: '
+        'the grant that the second application must revoke is not in force';
+    raise notice 'PASS: (between runs) the service role holds every privilege on the sealed logins and reads one, as on a hosted project before the migration''s revoke';
+end $$;
+
+-- The same for the sweep: a hosted project grants the service role EXECUTE on every new
+-- function. The second application must take it away: (P3) and (P4) fail if it does not.
+grant execute on function public.logbook_import_sweep() to service_role;
+do $$
+begin
+    assert has_function_privilege('service_role', 'public.logbook_import_sweep()', 'execute'),
+        'FAIL: (between runs) the grant on the sweep that the second application must revoke is not in force';
+    raise notice 'PASS: (between runs) the service role may run the sweep, as on a hosted project before the migration''s revoke';
+end $$;
