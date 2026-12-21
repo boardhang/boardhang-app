@@ -4542,6 +4542,879 @@
       "field": "stars",
       "value": 4,
       "note": "jloop: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "05203f7e-0513-571b-9457-c638c740161a",
+      "field": "setter",
+      "value": "ARWhitewood",
+      "note": "EASY PEASY LEMON SQUEEZY: the app's setter for these holds; our row carried 'Kuntur', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "056c4566-ebec-5dc5-9787-6ca80d986392",
+      "field": "name",
+      "value": "Warm up",
+      "note": "Warm up: the app's name for these holds; our row carried 'WARM UP ?', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "056c4566-ebec-5dc5-9787-6ca80d986392",
+      "field": "setter",
+      "value": "The_Simpson",
+      "note": "Warm up: the app's setter for these holds; our row carried 'poloobloc', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "066a7017-42bb-5e50-81bc-9366dec6eae8",
+      "field": "name",
+      "value": "Big bang",
+      "note": "Big bang: the app's name for these holds; our row carried '#BIG BANG', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "066a7017-42bb-5e50-81bc-9366dec6eae8",
+      "field": "setter",
+      "value": "Kristian Løksa",
+      "note": "Big bang: the app's setter for these holds; our row carried 'HNIRTDK', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "13fe071f-58c6-5ded-9d73-70ece84ce8c6",
+      "field": "name",
+      "value": "boing!",
+      "note": "boing!: the app's name for these holds; our row carried 'BOING', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "13fe071f-58c6-5ded-9d73-70ece84ce8c6",
+      "field": "setter",
+      "value": "shomoonboards",
+      "note": "boing!: the app's setter for these holds; our row carried 'KaiW', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "14414a89-232a-5499-9961-a5a78ebaf3c2",
+      "field": "name",
+      "value": "fun climb!",
+      "note": "fun climb!: the app's name for these holds; our row carried 'FUN CLIMB', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "14414a89-232a-5499-9961-a5a78ebaf3c2",
+      "field": "setter",
+      "value": "cchhhaaaa",
+      "note": "fun climb!: the app's setter for these holds; our row carried 'Wybie', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "19935804-114c-59f6-b9a4-ac2f9ed04a59",
+      "field": "name",
+      "value": "Mr Krabs",
+      "note": "Mr Krabs: the app's name for these holds; our row carried 'MR. KRABS', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "19935804-114c-59f6-b9a4-ac2f9ed04a59",
+      "field": "setter",
+      "value": "MoonBoardSystem",
+      "note": "Mr Krabs: the app's setter for these holds; our row carried 'TheDentist', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1cba5183-2a58-5e78-9d69-8ad21d1ce808",
+      "field": "name",
+      "value": "Go Right",
+      "note": "Go Right: the app's name for these holds; our row carried 'GO RIGHT?', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1cba5183-2a58-5e78-9d69-8ad21d1ce808",
+      "field": "setter",
+      "value": "Dave Ounce",
+      "note": "Go Right: the app's setter for these holds; our row carried 'gouldinho7', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1de4f056-fa18-5069-8383-83953938ca7a",
+      "field": "name",
+      "value": "First Things First",
+      "note": "First Things First: the app's name for these holds; our row carried 'FIRST THINGS FIRST.', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1de4f056-fa18-5069-8383-83953938ca7a",
+      "field": "setter",
+      "value": "KongTutt",
+      "note": "First Things First: the app's setter for these holds; our row carried 'JayDiano', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1e8e78c1-72a5-555a-81a8-1ccb53fa566f",
+      "field": "name",
+      "value": "Mana",
+      "note": "Mana: the app's name for these holds; our row carried 'MANA.', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1e8e78c1-72a5-555a-81a8-1ccb53fa566f",
+      "field": "setter",
+      "value": "matt.rdj",
+      "note": "Mana: the app's setter for these holds; our row carried 'pyoa', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "22fc7624-ee89-5ac4-b995-47d3e4990380",
+      "field": "name",
+      "value": "Jumpy Jump",
+      "note": "Jumpy Jump: the app's name for these holds; our row carried 'JUMPY JUMP:)', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "22fc7624-ee89-5ac4-b995-47d3e4990380",
+      "field": "setter",
+      "value": "juanjuanjito",
+      "note": "Jumpy Jump: the app's setter for these holds; our row carried 'heheheha', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "2f100cd7-12ac-5d6f-b30b-12f9f15bded3",
+      "field": "name",
+      "value": "Campus #2",
+      "note": "Campus #2: the app's name for these holds; our row carried 'CAMPUS 2', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "2f100cd7-12ac-5d6f-b30b-12f9f15bded3",
+      "field": "setter",
+      "value": "OleMorten Pettersen",
+      "note": "Campus #2: the app's setter for these holds; our row carried 'Kikozen', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "2f4c3331-1d4b-559c-bc0c-935e2933d84e",
+      "field": "setter",
+      "value": "Konradius",
+      "note": "TREIBHOLZ: the app's setter for these holds; our row carried 'The_Simpson', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "2fefbbdd-2e4a-5a6c-b425-54ea9a11e4b4",
+      "field": "name",
+      "value": "one",
+      "note": "one: the app's name for these holds; our row carried 'ONE+', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "3bd4655a-5042-56af-bd51-f84968a22460",
+      "field": "name",
+      "value": "Bish Bash Bosh",
+      "note": "Bish Bash Bosh: the app's name for these holds; our row carried 'BISH, BASH, BOSH!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "3bd4655a-5042-56af-bd51-f84968a22460",
+      "field": "setter",
+      "value": "Louis_Doherty",
+      "note": "Bish Bash Bosh: the app's setter for these holds; our row carried 'St0ney', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "434edb9f-b24a-540e-90c2-78385894aaaa",
+      "field": "name",
+      "value": "V2 in my gym!",
+      "note": "V2 in my gym!: the app's name for these holds; our row carried 'V2 IN MY GYM', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "434edb9f-b24a-540e-90c2-78385894aaaa",
+      "field": "setter",
+      "value": "lekanteto",
+      "note": "V2 in my gym!: the app's setter for these holds; our row carried 'bmclimbing', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4350b5c8-1a95-5287-b2d4-6c00b2c66fb8",
+      "field": "name",
+      "value": "random 1",
+      "note": "random 1: the app's name for these holds; our row carried 'RANDOM #1', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4350b5c8-1a95-5287-b2d4-6c00b2c66fb8",
+      "field": "setter",
+      "value": "Jappez",
+      "note": "random 1: the app's setter for these holds; our row carried 'Meep Merp', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "43e2783d-e573-55d0-95bb-691867e7124f",
+      "field": "name",
+      "value": "Bosh.",
+      "note": "Bosh.: the app's name for these holds; our row carried 'BOSH', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "43e2783d-e573-55d0-95bb-691867e7124f",
+      "field": "setter",
+      "value": "Taylor de Lench",
+      "note": "Bosh.: the app's setter for these holds; our row carried 'specialhuman', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4b57ca96-f898-50a3-8c42-7d645ea76fa4",
+      "field": "name",
+      "value": "Orion’s Belt",
+      "note": "Orion’s Belt: the app's name for these holds; our row carried 'ORIONS’ BELT', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4b57ca96-f898-50a3-8c42-7d645ea76fa4",
+      "field": "setter",
+      "value": "Ashley  Grundy",
+      "note": "Orion’s Belt: the app's setter for these holds; our row carried 'Gab', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "594c8464-8bdc-59c8-9b6d-83f93e432bda",
+      "field": "name",
+      "value": "Bumped",
+      "note": "Bumped: the app's name for these holds; our row carried 'BUMPED!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "594c8464-8bdc-59c8-9b6d-83f93e432bda",
+      "field": "setter",
+      "value": "Steve Rader",
+      "note": "Bumped: the app's setter for these holds; our row carried 'yhxyh_climb', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5c41e632-a88c-5f6c-8031-0985ad92160f",
+      "field": "name",
+      "value": "Moonboard V1",
+      "note": "Moonboard V1: the app's name for these holds; our row carried 'MOONBOARD V.1', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5c41e632-a88c-5f6c-8031-0985ad92160f",
+      "field": "setter",
+      "value": "miroganoboru",
+      "note": "Moonboard V1: the app's setter for these holds; our row carried 'mb_639087857508881242', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "6a2f6e78-0902-5eb3-a9de-ccec4966374a",
+      "field": "name",
+      "value": "a.",
+      "note": "a.: the app's name for these holds; our row carried 'A', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "6a2f6e78-0902-5eb3-a9de-ccec4966374a",
+      "field": "setter",
+      "value": "Ah Hen",
+      "note": "a.: the app's setter for these holds; our row carried 'cclimbing', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "6e18093e-7cc7-53ad-bd42-67c9eba6f520",
+      "field": "name",
+      "value": "Campus #1",
+      "note": "Campus #1: the app's name for these holds; our row carried 'CAMPUS 1', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "6e18093e-7cc7-53ad-bd42-67c9eba6f520",
+      "field": "setter",
+      "value": "OleMorten Pettersen",
+      "note": "Campus #1: the app's setter for these holds; our row carried 'AlexP', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "73a2f812-549b-5b99-8d5b-d83990ee7453",
+      "field": "name",
+      "value": "# 1",
+      "note": "# 1: the app's name for these holds; our row carried '1', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "73a2f812-549b-5b99-8d5b-d83990ee7453",
+      "field": "setter",
+      "value": "Martina De Preto",
+      "note": "# 1: the app's setter for these holds; our row carried 'lubinkazubinka', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7b0c66c1-b015-5898-bf07-13ce5948e84c",
+      "field": "name",
+      "value": "why not?",
+      "note": "why not?: the app's name for these holds; our row carried 'WHY NOT', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7b0c66c1-b015-5898-bf07-13ce5948e84c",
+      "field": "setter",
+      "value": "hadi",
+      "note": "why not?: the app's setter for these holds; our row carried 'V2Boulderbros', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7deeb665-1aa1-5bb9-b8b6-fad357192690",
+      "field": "name",
+      "value": "Wall Crawl #1",
+      "note": "Wall Crawl #1: the app's name for these holds; our row carried 'WALL CRAWL 1', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "7deeb665-1aa1-5bb9-b8b6-fad357192690",
+      "field": "setter",
+      "value": "Z$",
+      "note": "Wall Crawl #1: the app's setter for these holds; our row carried 'Adrian Landreth', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "83bea432-fbbd-5d20-a797-a489ab0a38f9",
+      "field": "name",
+      "value": "good fun",
+      "note": "good fun: the app's name for these holds; our row carried 'GOOD FUN!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "83bea432-fbbd-5d20-a797-a489ab0a38f9",
+      "field": "setter",
+      "value": "Adrian Landreth",
+      "note": "good fun: the app's setter for these holds; our row carried 'ch1mp', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "845adeb1-361d-5c78-b744-39307258ae6d",
+      "field": "name",
+      "value": "don’t cut feet",
+      "note": "don’t cut feet: the app's name for these holds; our row carried 'DON’T CUT FEET!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "845adeb1-361d-5c78-b744-39307258ae6d",
+      "field": "setter",
+      "value": "jayaber",
+      "note": "don’t cut feet: the app's setter for these holds; our row carried 'Jem', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "86c96f27-a24a-5a84-9933-0935e19c3612",
+      "field": "name",
+      "value": "Felsmeister 6+",
+      "note": "Felsmeister 6+: the app's name for these holds; our row carried 'FELSMEISTER 6++', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8cd61bc9-e860-5e6b-9bc6-3825bfc75126",
+      "field": "name",
+      "value": "Jimmy's V1(?)",
+      "note": "Jimmy's V1(?): the app's name for these holds; our row carried \"JIMMY'S V1\", which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8e49c1dc-dd50-578c-b812-cc8660ccf624",
+      "field": "name",
+      "value": "This Time It’s War!",
+      "note": "This Time It’s War!: the app's name for these holds; our row carried 'THIS TIME IT’S WAR', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8e49c1dc-dd50-578c-b812-cc8660ccf624",
+      "field": "setter",
+      "value": "Kyle Knapp",
+      "note": "This Time It’s War!: the app's setter for these holds; our row carried 'Moss Delver', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8ede39e6-fc46-5288-9bdc-9645e3be06ab",
+      "field": "name",
+      "value": "Pogo For It",
+      "note": "Pogo For It: the app's name for these holds; our row carried '(PO)GO FOR IT!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8ede39e6-fc46-5288-9bdc-9645e3be06ab",
+      "field": "setter",
+      "value": "Dog Beverage",
+      "note": "Pogo For It: the app's setter for these holds; our row carried 'Logan', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9c0437e1-98a9-5e07-8666-8807ab1e77e7",
+      "field": "name",
+      "value": "BLAST!",
+      "note": "BLAST!: the app's name for these holds; our row carried 'BLAST', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9c0437e1-98a9-5e07-8666-8807ab1e77e7",
+      "field": "setter",
+      "value": "colimbs",
+      "note": "BLAST!: the app's setter for these holds; our row carried 'Hoi', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9f944436-3ab5-5f58-a6b3-6749bc370424",
+      "field": "name",
+      "value": "What?",
+      "note": "What?: the app's name for these holds; our row carried 'WHAT', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9f944436-3ab5-5f58-a6b3-6749bc370424",
+      "field": "setter",
+      "value": "nathan noble",
+      "note": "What?: the app's setter for these holds; our row carried 'Orrin', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a0990830-f4f4-597e-9176-ea3e7f3bbfd0",
+      "field": "name",
+      "value": "6c?",
+      "note": "6c?: the app's name for these holds; our row carried '6C+?', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a0990830-f4f4-597e-9176-ea3e7f3bbfd0",
+      "field": "setter",
+      "value": "phillo",
+      "note": "6c?: the app's setter for these holds; our row carried 'KonstiK', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a20eb2b8-d1e3-5d8a-9229-b168375e78f6",
+      "field": "name",
+      "value": "\"rose\"",
+      "note": "\"rose\": the app's name for these holds; our row carried 'ROSE', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a20eb2b8-d1e3-5d8a-9229-b168375e78f6",
+      "field": "setter",
+      "value": "EliasW",
+      "note": "\"rose\": the app's setter for these holds; our row carried 'DWhelps', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a48dc78d-a403-5ed4-9576-d1c7cf4dbe2c",
+      "field": "name",
+      "value": "Lullaby Fontainebleau",
+      "note": "Lullaby Fontainebleau: the app's name for these holds; our row carried 'LULLABY FONTAINEBLEAU.', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a48dc78d-a403-5ed4-9576-d1c7cf4dbe2c",
+      "field": "setter",
+      "value": "Zeitgeist0",
+      "note": "Lullaby Fontainebleau: the app's setter for these holds; our row carried 'bugerns', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c0f5e3fc-212d-5386-894d-190b818e7253",
+      "field": "name",
+      "value": "aso$2",
+      "note": "aso$2: the app's name for these holds; our row carried 'ASO2', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c0f5e3fc-212d-5386-894d-190b818e7253",
+      "field": "setter",
+      "value": "chrmar",
+      "note": "aso$2: the app's setter for these holds; our row carried 'rock hand', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c12211da-eee5-577b-bbc3-be1c9d4df521",
+      "field": "name",
+      "value": "what is this",
+      "note": "what is this: the app's name for these holds; our row carried 'WHAT IS THIS???', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c12211da-eee5-577b-bbc3-be1c9d4df521",
+      "field": "setter",
+      "value": "Alyvia",
+      "note": "what is this: the app's setter for these holds; our row carried 'ofek shuali', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1f65a90-6dc8-587c-8f7b-d2eb912848f6",
+      "field": "name",
+      "value": ".no2",
+      "note": ".no2: the app's name for these holds; our row carried 'NO2 ~', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1f65a90-6dc8-587c-8f7b-d2eb912848f6",
+      "field": "setter",
+      "value": "joseramon",
+      "note": ".no2: the app's setter for these holds; our row carried 'Tastypoipul', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d379274a-ba4f-55ba-9750-550357afcf84",
+      "field": "name",
+      "value": "easy❤️",
+      "note": "easy❤️: the app's name for these holds; our row carried 'EASY!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d379274a-ba4f-55ba-9750-550357afcf84",
+      "field": "setter",
+      "value": "D2",
+      "note": "easy❤️: the app's setter for these holds; our row carried 'dano147', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d42f069e-7ac5-5ab2-82ba-c9f0bc4a0da7",
+      "field": "name",
+      "value": "What the Deuce",
+      "note": "What the Deuce: the app's name for these holds; our row carried 'WHAT THE DEUCE?', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d42f069e-7ac5-5ab2-82ba-c9f0bc4a0da7",
+      "field": "setter",
+      "value": "Big Demeanor",
+      "note": "What the Deuce: the app's setter for these holds; our row carried 'Dog Beverage', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d49c109f-2718-535c-98e8-8f9d7f2d9133",
+      "field": "name",
+      "value": "Ananas",
+      "note": "Ananas: the app's name for these holds; our row carried 'ANA.NAS', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d49c109f-2718-535c-98e8-8f9d7f2d9133",
+      "field": "setter",
+      "value": "Krzysztof Lewko",
+      "note": "Ananas: the app's setter for these holds; our row carried 'Odal KK', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d6aa94b7-66da-5ded-827c-b77ad55676b6",
+      "field": "name",
+      "value": "GOLDFISH!",
+      "note": "GOLDFISH!: the app's name for these holds; our row carried 'GOLDFISH', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d6aa94b7-66da-5ded-827c-b77ad55676b6",
+      "field": "setter",
+      "value": "Will",
+      "note": "GOLDFISH!: the app's setter for these holds; our row carried 'mb_638979920104495745', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d7848385-c1c9-559b-84e4-1242315ebd48",
+      "field": "name",
+      "value": "Drop it!",
+      "note": "Drop it!: the app's name for these holds; our row carried 'DROP IT', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d7848385-c1c9-559b-84e4-1242315ebd48",
+      "field": "setter",
+      "value": "Brian Lee",
+      "note": "Drop it!: the app's setter for these holds; our row carried 'timboslice', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d8d6056c-2a7b-5716-b52b-edf867275447",
+      "field": "name",
+      "value": "v5 ???",
+      "note": "v5 ???: the app's name for these holds; our row carried 'V5', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d8d6056c-2a7b-5716-b52b-edf867275447",
+      "field": "setter",
+      "value": "ofek shuali",
+      "note": "v5 ???: the app's setter for these holds; our row carried 'Nadx', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d8daaee9-c9e5-5f9a-82a9-2c0e9a50a11a",
+      "field": "name",
+      "value": "Mr. Bump",
+      "note": "Mr. Bump: the app's name for these holds; our row carried 'MR BUMP', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d8daaee9-c9e5-5f9a-82a9-2c0e9a50a11a",
+      "field": "setter",
+      "value": "jakecray",
+      "note": "Mr. Bump: the app's setter for these holds; our row carried 'sam pestell', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e766458a-6e77-5d29-b1ce-7a360c89f493",
+      "field": "name",
+      "value": "1.0",
+      "note": "1.0: the app's name for these holds; our row carried '?/10', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e766458a-6e77-5d29-b1ce-7a360c89f493",
+      "field": "setter",
+      "value": "oriol",
+      "note": "1.0: the app's setter for these holds; our row carried 'Zach Spainhour', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "efe9ffcc-3909-57e4-9125-f88776a508df",
+      "field": "name",
+      "value": "nope",
+      "note": "nope: the app's name for these holds; our row carried 'NOPE!', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "efe9ffcc-3909-57e4-9125-f88776a508df",
+      "field": "setter",
+      "value": "Etak",
+      "note": "nope: the app's setter for these holds; our row carried 'Sandwich', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f0198651-d0d0-5fb9-86f5-524619ffee29",
+      "field": "name",
+      "value": "Big",
+      "note": "Big: the app's name for these holds; our row carried 'B.I.G', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f0198651-d0d0-5fb9-86f5-524619ffee29",
+      "field": "setter",
+      "value": "dojustinn",
+      "note": "Big: the app's setter for these holds; our row carried 'Eevert', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f03fedc4-d210-5f3c-81af-71f105c50ab2",
+      "field": "name",
+      "value": "b.",
+      "note": "b.: the app's name for these holds; our row carried '$B', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f03fedc4-d210-5f3c-81af-71f105c50ab2",
+      "field": "setter",
+      "value": "Ah Hen",
+      "note": "b.: the app's setter for these holds; our row carried 'Trent', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "fcf14879-456c-58be-b8dc-06f112284ec3",
+      "field": "name",
+      "value": "Mochi",
+      "note": "Mochi: the app's name for these holds; our row carried 'MOCHI?', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "fcf14879-456c-58be-b8dc-06f112284ec3",
+      "field": "setter",
+      "value": "alex___ma",
+      "note": "Mochi: the app's setter for these holds; our row carried 'smallboy', which is another problem's (official MoonBoard app, 2026-12-21)"
     }
   ]
 }

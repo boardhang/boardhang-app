@@ -449,6 +449,16 @@ the confirm dialog.
 - **The benchmark banner trigger (0018) fires on rising edges only:** an inserted benchmark, or a
   row whose `is_benchmark` goes false→true. The import's predicted event count is the operator's
   check before an apply; there is no drain, so a spurious event is retracted by hand.
+- **A row can carry a namesake's name and setter.** Fifty-one rows of 2024 @ 40° were each one
+  problem on its own holds, with the grade and counts of those holds, under the name and setter of
+  a *different* problem: one whose name is the same letters and digits once case and punctuation
+  are dropped (`B.I.G` by Eevert sat on the holds of `Big` by dojustinn; the official app has both,
+  on different holds). Forty-nine had the wrong name and setter, two only the wrong setter (EASY
+  PEASY LEMON SQUEEZY and TREIBHOLZ, where the two problems share their exact name). On 2026-12-21
+  each row kept its id and holds and took the official app's name, setter, repeats and stars for
+  those holds, and its name and setter are pinned so the feed cannot put the namesake's back. No
+  other slab showed the pattern. The sign to look for: the official app has a row's holds only
+  under another name, and has the row's name on other holds.
 - **Five rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
