@@ -1,10 +1,23 @@
 {
   "retired_ids": [
+    "08e69dd6-bd09-5c3e-8847-0677a3c8fac7",
     "1ef3a8c1-a0c7-5e7b-aade-3a40ffd3fad3",
     "487132f6-1761-52e9-9591-2753d4ba6741",
+    "581a9752-2efe-57e6-ba13-fae08f512d00",
     "726d5454-a8a3-59bc-aced-5e52d8d96d80",
+    "743e63af-90ef-57b4-8667-f4ee490e4d55",
+    "74bb1245-dd98-566c-bb68-b589ae805d29",
     "8684ee28-4f6f-5c03-802c-2bc98fb3a73b",
-    "cb359a8d-bf62-5e58-bdb4-8dec4e6dd285"
+    "8790d328-4978-52ab-9529-68752124c641",
+    "99a2587c-8346-5cab-8976-580d372acd4a",
+    "9dc186fd-5958-5fa5-bf17-3da83dd50345",
+    "a0d7e291-c35d-57e4-98a6-381b777e0eb1",
+    "a840d51b-41b9-5d5f-a1b8-a901fe68ac4c",
+    "c9c4811b-c2f0-5c56-ae12-edc76582a3fb",
+    "cb359a8d-bf62-5e58-bdb4-8dec4e6dd285",
+    "d03e5806-b364-54f3-8034-1eccf5fda491",
+    "dd5dc9d3-8b0a-5277-8cc0-d35955e5e896",
+    "f7e3d863-6aa6-5a7b-ab9b-c503fad183c6"
   ],
   "entries": [
     {
@@ -5415,6 +5428,15 @@
       "field": "setter",
       "value": "alex___ma",
       "note": "Mochi: the app's setter for these holds; our row carried 'smallboy', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "cd729c5b-b165-5c28-8ecc-f4c654a3d578",
+      "field": "setter",
+      "value": "climbnewcastle",
+      "note": "MONSTER FAMILY: the app has two problems of this name on these holds; this row has the grade and count of climbnewcastle's (6C+), not of Adamrv10's 40° benchmark, which is 6A+ with 2 repeats at 25° (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
