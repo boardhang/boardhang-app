@@ -1,5 +1,5 @@
 import { matchRemotePattern } from 'next/dist/shared/lib/match-remote-pattern'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { credits, photoRemotePatterns, photoSrc } from './gym-photos'
 
 const PROJECT = 'https://abcdefghijklmnop.supabase.co'
@@ -15,6 +15,17 @@ describe('credits', () => {
   it('names each credit once, in the order it first appears, and skips our own photos', () => {
     const photo = (credit: string | null) => ({ src: '/x.jpg', alt: 'x', credit })
     expect(credits([photo('Ada'), photo(null), photo('Bo'), photo('Ada')])).toEqual(['Ada', 'Bo'])
+  })
+})
+
+describe('next.config.ts', () => {
+  it('lets next/image fetch from the photo bucket of the project in SUPABASE_URL, and keeps a resized copy seven days', async () => {
+    vi.stubEnv('SUPABASE_URL', PROJECT)
+    vi.stubEnv('VERCEL_ENV', '')
+    const { default: config } = await import('../next.config')
+    vi.unstubAllEnvs()
+    expect(config.images?.remotePatterns).toEqual(photoRemotePatterns({ SUPABASE_URL: PROJECT }))
+    expect(config.images?.minimumCacheTTL).toBe(7 * 24 * 60 * 60)
   })
 })
 
@@ -60,6 +71,11 @@ describe('the image pattern, built from the project’s address', () => {
       'https://abcdefghijklmnop.supabase.co#x',
       'https://*.supabase.co',
       'https://**.supabase.co',
+      // other characters the image pattern reads as a glob
+      'https://!a.supabase.co',
+      'https://{a,b}.supabase.co',
+      'https://a+(b).supabase.co',
+      'https://[ab].supabase.co',
       'abcdefghijklmnop.supabase.co',
       'not an address',
     ]

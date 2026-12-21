@@ -94,7 +94,8 @@ the site and the app take them from their board tables.
 ```
 
 The site reads the table when it is built and again once a day, so a change made in the
-table reaches the site within a day without a deploy (see [The pages](#the-pages)). It reads
+table reaches the site without a deploy, usually within a day and at most two (see
+[The pages](#the-pages)). It reads
 with the service-role key, the only one that sees closed gyms, because a closed gym keeps
 its page. One thing is left out of what the site reads: a board a climber reported for a
 confirmed gym. That gym's page is indexed, so the site shows its confirmed boards only, and
@@ -572,8 +573,9 @@ described one by one below.
 ### The photo commands
 
 These work on the photo list in the database (`gym_photos`) and on the files in the
-`gym-photos` bucket ([Gym photos](#gym-photos)). The site does not read them yet: it shows
-the photos of the section above.
+`gym-photos` bucket ([Gym photos](#gym-photos)). The site reads them with the gyms, so an
+applied add or remove shows on the gym's page at its next rebuild
+([The pages](#the-pages)).
 
 ```bash
 python3 scripts/gym_admin.py photos [GYM]             # a gym's photos, or every gym's, in the order shown
@@ -640,25 +642,40 @@ removal:
 | Resized copies the site made of the photo, at addresses nothing links to once the page is rebuilt | Up to seven days. | Delete the photo's resized copies, below. |
 | The private backup repository | The next nightly run removes the file and its line. Earlier commits there still hold it, out of public view. | Replace that repository's history, below. |
 
-The ten photos the site had before photos moved to the table are also in this public
-repository's history, under `site/public/gym-photos/`, and in the site's deployments from
-that time. Taking one of those out means rewriting this repository's history and deleting
-those deployments in the Vercel dashboard, which the owner decides case by case.
+Ten photos are also in this public repository's history, under
+`site/public/gym-photos/`, and in the site's deployments from before the photos were read
+from the table. Taking one of those out means rewriting this repository's history and
+deleting those deployments in the Vercel dashboard, which the owner decides case by case.
 
-To clear the site's copies at once, from the repository root, after `remove-photo --apply`:
+To clear the site's copies sooner, in this order. The order matters: a resized address
+that is asked for while the file's own address still answers is made again and kept for
+another seven days.
 
-```bash
-# The cached gym list and every gym page: the next visit builds the page from the table.
-npx vercel@latest cache dangerously-delete --cwd site --tag gyms
+1. Before the removal, note the file's address (`photos GYM` prints it) and the address of
+   one resized copy, from the page's source (it starts `/_next/image?url=`).
+2. Run `remove-photo --apply`.
+3. Delete the cached gym list and every gym page, from the repository root. Check first
+   that `site/.vercel/project.json` names `boardhang-site`, and that the site's log shows
+   no error that starts `gyms:`: with the cached pages gone, a read that fails has no
+   earlier page to fall back on.
 
-# The resized copies of this one photo. ADDRESS is the file's address as `photos` printed it.
-npx vercel@latest cache dangerously-delete --cwd site --srcimg "ADDRESS"
-```
+   ```bash
+   npx vercel@latest cache dangerously-delete --cwd site --tag gyms
+   ```
 
-Each command shows what it will delete and asks before it does. Check that
-`site/.vercel/project.json` names `boardhang-site` first. Then open the gym's page and see
-that the photo is gone, and fetch the file's address and the address of one resized copy
-(copy it from the page's source before the removal): neither may answer with the photo.
+   The command shows what it will delete and asks before it does. Open the gym's page: it
+   is built from the table and the photo is gone.
+4. Fetch the file's address until it no longer answers with the photo. That can take up to
+   an hour. Do not open a resized address before it has stopped.
+5. Delete the photo's resized copies. `ADDRESS` is the file's address from step 1:
+
+   ```bash
+   npx vercel@latest cache dangerously-delete --cwd site --srcimg "ADDRESS"
+   ```
+
+6. Only now fetch the resized address from step 1: it must not answer with the photo. If
+   it does, the file was still answering somewhere: wait out the hour since the removal
+   and run step 5 again.
 
 To replace the private repository's history, so that no commit holds the file:
 
@@ -1377,8 +1394,10 @@ owner's shell points at production: check that line before any `--apply`.
    ran from the branch too, and its only change on `gym-data-backup` is the README.
 5. Merge the pull request with the table's commands and the backup job. The app deploys
    on the merge and uses no photos.
-6. Check that the photos are in place, and that the public key sees no file and can upload
-   none:
+6. Check that the table holds the photos the site is to show, and that the public key sees
+   no file and can upload none. `photos` must list every photo the live site shows at
+   that moment, gym by gym and in order: the site shows the table's photos and no other
+   from step 7 on, so a missing one stops the rollout here.
 
    ```bash
    python3 scripts/gym_admin.py photos
@@ -1410,19 +1429,19 @@ owner's shell points at production: check that line before any `--apply`.
    ```
 
 8. Rehearse a take-down on the live site: add a throwaway photo of our own to one gym,
-   wait until its live page shows it, remove it, and follow
-   [Take a photo down](#take-a-photo-down). The page, the file's address and a resized
-   address must stop serving it.
+   wait until its live page shows it, and follow [Take a photo down](#take-a-photo-down)
+   step by step, in its order. The page, the file's address and a resized address must
+   stop serving it.
 9. In the first days, look at the site's logs for errors that start `gyms:`, at the next
    two scheduled runs of the backup workflow, and after a week at the project's count of
    image transformations in the Vercel dashboard.
 
 **Going back from the site switch**: promote the deployment from before it
 (`npx vercel@latest promote` with that deployment's address), or revert the site's change
-and deploy. Both are clean only while the table holds exactly the photos the old code
-listed. After a `remove-photo`, going back would publish the removed file again from the
-old code, and after an `add-photo` the new photo would vanish from the site. From the first
-add or remove onward, fix forward.
+and deploy. Both are clean only while the table holds exactly the photos that deployment
+has in its own code. After a `remove-photo`, going back would publish the removed file
+again from that code, and after an `add-photo` the new photo would vanish from the site.
+From the first add or remove onward, fix forward.
 
 **Going back on the table and the bucket** is possible only while no site reads the table:
 revert the pull request that added the commands and the photo job. The table and the bucket

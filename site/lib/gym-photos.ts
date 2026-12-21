@@ -50,8 +50,8 @@ export function photoRemotePatterns(env: Record<string, string | undefined>): Re
  *  slashes; null for any other. */
 function projectHost(address = ''): string | null {
   const trimmed = address.replace(/\/+$/, '')
-  // A star in the host would be read as a wildcard by the image pattern, and `?` or `#`
-  // starts a part that a bare address lacks, even when nothing follows it.
+  // A star in the host is a wildcard to the image pattern, and `?` or `#` starts a part that
+  // a bare address lacks, even when nothing follows it.
   if (/[*?#]/.test(trimmed)) return null
   let url: URL
   try {
@@ -60,5 +60,6 @@ function projectHost(address = ''): string | null {
     return null
   }
   const bare = url.protocol === 'https:' && !url.port && !url.username && !url.password && url.pathname === '/'
-  return bare ? url.hostname : null
+  // Letters, digits, dots and hyphens only: the image pattern reads other characters as a glob.
+  return bare && /^[a-z0-9.-]+$/.test(url.hostname) ? url.hostname : null
 }

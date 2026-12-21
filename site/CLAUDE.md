@@ -67,7 +67,9 @@ local `npm run build` needs them too, and the shell's `SUPABASE_*` variables are
 **production** — never build with them. A local build needs a project with at least 600 gyms
 and its service-role key set inline (`env -u SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY
 SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… npm run build`), or a local stand-in that answers
-`/rest/v1/gyms` like PostgREST (gym photos do not load against a stand-in on `http`). `npm test` needs neither: it runs on fixtures.
+`/rest/v1/gyms` like PostgREST, each row with a `gym_photos` list. Leave those lists empty: the
+site loads photos from a plain `https://` project only, and `next dev` fails a page whose
+photo is from anywhere else. `npm test` needs neither: it runs on fixtures.
 
 ### If you ever re-add the apex domain in the dashboard
 
