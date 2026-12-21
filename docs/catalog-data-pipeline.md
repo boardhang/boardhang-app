@@ -522,10 +522,9 @@ the confirm dialog.
   app's numbers; a refresh alone leaves them as they are. The price is counts that stand still
   between passes: a fresh feed is close to the app on most rows (Mini 2020 @ 40° that day: 3,225
   of 3,806 returned rows equal, all but 36 within three), but nothing in it says which rows are
-  the wrong ones. One row had no problem in the app to take
-  numbers from and kept its own: Blade Runner (2016 @ 40°), which the app has without our A6 start
-  hold. Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
-- **Seventy-six rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+  the wrong ones.
+  Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
+- **Seventy-seven rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
   jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
@@ -539,7 +538,10 @@ the confirm dialog.
   pointed at any: 2016 @ 40° (22, among them SUNNY SIDE and Dead Line, whose setter has no problem
   left in the app), Masters 2017 @ 40° (26), Masters 2017 @ 25° (3), Masters 2019 @ 40° (6) and
   2024 @ 40° (1). For 48 the app has nothing on the holds; for 10 it has only another setter's
-  problem under another name. None was a benchmark. All seventy-six
+  problem under another name. None was a benchmark. The last is the second Blade Runner of 2016
+  @ 40°, retired that day too: a copy of the live row with one more start hold (A6), where the
+  official app has the one problem, without A6, and no ascent, list, queue, session or beta video
+  row pointed at the copy. All seventy-seven
   are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
   quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
   tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
