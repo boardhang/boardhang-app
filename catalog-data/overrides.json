@@ -1,23 +1,81 @@
 {
   "retired_ids": [
+    "022f6018-0288-574b-a5e8-3b7bd46cd03a",
+    "0288aa1e-9adc-5f7c-8447-d5f24902ca2e",
     "08e69dd6-bd09-5c3e-8847-0677a3c8fac7",
+    "0a99ac18-19f8-546a-a774-32e2026b87b3",
+    "0ad57d97-09af-5015-bead-213cdfa6bc1c",
+    "0b792c80-159d-59e9-873b-58fb40239516",
+    "12c1202f-6269-513c-b2b7-4c4169825e76",
     "1ef3a8c1-a0c7-5e7b-aade-3a40ffd3fad3",
+    "2202fce4-d955-507d-9088-f992599b387f",
+    "2b524877-3b5d-567d-b36e-c74a1f887a50",
+    "2bf43768-aece-57c2-8032-fcb3b3c4e4cf",
+    "386c06d4-681c-5047-ae06-559889fe8daf",
+    "3bcb49a3-bbc2-5bca-8509-7f8e435071e1",
+    "3f99076b-d173-577e-87b6-3a5c1aa94159",
+    "40177930-42fd-5343-bbcb-4a69f2cfba67",
+    "42e71332-9380-5684-a4e1-71282b094547",
     "487132f6-1761-52e9-9591-2753d4ba6741",
+    "498feaa3-8a3c-5bf1-adde-6965cbf2473c",
+    "49f1520e-c3c5-51e9-a202-e1180a680cd2",
     "581a9752-2efe-57e6-ba13-fae08f512d00",
+    "60ef71a2-6c7d-5438-9c29-d013b91d8caa",
+    "62ba0b2c-db8a-5be0-a505-e8361eae4f0f",
+    "62d39741-6b2d-5a45-8789-a7766863a030",
+    "65f184d9-cdef-581e-a232-c2730718f4d3",
+    "6b29922d-9408-53db-a4dd-0aad1c9acc38",
+    "7171fffc-fa1e-539c-ae54-5682ff1885ad",
     "726d5454-a8a3-59bc-aced-5e52d8d96d80",
     "743e63af-90ef-57b4-8667-f4ee490e4d55",
+    "7483c326-7fe0-533b-8a98-9ecb60b18078",
     "74bb1245-dd98-566c-bb68-b589ae805d29",
+    "75fa031d-1665-581d-8fe2-1f79a8c70d07",
+    "78568258-8ac1-5834-a581-f592f484fd5e",
+    "793ebdfd-0be3-5e80-9e07-0c0f3b68707e",
+    "82429e5e-d043-5697-8486-86dcecc1f93e",
+    "830bbd3b-82bd-5d69-9c7e-e115f32b5ef2",
     "8684ee28-4f6f-5c03-802c-2bc98fb3a73b",
     "8790d328-4978-52ab-9529-68752124c641",
+    "8bb99f5a-3414-5677-8d96-feb40da17d3b",
+    "8d38198e-92d9-542f-b2b5-a34e25fcb38b",
+    "8ef883b4-71c5-55eb-b2b1-d1372ecac176",
+    "90358b5d-0a41-509b-a4ba-fedd5d909f91",
+    "92645b44-5210-516c-b1a1-344ad59dfccf",
+    "94339a17-d551-5abe-9ce8-7e46b35ca6a8",
+    "9455cd8e-5398-5bcd-b4d1-6ce4bf70f76b",
+    "993d6b37-ff7b-5e5b-be3e-a0bf1b326e1d",
     "99a2587c-8346-5cab-8976-580d372acd4a",
     "9dc186fd-5958-5fa5-bf17-3da83dd50345",
     "a0d7e291-c35d-57e4-98a6-381b777e0eb1",
+    "a1d5a0a9-fcd2-52ba-8e51-3a6615704b69",
+    "a68dd773-bd5f-50fc-be94-f9622ba455be",
     "a840d51b-41b9-5d5f-a1b8-a901fe68ac4c",
+    "a98a746f-7fe6-545e-8583-eef41bffde39",
+    "b062692f-851c-5367-b621-01bff28be2b0",
+    "b2a48318-40a4-5f51-b0c0-4e2fdac68a33",
+    "b510e297-e360-551a-a2ed-6c5acd5bcbfb",
+    "b5f91977-85e5-5f75-9ee9-4f312a4806b9",
     "c9c4811b-c2f0-5c56-ae12-edc76582a3fb",
     "cb359a8d-bf62-5e58-bdb4-8dec4e6dd285",
+    "cbdf238b-856c-54c8-aa63-51e612dbcac3",
     "d03e5806-b364-54f3-8034-1eccf5fda491",
+    "d331c543-8ec9-5bfd-9db9-3e0bbf015490",
+    "d55ad8b0-13e9-5691-9a61-37b3082af30a",
+    "d5eddf19-3f7d-5676-b8a2-b2cbdc983304",
+    "dc2fa444-bfaa-5953-9007-2a761a220847",
     "dd5dc9d3-8b0a-5277-8cc0-d35955e5e896",
-    "f7e3d863-6aa6-5a7b-ab9b-c503fad183c6"
+    "de95cfa9-b38e-5027-a507-c85b865d3eab",
+    "de99854e-ff4d-587e-8296-9906fb175dc0",
+    "df247b11-967d-5c50-8c6d-179092b30875",
+    "e36bef29-6433-50a6-82ac-5de218be2230",
+    "e53650c2-c118-5f17-a08f-530baad954a8",
+    "e975cf85-7408-5ef1-a39c-3fce1afbb809",
+    "ec8148b6-15b9-5f66-9e14-8db81baa7924",
+    "f499fd56-3646-5940-be77-46d28782659d",
+    "f7e3d863-6aa6-5a7b-ab9b-c503fad183c6",
+    "f84baf0a-7e44-5a9b-b29b-8dae4486e114",
+    "fd5c61ed-ef65-5b4e-8e54-cd8972b8d318"
   ],
   "entries": [
     {
@@ -98,8 +156,8 @@
       "angle": 40,
       "id": "2a93e80b-43be-5e68-bea3-650bd54f02bc",
       "field": "repeats",
-      "value": 2477,
-      "note": "SICK AND SOUND: boardsesh counts 9; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 3570,
+      "note": "SICK AND SOUND: boardsesh counts 9; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -152,8 +210,8 @@
       "angle": 40,
       "id": "943abace-8ec7-59e9-bfe9-9e50d59bbd54",
       "field": "repeats",
-      "value": 1005,
-      "note": "28 DEGREES: boardsesh counts 4; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 1749,
+      "note": "28 DEGREES: boardsesh counts 4; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -197,8 +255,8 @@
       "angle": 40,
       "id": "e88811eb-2655-5f5a-967c-468ddb8e0b61",
       "field": "repeats",
-      "value": 155,
-      "note": "BILLY MAVERICK: boardsesh counts 30; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 435,
+      "note": "BILLY MAVERICK: boardsesh counts 30; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -233,8 +291,8 @@
       "angle": 25,
       "id": "3601c451-825c-5b53-b35d-4e767e3fe01f",
       "field": "repeats",
-      "value": 1391,
-      "note": "DUQUE DE AHUMADA: our row counted 105; drop this pin once boardsesh's count is real (official MoonBoard app, 2026-11-27)"
+      "value": 321,
+      "note": "DUQUE DE AHUMADA: our row counted 105; drop this pin once boardsesh's count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -242,8 +300,8 @@
       "angle": 25,
       "id": "3601c451-825c-5b53-b35d-4e767e3fe01f",
       "field": "stars",
-      "value": 4,
-      "note": "DUQUE DE AHUMADA: held with the repeat count (official MoonBoard app, 2026-11-15)"
+      "value": 5,
+      "note": "DUQUE DE AHUMADA: held with the repeat count (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -269,8 +327,8 @@
       "angle": 40,
       "id": "ada7d159-cba6-5bd5-91b6-06bf2a8832ba",
       "field": "repeats",
-      "value": 1174,
-      "note": "ME TIME: boardsesh counts 11; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 1951,
+      "note": "ME TIME: boardsesh counts 11; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -305,8 +363,8 @@
       "angle": 40,
       "id": "0261782d-fc25-5265-95ba-e8805896a23c",
       "field": "repeats",
-      "value": 338,
-      "note": "SHORT STACK: boardsesh counts 13; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 1119,
+      "note": "SHORT STACK: boardsesh counts 13; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -314,8 +372,8 @@
       "angle": 40,
       "id": "0261782d-fc25-5265-95ba-e8805896a23c",
       "field": "stars",
-      "value": 4,
-      "note": "SHORT STACK: held with the repeat count (official MoonBoard app, 2026-11-15)"
+      "value": 5,
+      "note": "SHORT STACK: held with the repeat count (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -341,8 +399,8 @@
       "angle": 40,
       "id": "4f800c98-3db5-5eb5-aab8-a97aa3300a82",
       "field": "repeats",
-      "value": 156,
-      "note": "EARTH BENDER: boardsesh counts 15; drop this pin once its count is real (official MoonBoard app, 2026-11-15)"
+      "value": 453,
+      "note": "EARTH BENDER: boardsesh counts 15; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -377,8 +435,8 @@
       "angle": 40,
       "id": "711ebbe3-8abb-5598-8f53-c4fb4009b754",
       "field": "repeats",
-      "value": 249,
-      "note": "OZARK TRAIL: boardsesh counts fewer (22 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 332,
+      "note": "OZARK TRAIL: boardsesh counts fewer (22 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -413,8 +471,8 @@
       "angle": 40,
       "id": "8dad358e-cb81-5f27-92e0-3aa9471fc574",
       "field": "repeats",
-      "value": 232,
-      "note": "HOT DOG WATER: boardsesh counts fewer (28 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 300,
+      "note": "HOT DOG WATER: boardsesh counts fewer (28 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -449,8 +507,8 @@
       "angle": 40,
       "id": "8e9b7b7b-e47f-5ee4-96d4-8762060bf3eb",
       "field": "repeats",
-      "value": 285,
-      "note": "FAIRER WINDS: boardsesh counts fewer (55 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 365,
+      "note": "FAIRER WINDS: boardsesh counts fewer (55 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -485,8 +543,8 @@
       "angle": 40,
       "id": "cf755967-4c2a-57f6-b33c-06cb35ba35f3",
       "field": "repeats",
-      "value": 235,
-      "note": "ROOT BEER TIME: boardsesh counts fewer (21 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 303,
+      "note": "ROOT BEER TIME: boardsesh counts fewer (21 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -773,8 +831,8 @@
       "angle": 40,
       "id": "e94e3666-334d-5929-b66a-bd6d3086daed",
       "field": "repeats",
-      "value": 102,
-      "note": "COLD THERAPY: boardsesh counts fewer (14 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 156,
+      "note": "COLD THERAPY: boardsesh counts fewer (14 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -791,8 +849,8 @@
       "angle": 40,
       "id": "730c21a3-1e27-584b-96f5-a4d79e98b8dd",
       "field": "repeats",
-      "value": 153,
-      "note": "THE KING IN YELLOW: boardsesh counts fewer (37 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 209,
+      "note": "THE KING IN YELLOW: boardsesh counts fewer (37 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -809,8 +867,8 @@
       "angle": 40,
       "id": "68d9c308-4bff-55cc-a36f-00fcfeef9723",
       "field": "repeats",
-      "value": 157,
-      "note": "VOLUME DAY: boardsesh counts fewer (18 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 207,
+      "note": "VOLUME DAY: boardsesh counts fewer (18 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -818,8 +876,8 @@
       "angle": 40,
       "id": "68d9c308-4bff-55cc-a36f-00fcfeef9723",
       "field": "stars",
-      "value": 5,
-      "note": "VOLUME DAY: held with the repeat count (official MoonBoard app, 2026-11-27)"
+      "value": 4,
+      "note": "VOLUME DAY: held with the repeat count (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -827,8 +885,8 @@
       "angle": 40,
       "id": "be6e67a6-f189-5f54-a764-0ae917abb79d",
       "field": "repeats",
-      "value": 230,
-      "note": "THE FIRST 1000: boardsesh counts fewer (80 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 277,
+      "note": "THE FIRST 1000: boardsesh counts fewer (80 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -845,8 +903,8 @@
       "angle": 40,
       "id": "66648923-0a38-5493-a519-b431f6c9c7a3",
       "field": "repeats",
-      "value": 201,
-      "note": "HOATA BUA: boardsesh counts fewer (35 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 270,
+      "note": "HOATA BUA: boardsesh counts fewer (35 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -863,8 +921,8 @@
       "angle": 40,
       "id": "f5fcc4af-aa43-568a-9867-8362b5b733e7",
       "field": "repeats",
-      "value": 47,
-      "note": "OVERNIGHT LOW: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-11-27)"
+      "value": 76,
+      "note": "OVERNIGHT LOW: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -881,8 +939,8 @@
       "angle": 40,
       "id": "71a7e218-cfdd-50db-862f-3437c3211427",
       "field": "repeats",
-      "value": 53,
-      "note": "WEAVER: boardsesh counts fewer (1 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 80,
+      "note": "WEAVER: boardsesh counts fewer (1 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -899,8 +957,8 @@
       "angle": 40,
       "id": "6d06249a-3d07-5c26-968b-4dc012f34a02",
       "field": "repeats",
-      "value": 62,
-      "note": "MOTHER'S MILK: boardsesh counts fewer (3 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 88,
+      "note": "MOTHER'S MILK: boardsesh counts fewer (3 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -917,8 +975,8 @@
       "angle": 40,
       "id": "67b26667-d36a-5d23-bcf7-06c88619066a",
       "field": "repeats",
-      "value": 64,
-      "note": "PASCAL: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-11-27)"
+      "value": 101,
+      "note": "PASCAL: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -935,8 +993,8 @@
       "angle": 40,
       "id": "71822dfe-59c2-54cb-97b2-e62e3a9357e1",
       "field": "repeats",
-      "value": 78,
-      "note": "BABY'S FIRST HANDJAM: boardsesh counts fewer (5 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 106,
+      "note": "BABY'S FIRST HANDJAM: boardsesh counts fewer (5 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -953,8 +1011,8 @@
       "angle": 40,
       "id": "ba223477-1cba-5ae7-897b-d71b72be95b9",
       "field": "repeats",
-      "value": 85,
-      "note": "FIRE DRILL: boardsesh counts fewer (6 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 120,
+      "note": "FIRE DRILL: boardsesh counts fewer (6 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -971,8 +1029,8 @@
       "angle": 40,
       "id": "af315a33-2f6e-5988-b173-3363b386f79a",
       "field": "repeats",
-      "value": 87,
-      "note": "FINITO: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-11-27)"
+      "value": 141,
+      "note": "FINITO: hand-added count; holds it if boardsesh's copy arrives with fewer (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -989,8 +1047,8 @@
       "angle": 40,
       "id": "c9045c73-cb58-5175-9306-79c9ac3147ab",
       "field": "repeats",
-      "value": 113,
-      "note": "KING 👑 MARRA: boardsesh counts fewer (19 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 159,
+      "note": "KING 👑 MARRA: boardsesh counts fewer (19 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1007,8 +1065,8 @@
       "angle": 40,
       "id": "8298515c-1a53-54ac-815d-6811e3bb609a",
       "field": "repeats",
-      "value": 96,
-      "note": "MATCH ME IF YOU CAN: boardsesh counts fewer (10 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 138,
+      "note": "MATCH ME IF YOU CAN: boardsesh counts fewer (10 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1025,8 +1083,8 @@
       "angle": 40,
       "id": "62e235ef-d2ea-5636-ad54-87aa3820e5b2",
       "field": "repeats",
-      "value": 128,
-      "note": "LUCKY NUMBER SLEVIN: boardsesh counts fewer (30 at entry); drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 171,
+      "note": "LUCKY NUMBER SLEVIN: boardsesh counts fewer (30 at entry); drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1079,8 +1137,8 @@
       "angle": 40,
       "id": "9d538508-daf2-5c9a-9ce5-e1391bcef09e",
       "field": "repeats",
-      "value": 1391,
-      "note": "DUQUE DE AHUMADA: boardsesh counts 1 at 40°; drop this pin once its count is real (official MoonBoard app, 2026-11-27)"
+      "value": 1612,
+      "note": "DUQUE DE AHUMADA: boardsesh counts 1 at 40°; drop this pin once its count is real (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1178,8 +1236,8 @@
       "angle": 40,
       "id": "f6e9d016-97e9-526d-beaf-efa0bd77a967",
       "field": "repeats",
-      "value": 309,
-      "note": "FIRE CLIMB: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+      "value": 336,
+      "note": "FIRE CLIMB: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1196,8 +1254,8 @@
       "angle": 40,
       "id": "90c4329b-02e6-58de-b1cd-109024cca38a",
       "field": "repeats",
-      "value": 309,
-      "note": "SHORT AND STOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+      "value": 358,
+      "note": "SHORT AND STOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1214,8 +1272,8 @@
       "angle": 40,
       "id": "c139e8d2-656e-519f-8b9e-ad554976d784",
       "field": "repeats",
-      "value": 256,
-      "note": "COLLEGE DROPOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+      "value": 313,
+      "note": "COLLEGE DROPOUT: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1232,8 +1290,8 @@
       "angle": 40,
       "id": "b8d6fcf4-7a96-535d-9eb4-1cae093e525f",
       "field": "repeats",
-      "value": 372,
-      "note": "BAD MOONWALKING: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-10)"
+      "value": 500,
+      "note": "BAD MOONWALKING: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1268,8 +1326,8 @@
       "angle": 40,
       "id": "5a1768f4-d320-5ab6-aa34-d05ce62d42bf",
       "field": "repeats",
-      "value": 475,
-      "note": "SHOULDER TO CRY ON: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 573,
+      "note": "SHOULDER TO CRY ON: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1304,8 +1362,8 @@
       "angle": 40,
       "id": "8c346087-b8ff-57ed-899f-b8918aec9eb4",
       "field": "repeats",
-      "value": 353,
-      "note": "TRIAL BY CRIMPS: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 420,
+      "note": "TRIAL BY CRIMPS: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1349,8 +1407,8 @@
       "angle": 40,
       "id": "7467c8c2-9ce2-59f5-a3b6-91fc6ddd626f",
       "field": "repeats",
-      "value": 249,
-      "note": "CANTERBURY TALES: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 301,
+      "note": "CANTERBURY TALES: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1385,8 +1443,8 @@
       "angle": 40,
       "id": "5faf1644-b24f-53cf-9eb8-54187144e7a1",
       "field": "repeats",
-      "value": 212,
-      "note": "一級 ❤️: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 258,
+      "note": "一級 ❤️: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1421,8 +1479,8 @@
       "angle": 40,
       "id": "c1d970e4-bcc0-56ca-a810-1f239c3624b1",
       "field": "repeats",
-      "value": 295,
-      "note": "COMMUNITY PINCH: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 343,
+      "note": "COMMUNITY PINCH: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1565,8 +1623,8 @@
       "angle": 40,
       "id": "65ae02b2-1bc0-5eca-ab3e-12360c6a13fd",
       "field": "repeats",
-      "value": 56,
-      "note": "DAWNWALKER: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 57,
+      "note": "DAWNWALKER: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -1601,8 +1659,8 @@
       "angle": 40,
       "id": "c6c28573-7de6-5719-9320-3c8116a2dd46",
       "field": "repeats",
-      "value": 46,
-      "note": "BOING!!!: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-20)"
+      "value": 47,
+      "note": "BOING!!!: official app's repeat count; boardsesh's is lower (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",

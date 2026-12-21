@@ -474,7 +474,16 @@ the confirm dialog.
   a "(V…)" suffix); Masters 2017 @ 25°: Curious Yellow 1.0 (one space, not two); Masters 2019 @
   40°: EASY ACG35 and PURE ACG35 (were ACG32); Masters 2019 @ 25°: STARK (was "Stark by
   Jessica_climbs").
-- **Eighteen rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+- **Repeats and stars are the official app's, as of 2026-12-21.** One pass set both fields on every
+  row from the official app: each row took the numbers of the app's problem with the same holds
+  and name (same setter first), at the row's own angle only, since a problem set at 40° and 25°
+  has a separate count for each. 27,641 rows changed; where it differed, the feed's count was
+  mostly an older one, and on some rows another angle's. The pass added no pins, so the feed still
+  owns both fields: a merge puts the feed's counts back on every row it returns that has no pin.
+  After a refresh, run the pass again before deploying. One row had no problem in the app to take
+  numbers from and kept its own: Blade Runner (2016 @ 40°), which the app has without our A6 start
+  hold. Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
+- **Seventy-six rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
   jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
@@ -483,7 +492,12 @@ the confirm dialog.
   live row with the same holds and name and an older, lower repeat count, where the official app
   has one problem: 12 Monkeys, Back Three-some: 3ea hand, brd rpts, Do what feels good, gay alberto
   (the copy credited to simone antuzzi), hahaaa, Nut, P.E.Training, Salad Days, Shoulder Monkey,
-  Wander, When Nietzsche Wept and Yellow Snake. All eighteen
+  Wander, When Nietzsche Wept and Yellow Snake. Fifty-eight more were retired the same day because
+  the official app no longer has them and no ascent, list, queue, session or beta video row
+  pointed at any: 2016 @ 40° (22, among them SUNNY SIDE and Dead Line, whose setter has no problem
+  left in the app), Masters 2017 @ 40° (26), Masters 2017 @ 25° (3), Masters 2019 @ 40° (6) and
+  2024 @ 40° (1). For 48 the app has nothing on the holds; for 10 it has only another setter's
+  problem under another name. None was a benchmark. All seventy-six
   are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
   quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
   tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
