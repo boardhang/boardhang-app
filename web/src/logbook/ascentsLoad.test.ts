@@ -1,7 +1,8 @@
 // loadAscents must read the WHOLE logbook. Hosted PostgREST caps every read at 1000
 // rows and hands back the first 1000 without an error, so a single unpaged select
 // silently truncated logbooks past that size (#230). These tests drive a fake
-// PostgREST that enforces the cap and pages by `range()`.
+// PostgREST that enforces the cap and answers the "rows after this one" filter the
+// load pages with.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,8 +24,9 @@ interface FakeRow {
 const server = vi.hoisted(() => ({
   /** The table, already in the order the query asks for (newest first). */
   rows: [] as FakeRow[],
-  /** Requests seen: the range asked for and the order() calls. */
-  requests: [] as { from: number; to: number; orders: [string, boolean][] }[],
+  /** Requests seen: the id of the row the page starts after (null = the first page)
+   *  and the order() calls. */
+  requests: [] as { afterId: string | null; orders: [string, boolean][] }[],
   /** Fail the request with this index (0-based), or -1 for never. */
   failAt: -1,
   /** Called before each response; lets a test change the table between pages, or
@@ -32,10 +34,14 @@ const server = vi.hoisted(() => ({
   beforeRespond: null as null | ((requestIndex: number) => void | Promise<void>),
   /** The signed-in user, or null for signed out. */
   userId: 'u1' as string | null,
-  /** Called before each write answers; lets a test hold a write open. */
-  beforeWrite: null as null | (() => void | Promise<void>),
+  /** Called before each write answers; lets a test hold a write open, or fail just
+   *  that write by answering 'fail'. */
+  beforeWrite: null as null | (() => void | 'fail' | Promise<void | 'fail'>),
   /** Make every write fail. */
   failWrites: false,
+  /** Make the session read fail the way an expired token with a failed refresh does:
+   *  no session AND an error. */
+  sessionError: null as string | null,
 }))
 
 const MAX_ROWS = 1000
@@ -43,22 +49,31 @@ const MAX_ROWS = 1000
 vi.mock('../supabase/client', () => ({
   supabase: {
     auth: {
-      getSession: async () => ({
-        data: { session: server.userId ? { user: { id: server.userId } } : null },
-      }),
+      getSession: async () =>
+        server.sessionError
+          ? { data: { session: null }, error: { message: server.sessionError } }
+          : {
+              data: { session: server.userId ? { user: { id: server.userId } } : null },
+              error: null,
+            },
     },
     from: () => {
       const orders: [string, boolean][] = []
-      let range: [number, number] | null = null
+      let limit = Infinity
+      let after: { date: string; id: string } | null = null
       const respond = async () => {
         const index = server.requests.length
-        server.requests.push({ from: range?.[0] ?? 0, to: range?.[1] ?? Infinity, orders })
+        server.requests.push({ afterId: after?.id ?? null, orders })
         await server.beforeRespond?.(index)
         if (index === server.failAt) return { data: null, error: { message: 'network down' } }
-        const [from, to] = range ?? [0, Infinity]
-        // The cap applies whatever range was asked for.
-        const end = Math.min(to + 1, from + MAX_ROWS)
-        return { data: server.rows.slice(from, end), error: null }
+        const start = after
+        const rows = start
+          ? server.rows.filter(
+              (r) => r.date < start.date || (r.date === start.date && r.id > start.id),
+            )
+          : server.rows
+        // The cap applies whatever limit was asked for.
+        return { data: rows.slice(0, Math.min(limit, MAX_ROWS)), error: null }
       }
       const query = {
         select: () => query,
@@ -67,8 +82,16 @@ vi.mock('../supabase/client', () => ({
           orders.push([column, opts?.ascending ?? true])
           return query
         },
-        range: (from: number, to: number) => {
-          range = [from, to]
+        limit: (count: number) => {
+          limit = count
+          return query
+        },
+        // Only the one filter the load sends: older than a row, or the same instant
+        // with a later id. Anything else is a bug in the query, so it throws.
+        or: (filter: string) => {
+          const m = /^date\.lt\."([^"]+)",and\(date\.eq\."([^"]+)",id\.gt\."([^"]+)"\)$/.exec(filter)
+          if (!m || m[1] !== m[2]) throw new Error(`unexpected filter: ${filter}`)
+          after = { date: m[1], id: m[3] }
           return query
         },
         then: (
@@ -80,8 +103,8 @@ vi.mock('../supabase/client', () => ({
         upsert: (row: Record<string, unknown>) => ({
           select: () => ({
             single: async () => {
-              await server.beforeWrite?.()
-              return server.failWrites
+              const outcome = await server.beforeWrite?.()
+              return server.failWrites || outcome === 'fail'
                 ? { data: null, error: { message: 'write failed' } }
                 : { data: row, error: null }
             },
@@ -89,8 +112,9 @@ vi.mock('../supabase/client', () => ({
         }),
         update: () => ({
           eq: async () => {
-            await server.beforeWrite?.()
-            return { error: server.failWrites ? { message: 'write failed' } : null }
+            const outcome = await server.beforeWrite?.()
+            const failed = server.failWrites || outcome === 'fail'
+            return { error: failed ? { message: 'write failed' } : null }
           },
         }),
       }
@@ -151,6 +175,18 @@ function holdRequest(index: number): { reached: Promise<void>; release: () => vo
   return { reached, release }
 }
 
+/** Let everything already queued run (a fake request answers within a few turns). */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+/** Hold every write open. `answer(n, outcome)` lets the n-th write (0-based) answer. */
+function holdWrites(): { answer: (n: number, outcome?: 'fail') => void } {
+  const gates: ((outcome: void | 'fail') => void)[] = []
+  server.beforeWrite = () => new Promise<void | 'fail'>((resolve) => gates.push(resolve))
+  return { answer: (n, outcome) => gates[n](outcome) }
+}
+
 function newAscent(id: string, overrides: Partial<NewAscent> = {}): NewAscent {
   return {
     id,
@@ -177,6 +213,7 @@ beforeEach(() => {
   server.userId = 'u1'
   server.beforeWrite = null
   server.failWrites = false
+  server.sessionError = null
 })
 
 describe('loadAscents — reads past the 1000-row cap', () => {
@@ -189,11 +226,8 @@ describe('loadAscents — reads past the 1000-row cap', () => {
     expect(state.ascents).toHaveLength(2345)
     expect(state.ascents[0].id).toBe('a-00000')
     expect(state.ascents[2344].id).toBe('a-02344')
-    expect(server.requests.map((r) => [r.from, r.to])).toEqual([
-      [0, 999],
-      [1000, 1999],
-      [2000, 2999],
-    ])
+    // Each page starts after the last row of the one before.
+    expect(server.requests.map((r) => r.afterId)).toEqual([null, 'a-00999', 'a-01999'])
   })
 
   it('makes one request when the logbook fits in one page', async () => {
@@ -227,19 +261,36 @@ describe('loadAscents — reads past the 1000-row cap', () => {
     }
   })
 
-  it('keeps one copy of a row that shifts onto the next page between requests', async () => {
+  it('reads rows that share one timestamp across a page boundary once each', async () => {
     server.rows = makeRows(1500)
-    // A send logged on another device between page 1 and page 2 pushes every row down
-    // one place, so row 999 comes back again at the top of page 2.
+    // An imported day: rows 990–1010 carry the same instant, so the id breaks the tie.
+    const sharedDate = server.rows[990].date
+    for (let i = 990; i <= 1010; i++) server.rows[i] = { ...server.rows[i], date: sharedDate }
+
+    const state = await loadAndReadState()
+
+    const ids = state.ascents.map((a) => a.id)
+    expect(ids).toHaveLength(1500)
+    expect(new Set(ids).size).toBe(1500)
+  })
+
+  it('keeps one copy of a row that comes back on a later page', async () => {
+    server.rows = makeRows(1500)
+    // Another device moves a row already read to an older date between page 1 and
+    // page 2, so page 2 holds it again.
     server.beforeRespond = (index) => {
-      if (index === 1) server.rows = [...makeRows(1).map((r) => ({ ...r, id: 'new' })), ...server.rows]
+      if (index !== 1) return
+      const moved = { ...server.rows[5], date: server.rows[1200].date }
+      server.rows = server.rows.filter((r) => r.id !== moved.id)
+      server.rows.splice(1199, 0, moved)
     }
 
     const state = await loadAndReadState()
 
     const ids = state.ascents.map((a) => a.id)
-    expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toContain('a-00999')
+    expect(ids).toHaveLength(1500)
+    expect(new Set(ids).size).toBe(1500)
+    expect(state.ascents.find((a) => a.id === 'a-00005')?.date).toBe(server.rows[1200].date)
   })
 
   it('fails the whole load when a later page fails, keeping what was shown before', async () => {
@@ -320,6 +371,33 @@ describe('loadAscents — writes made while a load is running', () => {
     expect(ids).toHaveLength(1499)
   })
 
+  it('keeps an edit that was sent before the load and answered during it', async () => {
+    server.rows = makeRows(1500)
+    await loadAscents()
+    server.requests.length = 0
+    const writes = holdWrites()
+    const row = getAscentsSnapshot().find((a) => a.id === 'a-00000')!
+    const write = updateAscent('a-00000', {
+      date: row.date,
+      votedGrade: '6A',
+      tries: 9,
+      stars: 0,
+      comment: '',
+      sent: true,
+    })
+    // The reload reads page 1 (with the row as it was) before the server takes the edit.
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    writes.answer(0)
+    await write
+    page2.release()
+    await load
+
+    expect(getAscentsState().ascents.find((a) => a.id === 'a-00000')?.tries).toBe(9)
+  })
+
   it('keeps a write that was sent before the load and answered during it', async () => {
     server.rows = makeRows(1500)
     let answerWrite = () => {}
@@ -374,18 +452,22 @@ describe('loadAscents — writes made while a load is running', () => {
 })
 
 describe('loadAscents — only the latest load publishes', () => {
-  it('drops an older load that finishes after a newer one', async () => {
+  it('replaces a load that has hung, and drops it if it answers later', async () => {
     server.rows = makeRows(1500)
     const page2 = holdRequest(1)
-    const older = loadAscents()
+    const hung = loadAscents()
     await page2.reached
 
+    // No page for longer than a load is given: the next call starts over.
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 11_000)
     server.rows = makeRows(10)
     await loadAscents()
+    clock.mockRestore()
     expect(getAscentsState().ascents).toHaveLength(10)
 
     page2.release()
-    await older
+    await hung
 
     expect(getAscentsState().status).toBe('loaded')
     expect(getAscentsState().ascents).toHaveLength(10)
@@ -499,5 +581,166 @@ describe('settleAscents — a load that outlasts the cap', () => {
 
     page2.release()
     await load
+  })
+})
+
+describe('loadAscents — a second call while a load is running', () => {
+  it('joins the running load instead of starting over', async () => {
+    server.rows = makeRows(2345)
+    const page2 = holdRequest(1)
+    const first = loadAscents()
+    await page2.reached
+
+    // Another screen mounts and asks for the logbook too.
+    const second = loadAscents()
+    page2.release()
+    await Promise.all([first, second])
+
+    expect(getAscentsState().status).toBe('loaded')
+    expect(getAscentsState().ascents).toHaveLength(2345)
+    expect(server.requests).toHaveLength(3)
+  })
+
+  it('a tap that started the load waits for the logbook, not for the first call to end', async () => {
+    server.rows = makeRows(10)
+    const gates: (() => void)[] = []
+    server.beforeRespond = () => new Promise<void>((resolve) => gates.push(resolve))
+
+    // Cold start: the tap kicks the load, then a screen asks for the logbook as well.
+    const rowsSeenByTheTap = settleAscents(1000).then(() => getAscentsSnapshot().length)
+    await flush()
+    void loadAscents()
+    await flush()
+    // Answer the requests one at a time, oldest first.
+    for (let i = 0; i < gates.length; i++) {
+      gates[i]()
+      await flush()
+    }
+
+    expect(await rowsSeenByTheTap).toBe(10)
+  })
+})
+
+describe('loadAscents — a row that leaves the list between two pages', () => {
+  it('still reads every other row when the user deletes one mid-load', async () => {
+    server.rows = makeRows(2300)
+    await loadAscents()
+    server.requests.length = 0
+    // Page 1 is read; the delete of a page-1 row reaches the server before page 2 is asked for.
+    server.beforeRespond = (index) => {
+      if (index === 1) server.rows = server.rows.filter((r) => r.id !== 'a-00005')
+    }
+    const page1 = loadAscents()
+    await flush()
+    await deleteAscent('a-00005')
+    await page1
+
+    const ids = getAscentsState().ascents.map((a) => a.id)
+    expect(ids).not.toContain('a-00005')
+    expect(ids).toContain('a-01000')
+    expect(ids).toHaveLength(2299)
+  })
+})
+
+describe('loadAscents — a write that fails after the load published', () => {
+  it('puts back the row the load read, not the empty store from before a first load', async () => {
+    // Today's attempt row is on the server with 3 tries; the store is still empty.
+    server.rows = makeRows(1500)
+    server.rows[0] = { ...server.rows[0], id: 'attempt-today', tries: 3, sent: false }
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    const writes = holdWrites()
+    const write = createAscent(newAscent('attempt-today', { date: server.rows[0].date, tries: 5 }))
+    await flush()
+    page2.release()
+    await load
+    expect(getAscentsState().ascents.find((a) => a.id === 'attempt-today')?.tries).toBe(5)
+
+    writes.answer(0, 'fail')
+    await expect(write).rejects.toThrow('write failed')
+
+    const row = getAscentsState().ascents.find((a) => a.id === 'attempt-today')
+    expect(row?.tries).toBe(3)
+    expect(getAscentsState().ascents).toHaveLength(1500)
+  })
+
+  it('puts a row back when its delete fails after a first load published', async () => {
+    server.rows = makeRows(1500)
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    const writes = holdWrites()
+    const write = deleteAscent('a-00000')
+    await flush()
+    page2.release()
+    await load
+    expect(getAscentsState().ascents.map((a) => a.id)).not.toContain('a-00000')
+
+    writes.answer(0, 'fail')
+    await expect(write).rejects.toThrow('write failed')
+
+    expect(getAscentsState().ascents.map((a) => a.id)).toContain('a-00000')
+    expect(getAscentsState().ascents).toHaveLength(1500)
+  })
+})
+
+describe('loadAscents — two writes to one row while a load is running', () => {
+  it('keeps the second write when the first one fails', async () => {
+    server.rows = makeRows(1500)
+    await loadAscents()
+    server.requests.length = 0
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    const row = getAscentsSnapshot().find((a) => a.id === 'a-00000')!
+    const patch = { date: row.date, votedGrade: '6A', stars: 0, comment: '', sent: true }
+    const writes = holdWrites()
+    const first = updateAscent('a-00000', { ...patch, tries: 5 })
+    const second = updateAscent('a-00000', { ...patch, tries: 7 })
+    await flush()
+    writes.answer(0, 'fail')
+    await expect(first).rejects.toThrow('write failed')
+    writes.answer(1)
+    await second
+    page2.release()
+    await load
+
+    expect(getAscentsState().ascents.find((a) => a.id === 'a-00000')?.tries).toBe(7)
+  })
+})
+
+describe('loadAscents — the session cannot be read', () => {
+  it('reports an error and keeps the rows shown when the load cannot start', async () => {
+    server.rows = makeRows(10)
+    await loadAscents()
+
+    server.sessionError = 'Failed to fetch'
+    const state = await loadAndReadState()
+
+    expect(state.status).toBe('error')
+    expect(state.ascents).toHaveLength(10)
+  })
+
+  it('reports an error and keeps the rows shown when the session is lost mid-load', async () => {
+    server.rows = makeRows(2300)
+    await loadAscents()
+    server.requests.length = 0
+    const page2 = holdRequest(1)
+    const load = loadAscents()
+    await page2.reached
+
+    // The access token expired and the refresh failed: no session, an error, and the
+    // next page, read with the public key, comes back empty.
+    server.sessionError = 'Failed to fetch'
+    server.rows = []
+    page2.release()
+    await load
+
+    expect(getAscentsState().status).toBe('error')
+    expect(getAscentsState().ascents).toHaveLength(2300)
   })
 })
