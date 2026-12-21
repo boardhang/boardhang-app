@@ -9437,6 +9437,105 @@
       "field": "grade",
       "value": "8A+",
       "note": "GIZUMO: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "f0baa499-14f6-5f80-84fa-bf86abe1a5a5",
+      "field": "grade",
+      "value": "8A+",
+      "note": "incredible movemenT: the app's user grade; its setter grade there is 6B+ and our row said 8B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a9fe4a70-f7dc-575e-9725-3b1d7c70f1b7",
+      "field": "grade",
+      "value": "7C",
+      "note": "SILVER MEDAL: the app's grade at this angle, setter and users agreeing; our row said 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c1d6ca5b-b1b4-5c4c-a56a-102418c0b875",
+      "field": "grade",
+      "value": "6B+",
+      "note": "plaktipus: the app's grade at this angle, setter and users agreeing; our row said 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c88529af-e884-5f05-96ac-e96cda96a75a",
+      "field": "grade",
+      "value": "6C",
+      "note": "OBIEKTO NO 2: the app's grade at this angle, setter and users agreeing; our row said 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "3d78460a-2ac8-5bab-988c-df9c8a0b4e1f",
+      "field": "grade",
+      "value": "7C+",
+      "note": "AIN'T FREE, WE LOOSE: the app's user grade; its setter grade there is 7B and our row said 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "41cf3957-ebbc-5bc4-85d7-c947b762263b",
+      "field": "grade",
+      "value": "6B+",
+      "note": "KoeMauZach: the app's grade at this angle, setter and users agreeing; our row said 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "a01e0537-7620-5cd9-bfda-32e9de6fafd4",
+      "field": "grade",
+      "value": "6B",
+      "note": "Better Pig: the app's grade at this angle, setter and users agreeing; our row said 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "381f8024-ab04-5c75-8452-29d87e1f09b7",
+      "field": "grade",
+      "value": "5+",
+      "note": "Sorry Sam 25°: the app's grade at this angle, setter and users agreeing; our row said 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "525710e9-1367-5e31-a697-dfdfce4be968",
+      "field": "grade",
+      "value": "6B+",
+      "note": "DARK MATTER 25°: the app's grade at this angle, setter and users agreeing; our row said 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "234598d6-f05d-5a45-b51c-3567cfc9cc23",
+      "field": "grade",
+      "value": "6A+",
+      "note": "Hammer and Naylor: the app's grade at this angle, setter and users agreeing; our row said 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "f0b98ead-befe-59fa-b2d4-8f78af1ef3fe",
+      "field": "grade",
+      "value": "6B",
+      "note": "foot less: the app's grade at this angle, setter and users agreeing; our row said 6A+ (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
