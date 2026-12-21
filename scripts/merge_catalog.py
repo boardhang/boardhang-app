@@ -25,7 +25,8 @@ Rules, in the order they run (see docs/plans/2026-10-09-002 … U3 for the full 
   guards      an empty fetch is always refused; a fetch below 80% of its own header total
               or of the previous fetch's total is refused unless --accept-short (R16).
   uuid match  incoming uuid == our boardsesh_uuid: update the upstream-owned fields (R4,
-              R9); holds must still equal ours, else quarantine "holds differ".
+              R9), all but stars and repeats, which an existing row keeps; holds must
+              still equal ours, else quarantine "holds differ".
   geometry    an unknown uuid whose hold_key equals a snapshot row this fetch did NOT
               return is a rename when exactly one such row matches by name or setter —
               keep the id, re-point boardsesh_uuid (R5). No evidence, or several incoming
@@ -120,7 +121,7 @@ class Report:
     returned: int = 0
     header_total: int = None
     previous_total: int = None
-    updated: int = 0           # existing rows the fetch returned (upstream fields refreshed)
+    updated: int = 0           # existing rows the fetch returned (upstream fields refreshed, counts kept)
     changed: int = 0           # of those, rows where an upstream field actually changed
     renamed: list = field(default_factory=list)      # [Rename]
     minted: list = field(default_factory=list)       # [Mint]
@@ -398,7 +399,8 @@ class _Merge:
 
     def _update_returned(self, row, inc):
         """The fetch returned our row: refresh the upstream-owned fields and upstream_last_seen.
-        Holds are ours (R9); a changed geometry needs an explicit acceptance."""
+        Holds are ours (R9); a changed geometry needs an explicit acceptance. Stars and repeats
+        stay as the row has them (lib.COUNT_FIELDS): the feed's only reach a row being minted."""
         self.returned_ids.add(row["id"])
         new_key = lib.hold_key(inc["holds"])
         if new_key != self.key_of[row["id"]]:
@@ -414,6 +416,8 @@ class _Merge:
                                      id=row["id"], hold_key=new_key))
                 return
         fields = lib.upstream_fields(inc)
+        for f in lib.COUNT_FIELDS:
+            fields[f] = row[f]
         if any(row[f] != fields[f] for f in lib.UPSTREAM_FIELDS):
             self.report.changed += 1
         row.update(fields)

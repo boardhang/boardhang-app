@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Ascent } from './ascents'
-import { pyramid, sessions } from './sessions'
+import { pyramid, sessions, utcDay } from './sessions'
 
 function ascent(partial: Partial<Ascent>): Ascent {
   return {
@@ -18,6 +18,14 @@ function ascent(partial: Partial<Ascent>): Ascent {
     boardLayoutId: partial.boardLayoutId ?? 7,
   }
 }
+
+describe('utcDay', () => {
+  it('buckets by UTC calendar day', () => {
+    expect(utcDay(new Date('2026-07-04T23:30:00Z'))).toBe('2026-07-04')
+    // 00:30 UTC on the 5th is a different bucket even if local time is the 4th.
+    expect(utcDay(new Date('2026-07-05T00:30:00Z'))).toBe('2026-07-05')
+  })
+})
 
 describe('sessions', () => {
   it('groups ascents by local calendar day, newest first', () => {

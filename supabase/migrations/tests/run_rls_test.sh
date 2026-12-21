@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019, 0020, 0021, 0022, and the logbook import's 0024 and 0025) gets Supabase's defaults
+# (0019, 0020, 0021, 0022, 0023, and the logbook import's 0024 and 0025) gets Supabase's defaults
 # BEFORE the migration instead, from stub_default_privileges.sql at the head of its chain, and
 # its tables are left out of the grant block. See that file.
 #
@@ -87,6 +87,12 @@ begin
   if to_regclass('public.problem_beta_videos') is not null then
     execute 'grant select, insert, update, delete on public.problem_beta_videos to anon, authenticated';
   end if;
+  -- 0002 case: the two-person assertions read and write ascents and user_problems as
+  -- `authenticated`, as real Supabase lets them. Row security, not a missing grant, is then
+  -- what refuses a write to another person's row.
+  if to_regclass('public.ascents') is not null then
+    execute 'grant select, insert, update, delete on public.ascents, public.user_problems to authenticated';
+  end if;
   -- 0012 chain (0002 → 0007): the receive-auth assertions query realtime.messages as
   -- `authenticated`, and is_session_member reads session_members. RLS still gates rows.
   if to_regclass('public.session_members') is not null then
@@ -149,6 +155,17 @@ run_case "$HERE/0010_problem_beta_videos_rls.sql" "$HERE/../0010_problem_beta_vi
 # 0010 → 0011 chain.
 run_case "$HERE/0011_beta_user_submissions_rls.sql" \
   "$HERE/../0010_problem_beta_videos.sql" "$HERE/../0011_beta_user_submissions.sql"
+
+# 0002: the logbook's `ascents` rules, as two people — owner-only policies, the clash when two
+# people write under one id (issue #231), and the one-live-unsent-row-per-problem-and-UTC-day
+# index. The file has no migration of its own: it covers 0002, which had no test. It runs on the
+# 0012 chain below, so the one trigger a later migration puts on ascents (0012's
+# ascents_emit_activity) is live for every write the assertions make.
+run_case "$HERE/0002_logbook_sync_rls.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql"
 
 # 0012: session realtime — the ascents→broadcast fan-out trigger + private-channel receive
 # authorization. Needs ascents (0002) + sessions/session_members/is_session_member (0007), and
@@ -704,6 +721,255 @@ SQL
   trap - RETURN EXIT
 }
 run_0022_guard_case
+
+# 0023: the ten functions for signed-in people are no longer executable by a signed-out caller.
+# The chain has every migration that makes one of the ten (0003, 0007, 0008 and 0009 for the
+# last delete_user(), 0015, 0016, 0017) and 0012, 0013 and 0022 for the two helpers 0023's
+# guard looks at. stub_default_privileges.sql comes FIRST so the ten are created executable by
+# anon, as on a hosted project, and 0023's REVOKE is what takes that away. 0023 is applied
+# twice: a second run must change nothing.
+run_case "$HERE/0023_signed_in_only_functions_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0003_collaborative_lists.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/../0008_logbook_imports.sql" \
+  "$HERE/../0009_avatars.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/../0013_session_membership_realtime.sql" \
+  "$HERE/../0015_session_queue.sql" \
+  "$HERE/../0016_session_resume.sql" \
+  "$HERE/../0017_session_lit_problem.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql" \
+  "$HERE/../0023_signed_in_only_functions.sql" \
+  "$HERE/../0023_signed_in_only_functions.sql"
+
+# 0023's guards and its check. 0023 is EXPECTED TO FAIL, with nothing revoked, where one of the
+# ten functions is missing, where a helper 0022 closed is open again, where a row policy that
+# a signed-out read is checked against calls one of the ten (that read would be refused from
+# then on), where a view uses one, and where the file is run by a role whose REVOKE takes
+# nothing away (Postgres answers that with a warning; the file's check turns it into an
+# error), also when that role's REVOKE does work on one of the ten: the block is undone as a
+# whole. Run by the functions' owner it must apply, and leave the ten closed to PUBLIC and
+# open to authenticated whatever stood there before.
+run_0023_guard_case() {
+  selected "0023_signed_in_only_guard" || return 0
+  local container="mb-rls-test-$$-0023_signed_in_only_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0023 guard (a database 0023 must not change) and its check after the revoke"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+  # The same, as a role that is not the functions' owner and not a superuser.
+  local psql_as_applier=(docker exec -i -e "PGOPTIONS=-c role=_applier" "$container"
+                         psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs and the chain up to 0022…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" < "$HERE/../0003_collaborative_lists.sql"
+  "${psql_in[@]}" < "$HERE/../0007_collaboration_sessions.sql"
+  "${psql_in[@]}" < "$HERE/../0008_logbook_imports.sql"
+  "${psql_in[@]}" < "$HERE/../0009_avatars.sql"
+  "${psql_in[@]}" < "$HERE/stub_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0012_session_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0013_session_membership_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0015_session_queue.sql"
+  "${psql_in[@]}" < "$HERE/../0016_session_resume.sql"
+  "${psql_in[@]}" < "$HERE/../0017_session_lit_problem.sql"
+  "${psql_in[@]}" < "$HERE/../0022_session_nudge_helpers_private.sql"
+  # _applier may run the ten (through authenticated) and gave none of their grants: the role
+  # whose REVOKE Postgres answers with a warning.
+  "${psql_in[@]}" -c "create role _applier nologin; grant authenticated to _applier" >/dev/null
+
+  # Nothing was revoked: each of the ten that is there is still granted to anon and to
+  # authenticated by name, as stub_default_privileges.sql made it.
+  nothing_changed() {
+    "${psql_in[@]}" <<'SQL'
+do $$
+declare _name text; _fn regprocedure;
+begin
+    foreach _name in array array[
+        'public.delete_user()', 'public.is_list_member(uuid, uuid)',
+        'public.is_session_member(uuid, uuid)', 'public.join_session_by_token(uuid)',
+        'public.session_member_ascents(uuid)', 'public.touch_session(uuid)',
+        'public.session_invite_token(uuid)', 'public.reorder_session_queue(uuid, uuid[])',
+        'public.list_my_live_sessions()', 'public.set_session_lit_problem(uuid, text)'
+    ] loop
+        _fn := to_regprocedure(_name);
+        continue when _fn is null;
+        assert (select count(*) from pg_proc p, aclexplode(p.proacl) a
+                where p.oid = _fn and a.privilege_type = 'EXECUTE'
+                  and a.grantee in ('anon'::regrole, 'authenticated'::regrole)) = 2,
+            'FAIL: the stopped migration changed the privileges of ' || _fn::text;
+    end loop;
+    raise notice 'PASS: the migration stopped and changed nothing';
+end $$;
+SQL
+  }
+
+  # expect_stop <what is wrong> <sql that makes it so> <sql that puts it right again>
+  expect_stop() {
+    local what="$1" setup="$2" undo="$3" out
+    echo "→ $what: 0023 must stop at its guard…"
+    "${psql_in[@]}" -c "$setup" >/dev/null
+    if out="$("${psql_in[@]}" < "$HERE/../0023_signed_in_only_functions.sql" 2>&1)"; then
+      echo "❌ FAIL: 0023 applied although $what"
+      exit 1
+    fi
+    if ! grep -q '0023 stops here' <<<"$out"; then
+      echo "❌ FAIL: 0023 stopped, but not at its guard:"
+      echo "$out"
+      exit 1
+    fi
+    nothing_changed
+    "${psql_in[@]}" -c "$undo" >/dev/null
+  }
+
+  expect_stop "one of the ten functions is not there" \
+    "drop function public.list_my_live_sessions()" \
+    "select 1"
+  echo "→ putting 0016 back…"
+  "${psql_in[@]}" < "$HERE/../0016_session_resume.sql" >/dev/null
+
+  expect_stop "a helper 0022 closed is granted to anon again" \
+    "grant execute on function public.emit_ascent_activity(uuid, int) to anon" \
+    "revoke execute on function public.emit_ascent_activity(uuid, int) from anon"
+  expect_stop "a helper 0022 closed is granted to authenticated again" \
+    "grant execute on function public.emit_session_membership_change(uuid, uuid, text) to authenticated" \
+    "revoke execute on function public.emit_session_membership_change(uuid, uuid, text) from authenticated"
+  expect_stop "a helper 0022 closed is granted to PUBLIC again" \
+    "grant execute on function public.emit_session_membership_change(uuid, uuid, text) to public" \
+    "revoke execute on function public.emit_session_membership_change(uuid, uuid, text) from public"
+
+  expect_stop "a row policy for anon calls is_session_member" \
+    "create policy _signed_out_reads on public.sessions for select to anon using (public.is_session_member(id, auth.uid()))" \
+    "drop policy _signed_out_reads on public.sessions"
+  expect_stop "a row policy for everybody calls is_list_member in its check" \
+    "create policy _anybody_adds on public.list_problems for insert with check (public.is_list_member(list_id, auth.uid()))" \
+    "drop policy _anybody_adds on public.list_problems"
+
+  expect_stop "a view uses is_session_member" \
+    "create view public._my_sessions as select s.id from public.sessions s where public.is_session_member(s.id, auth.uid())" \
+    "drop view public._my_sessions"
+
+  echo "→ run by a role that did not give the grants: 0023 must stop at its check…"
+  local out
+  if out="$("${psql_as_applier[@]}" < "$HERE/../0023_signed_in_only_functions.sql" 2>&1)"; then
+    echo "❌ FAIL: 0023 finished although its revoke took nothing away"
+    exit 1
+  fi
+  if ! grep -q '0023 did not take hold' <<<"$out"; then
+    echo "❌ FAIL: 0023 stopped, but not at its check:"
+    echo "$out"
+    exit 1
+  fi
+  if ! grep -q 'no privileges could be revoked' <<<"$out"; then
+    echo "❌ FAIL: the revoke was not the no-op with a warning that this step is about:"
+    echo "$out"
+    exit 1
+  fi
+  nothing_changed
+
+  # The same role now owns one of the ten, so its REVOKE works on that one and on no other.
+  # The check must still stop the file, and the one revoke that worked must be undone with it.
+  echo "→ run by a role that owns one of the ten: 0023 must stop and undo the one revoke that worked…"
+  "${psql_in[@]}" -c "grant create on schema public to _applier; alter function public.touch_session(uuid) owner to _applier" >/dev/null
+  if out="$("${psql_as_applier[@]}" < "$HERE/../0023_signed_in_only_functions.sql" 2>&1)"; then
+    echo "❌ FAIL: 0023 finished although its revoke took away one function's right only"
+    exit 1
+  fi
+  if ! grep -q '0023 did not take hold' <<<"$out"; then
+    echo "❌ FAIL: 0023 stopped, but not at its check:"
+    echo "$out"
+    exit 1
+  fi
+  # The check names what is still granted. touch_session is not among it: inside the block
+  # its revoke had worked. That is what makes the next assertion a test of the undoing.
+  if grep '0023 did not take hold' <<<"$out" | grep -q 'touch_session'; then
+    echo "❌ FAIL: the revoke on the function the role owns did not work, so this step proves nothing:"
+    echo "$out"
+    exit 1
+  fi
+  nothing_changed
+  "${psql_in[@]}" -c "alter function public.touch_session(uuid) owner to postgres; revoke create on schema public from _applier" >/dev/null
+
+  # Two rights the earlier migrations and the harness defaults would hide: PUBLIC on one of the
+  # ten (0007 took it away), and authenticated missing on another (the defaults gave it).
+  # 0023 must take the first away and give the second, by its own statements.
+  echo "→ with PUBLIC on one function and authenticated missing on another, run by the owner, 0023 must apply…"
+  "${psql_in[@]}" -c "grant execute on function public.is_session_member(uuid, uuid) to public; revoke execute on function public.touch_session(uuid) from authenticated" >/dev/null
+  "${psql_in[@]}" < "$HERE/../0023_signed_in_only_functions.sql"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert (select count(*) from pg_proc p
+            where p.pronamespace = 'public'::regnamespace
+              and p.proname in ('delete_user', 'is_list_member', 'is_session_member',
+                                'join_session_by_token', 'session_member_ascents',
+                                'touch_session', 'session_invite_token',
+                                'reorder_session_queue', 'list_my_live_sessions',
+                                'set_session_lit_problem')
+              and not exists (select 1 from aclexplode(p.proacl) a
+                              where a.grantee = 0 or a.grantee = 'anon'::regrole)
+              and exists (select 1 from aclexplode(p.proacl) a
+                          where a.grantee = 'authenticated'::regrole
+                            and a.privilege_type = 'EXECUTE')) = 10,
+        'FAIL: 0023 applied but one of the ten is still open to PUBLIC or anon, or closed to authenticated';
+    raise notice 'PASS: run by the owner the migration applies, takes PUBLIC and anon away and gives authenticated the right';
+end $$;
+SQL
+
+  # The second half of the check: authenticated is missing and the role running the file
+  # cannot give it. The ten are closed to PUBLIC and anon by now, so the first half passes.
+  echo "→ authenticated missing on one function, run by a role that cannot grant: 0023 must stop at its check…"
+  "${psql_in[@]}" -c "revoke execute on function public.touch_session(uuid) from authenticated; grant execute on function public.touch_session(uuid) to _applier" >/dev/null
+  if out="$("${psql_as_applier[@]}" < "$HERE/../0023_signed_in_only_functions.sql" 2>&1)"; then
+    echo "❌ FAIL: 0023 finished although a signed-in person may not run touch_session"
+    exit 1
+  fi
+  if ! grep -q '0023 did not take hold: a signed-in person may not run: touch_session(uuid)' <<<"$out"; then
+    echo "❌ FAIL: 0023 stopped, but not at the second half of its check:"
+    echo "$out"
+    exit 1
+  fi
+  echo "PASS: the migration stopped at the second half of its check"
+
+  # The first half of the check, for PUBLIC: PUBLIC is back on one function and the role
+  # running the file cannot take it away. authenticated is put right first, so the second
+  # half has nothing to say.
+  echo "→ PUBLIC on one function, run by a role that cannot revoke: 0023 must stop at its check…"
+  "${psql_in[@]}" -c "grant execute on function public.touch_session(uuid) to authenticated; grant execute on function public.is_list_member(uuid, uuid) to public" >/dev/null
+  if out="$("${psql_as_applier[@]}" < "$HERE/../0023_signed_in_only_functions.sql" 2>&1)"; then
+    echo "❌ FAIL: 0023 finished although PUBLIC may run is_list_member"
+    exit 1
+  fi
+  if ! grep -q '0023 did not take hold: still granted after the revoke: is_list_member(uuid,uuid) to PUBLIC\.' <<<"$out"; then
+    echo "❌ FAIL: 0023 stopped, but not at the first half of its check, for PUBLIC alone:"
+    echo "$out"
+    exit 1
+  fi
+  echo "PASS: the migration stopped at the first half of its check, for PUBLIC"
+
+  echo "✅ 0023 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0023_guard_case
 
 # 0024: logbook import requests — the invite list, the switches, a person's import request with
 # its sealed login, and the functions a signed-in person may call. The migration REVOKEs, so

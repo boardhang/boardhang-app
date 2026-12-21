@@ -115,8 +115,11 @@ keys in this order (`catalog_lib.SNAPSHOT_KEYS` / `PROBLEM_KEYS`; the writer ref
 ]}
 ```
 
-Ownership per field: boardsesh owns `name`, `grade`, `userGrade`, `setter`, `stars`, `repeats`,
-`isBenchmark`, `method` (the merge overwrites them from the feed); **we own `id` and `holds`**.
+Ownership per field: boardsesh owns `name`, `grade`, `userGrade`, `setter`, `isBenchmark`,
+`method` (the merge overwrites them from the feed); **we own `id` and `holds`**. `stars` and
+`repeats` come from the feed only on a row the merge mints: on a row the snapshot already has they
+are the official app's counts and the merge leaves them alone (`catalog_lib.COUNT_FIELDS`; see
+Gotchas).
 `boardsesh_uuid`, `hold_key` and `upstream_last_seen` live only in the snapshot — the import never
 uploads them (prod keeps the columns it has; no migration).
 
@@ -191,8 +194,8 @@ run still prints the renames and mints it would have made):
    the previous fetch's total (`upstream_total` in the snapshot header) is refused unless
    `--accept-short`. A set-id re-partition upstream collapses the total; an upstream re-keying does
    not. The first merge after the seed has no previous total and only warns.
-3. **Match by `boardsesh_uuid`.** The row's upstream-owned fields are updated whatever its repeats.
-   Its holds must still equal ours (recomputed `hold_key`), else the case is quarantined *holds
+3. **Match by `boardsesh_uuid`.** The row's upstream-owned fields are updated whatever the feed's
+   repeats; its own `stars` and `repeats` stay as they are. Its holds must still equal ours (recomputed `hold_key`), else the case is quarantined *holds
    differ* — an `accept_holds` entry naming the exact new key lets it through once.
 4. **Geometry claims, strongest evidence first.** An unknown uuid whose `hold_key` equals a snapshot
    row **this fetch did not return** is a rename when exactly one such row matches by name
@@ -239,8 +242,9 @@ the snapshot by hand, from the official app. The row is ours like any other:
   settles it.
 - **A problem boardsesh has but that fails curation or is mis-flagged:** use boardsesh's uuid as
   the `id` and `boardsesh_uuid`, so the next merge updates it by uuid.
-- **Pin what the feed must not undo** in `overrides.json`: `isBenchmark` and `grade` at least, and
-  `repeats`/`stars` when boardsesh's counts are wrong for a row it already returns.
+- **Pin what the feed must not undo** in `overrides.json`: `isBenchmark` and `grade` at least. A
+  row in the snapshot keeps its `repeats` and `stars` without a pin; a pin on either is only needed
+  for a row the merge has yet to mint.
 
 Write the row with `catalog_lib.write_snapshot` (canonical order and `hold_key`), run the tests and
 a merge dry run, and deploy with the import as usual.
@@ -325,6 +329,36 @@ unflagged); BIG SALE (hand id), which the app has at 25° as its own benchmark o
 its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, repeats and stars
 pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
 ten slabs match the official app.
+
+### Problems added from the official app in bulk
+
+A problem the official app has at a slab's angle that passes the curation rule and that the
+snapshot lacks is added as a row of its own: the app's name, setter, repeats, stars and foot rule
+at that angle, the setter's grade (the user grade on a benchmark), holds typed like the feed's.
+
+- **The id is a random uuid4**, minted once, in `id` and `boardsesh_uuid` alike. The official app
+  has distinct problems on the same holds, by the same setter, even under the same name, so an id
+  derived from holds, name and setter would give two problems one id.
+- **Holds do not identify these rows.** The app tells left-hand from right-hand holds and the
+  snapshot stores both as `right`, so a problem and a second version of it (a 25° re-set of a 40°
+  problem, say) have one `hold_key`. A row is added whether or not a snapshot row has its holds.
+- **A later merge** treats such a row as any hand-added one: boardsesh's row with the same holds
+  attaches to it by name or setter, and is quarantined *no evidence* with neither.
+
+Added this way on 2026-12-21, MoonBoard 2024 at 40°: 715 problems, none a benchmark, 534 of them
+set since July 2026. Fifteen share their holds with a row the slab already had. Two of those are
+originals the slab lacked while carrying their 25° versions: Sticks And Stones (Kyle Knapp; the
+slab had Sticks and Stones 25) and Oaktapus (flexbus; the slab had plaktipus). Kruse (Modus Murus,
+the 25° version of CRUISE) was left out: its earlier row at this angle, KRUSE, is retired.
+
+The other nine slabs followed the same day, 3,109 problems, none a benchmark: MoonBoard 2024 at
+25° (318), MoonBoard 2016 (556 at 40°, 163 at 25°), Masters 2017 (334 and 298), Masters 2019 (517
+and 343), Mini MoonBoard 2020 (198) and Mini MoonBoard 2025 (382). 135 share their holds with a
+row their slab already had. Ply Pinches (Ben Moon) and "Everthing is 5+" (Modus Murus) were left
+out of 2024 at 25° on the same grounds as Kruse: each has a retired row there. Rows the official
+app sets under one of the Masters boards' two screw-on foot rules carry no `method`, like the
+slabs' older rows with those rules; the snapshot has no label for them. Where the app shows its
+own system account as the setter, the new row carries that (MoonBoardSystem, 63 rows).
 
 ## Runbook: refreshing a slab
 
@@ -512,12 +546,15 @@ the confirm dialog.
   row from the official app: each row took the numbers of the app's problem with the same holds
   and name (same setter first), at the row's own angle only, since a problem set at 40° and 25°
   has a separate count for each. 27,641 rows changed; where it differed, the feed's count was
-  mostly an older one, and on some rows another angle's. The pass added no pins, so the feed still
-  owns both fields: a merge puts the feed's counts back on every row it returns that has no pin.
-  After a refresh, run the pass again before deploying. One row had no problem in the app to take
-  numbers from and kept its own: Blade Runner (2016 @ 40°), which the app has without our A6 start
-  hold. Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
-- **Seventy-six rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+  mostly an older one, and on some rows another angle's. The merge therefore keeps both fields on
+  every row the snapshot already has, pinned or not, and takes the feed's only for a row it mints.
+  The counts move when the pass is run again, which is also what gives a newly minted row the
+  app's numbers; a refresh alone leaves them as they are. The price is counts that stand still
+  between passes: a fresh feed is close to the app on most rows (Mini 2020 @ 40° that day: 3,225
+  of 3,806 returned rows equal, all but 36 within three), but nothing in it says which rows are
+  the wrong ones.
+  Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
+- **Seventy-seven rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
   jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
@@ -531,7 +568,10 @@ the confirm dialog.
   pointed at any: 2016 @ 40° (22, among them SUNNY SIDE and Dead Line, whose setter has no problem
   left in the app), Masters 2017 @ 40° (26), Masters 2017 @ 25° (3), Masters 2019 @ 40° (6) and
   2024 @ 40° (1). For 48 the app has nothing on the holds; for 10 it has only another setter's
-  problem under another name. None was a benchmark. All seventy-six
+  problem under another name. None was a benchmark. The last is the second Blade Runner of 2016
+  @ 40°, retired that day too: a copy of the live row with one more start hold (A6), where the
+  official app has the one problem, without A6, and no ascent, list, queue, session or beta video
+  row pointed at the copy. All seventy-seven
   are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
   quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
   tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
