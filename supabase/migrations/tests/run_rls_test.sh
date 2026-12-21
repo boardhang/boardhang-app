@@ -543,4 +543,91 @@ run_case --label "0012_session_realtime_rls_after_logbook_import_save" "$HERE/00
   "$HERE/../0021_logbook_import_jobs.sql" \
   "$HERE/../0022_logbook_import_save.sql"
 
+# 0022's guard. 0022 needs 0021: its pin trigger reads ascents.imported, and on a database
+# without that column every logbook write would fail from the moment the trigger is there. So
+# the file runs a guard straight after the extension. Here 0021 has NOT been applied, and 0022
+# is EXPECTED TO FAIL, at its guard and nowhere else, leaving a logbook that writes as before.
+run_0022_guard_case() {
+  selected "0022_logbook_import_guard" || return 0
+  local container="mb-rls-test-$$-0022_logbook_import_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0022 guard (0021 has not been applied)"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs and everything 0021 needs, but not 0021…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" < "$HERE/../0006_catalog_problems.sql"
+  "${psql_in[@]}" < "$HERE/../0007_collaboration_sessions.sql"
+  "${psql_in[@]}" < "$HERE/stub_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0012_session_realtime.sql"
+  "${psql_in[@]}" < "$HERE/stub_extensions.sql"
+
+  echo "→ applying 0022_logbook_import_save.sql, which must stop at its guard…"
+  local out
+  if out="$("${psql_in[@]}" < "$HERE/../0022_logbook_import_save.sql" 2>&1)"; then
+    echo "❌ FAIL: 0022_logbook_import_save.sql applied on a database without 0021"
+    exit 1
+  fi
+  if ! grep -q 'apply 0021_logbook_import_jobs.sql first' <<<"$out"; then
+    echo "❌ FAIL: 0022_logbook_import_save.sql stopped, but not at its guard:"
+    echo "$out"
+    exit 1
+  fi
+
+  echo "→ checking that nothing was made and a logbook still writes…"
+  "${psql_in[@]}" <<'SQL'
+grant select, insert, update, delete on public.ascents to authenticated;
+do $$
+declare
+    v_p uuid := gen_random_uuid();
+begin
+    assert (select array_agg(t.tgname::text order by t.tgname) from pg_trigger t
+            where t.tgrelid = 'public.ascents'::regclass and not t.tgisinternal)
+           = array['ascents_emit_activity', 'ascents_set_updated_at'],
+        'FAIL: the stopped migration left a trigger on ascents';
+    assert not exists (select 1 from pg_proc
+                       where pronamespace = 'public'::regnamespace
+                         and proname in ('ascents_pin_imported', 'logbook_import_quiet_nudges', 'catalog_hold_key')),
+        'FAIL: the stopped migration left a function behind';
+    assert (select prosrc !~ 'logbook_import' from pg_proc
+            where oid = 'public.ascents_emit_activity()'::regprocedure),
+        'FAIL: the stopped migration replaced 0012''s function';
+    assert to_regclass('public.catalog_problems_hold_key_idx') is null
+       and to_regclass('public.logbook_import_most_waited') is null,
+        'FAIL: the stopped migration left its index or its view behind';
+
+    insert into auth.users (id) values (v_p);
+    perform set_config('test.uid', v_p::text, true);
+    set local role authenticated;
+    insert into public.ascents (id, user_id, date, source_catalog_id) values (gen_random_uuid(), v_p, now(), 'guard');
+    update public.ascents set stars = 4 where user_id = v_p;
+    reset role;
+    assert (select count(*) from public.ascents where user_id = v_p and stars = 4) = 1,
+        'FAIL: after the stopped migration a person''s logbook write was not stored';
+    raise notice 'PASS: without 0021 the migration stops at its guard, makes nothing that touches a logbook or the catalog, and a logbook writes as before';
+end $$;
+SQL
+
+  echo "✅ 0022 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0022_guard_case
+
 echo "✅ ALL RLS CASES PASSED"
