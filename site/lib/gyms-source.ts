@@ -12,6 +12,7 @@
 
 import 'server-only'
 import boardTable from './boards.generated.json'
+import { photoSrc, type ShownPhoto } from './gym-photos'
 import type { Gym, GymBoard, GymState } from './gyms'
 
 /** The fewest gyms a good read can hold: safely below the 682 the table held when the site
@@ -45,12 +46,19 @@ export interface GymRow {
   led: boolean | null
   state: GymState
   boards: { layout_id: number; angle: number; hold_sets: number[] | null; state: 'reported' | 'confirmed' }[]
+  /** The gym's rows of `public.gym_photos`, embedded in the request, in no set order. */
+  gym_photos: { id: number; path: string; alt: string; credit: string | null; position: number }[]
 }
 
 const COLUMNS = [
   'id', 'slug', 'country_slug', 'city_slug', 'name', 'country', 'city', 'lat', 'lng',
   'address', 'website', 'instagram', 'led', 'state', 'boards',
 ] as const
+
+/** The gym's photos, embedded in the same request (supabase/migrations/0021_gym_photos.sql).
+ *  The table's checks keep a photo row sound, so a row is taken as it comes. PostgREST gives
+ *  at most 1,000 embedded photos for one gym, far more than a page shows. */
+const SELECT = `${COLUMNS.join(',')},gym_photos(id,path,alt,credit,position)`
 
 /** The board table from scripts/publish_board_table.py, keyed by layout id: the board's name,
  *  the angles the app has a catalog at, and its hold sets by id. */
@@ -74,7 +82,7 @@ export async function fetchGyms(): Promise<Gym[]> {
   let total: number | null = null
   while (total === null || rows.length < total) {
     const last = rows.length ? rows[rows.length - 1].id : null
-    const params = new URLSearchParams({ select: COLUMNS.join(','), order: 'id.asc', limit: String(PAGE) })
+    const params = new URLSearchParams({ select: SELECT, order: 'id.asc', limit: String(PAGE) })
     if (last !== null) params.set('id', `gt.${last}`)
     const headers: Record<string, string> = { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' }
     if (total === null) headers.Prefer = 'count=exact'
@@ -100,7 +108,7 @@ export async function fetchGyms(): Promise<Gym[]> {
     throw new Error(`gyms: read ${rows.length} rows but the table counts ${total}`)
   }
 
-  const gyms = rows.map(gymFromRow)
+  const gyms = rows.map((row) => gymFromRow(row, base))
   if (gyms.length < MIN_GYMS) {
     throw new Error(`gyms: only ${gyms.length} gyms, fewer than the ${MIN_GYMS} a good read holds`)
   }
@@ -117,14 +125,22 @@ function requireEnv(name: string): string {
  *  show: a state it does not know, or a board it would show whose layout or angle the board
  *  table lacks. The table's own checks refuse those, so one means lib/boards.generated.json
  *  is behind the database. Leaving the gym out would turn its page into a 404 on the next
- *  refresh; a throw keeps the last good pages and fails the next deploy, naming the gym. */
-function gymFromRow(row: GymRow): Gym {
+ *  refresh; a throw keeps the last good pages and fails the next deploy, naming the gym.
+ *  `base` is the project's address, which the photos' addresses are built on. */
+function gymFromRow(row: GymRow, base: string): Gym {
   if (!STATES.includes(row.state)) {
     throw new Error(`gyms: ${row.id} has state ${JSON.stringify(row.state)}, which the site does not know`)
   }
   if (!Array.isArray(row.boards)) {
     throw new Error(`gyms: ${row.id} has boards that are not a list`)
   }
+  // An answer without the embed is a broken read, not a gym with no photos.
+  if (!Array.isArray(row.gym_photos)) {
+    throw new Error(`gyms: ${row.id} came without its photos`)
+  }
+  const photos: ShownPhoto[] = [...row.gym_photos]
+    .sort((a, b) => a.position - b.position || a.id - b.id)
+    .map((photo) => ({ src: photoSrc(base, photo.path), alt: photo.alt, credit: photo.credit }))
   const boards: GymBoard[] = []
   for (const entry of row.boards) {
     // A confirmed gym's page is indexed, so it shows the confirmed boards only: a board a
@@ -163,6 +179,7 @@ function gymFromRow(row: GymRow): Gym {
     led: row.led,
     state: row.state,
     boards,
+    photos,
   }
 }
 

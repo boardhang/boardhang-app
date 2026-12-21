@@ -12,8 +12,7 @@ for any of it, and nobody but the app admin can add a gym.
 
 **What is on `main` so far:** the database, the owner's scripts, the nightly backup, and the
 site's `/gyms` pages, which read the table. Gym photos have their table, their bucket, their
-commands and their own backup; the pages still show the photos kept in the site's code until
-the site switch ([Rollout](#rollout), part four). The app's gym map, gym step, reporting and
+commands and their own backup, and the pages show them from there. The app's gym map, gym step, reporting and
 flagging are not on `main` yet: the pages do not link to them (`APP_MAP_LIVE` is off, see
 [Indexing and the two switches](#indexing-and-the-two-switches)). Where this doc says what
 the app shows or sends, it describes what the data and the two functions are built for. The
@@ -39,7 +38,7 @@ a Mac) · `scripts/catalog_lib.py` (the calls to the table and to Storage) ·
 (the site's copy of the board table) · `site/app/gyms/**` (the pages) ·
 `site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts` (the
 directory over the gyms read, and every link a page makes) · `site/lib/gym-indexing.ts` (the
-indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
+indexing rule and the two switches) · `site/lib/gym-photos.ts` (a photo's address, and the image host the site allows) ·
 `site/lib/continents.ts` (the front page's grouping).
 Tests: `supabase/migrations/tests/0019_gyms_rls.sql`, `0020_gyms_identity.sql` and
 `0021_gym_photos_rls.sql` (run by `run_rls_test.sh`), `scripts/tests/test_gym_lib.py`,
@@ -59,8 +58,7 @@ read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms
 | The table `gym_photos` and the bucket `gym-photos` in Supabase | A gym's photos: the files, their descriptions, credits and order | `gym_admin.py add-photo` and `remove-photo`; the table editor for a description, a credit or the order |
 
 There is no gym list file. The nightly backup branch and the private photo backup are
-copies for history, and nothing reads them. Until the site switch the pages show the photos
-in `site/lib/gym-photos.ts`, not the table's. A board's `boardName` and hold-set names are not in the database; the scripts,
+copies for history, and nothing reads them. A board's `boardName` and hold-set names are not in the database; the scripts,
 the site and the app take them from their board tables.
 
 ## Data flow
@@ -91,6 +89,7 @@ the site and the app take them from their board tables.
 
  gym_admin.py add-photo, remove-photo ──► gym_photos table and gym-photos bucket (0021)
    (the file is prepared on the owner's Mac first)        │
+                                                          ├─► site: read with the gyms, shown on a gym's page
                                                           └─► nightly GitHub Action,
                                                               export_gym_photos.py ──► private repository
 ```
@@ -1454,10 +1453,23 @@ change in `site/` still needs the manual deploy.
   is behind the database: see [Change the board table](#change-the-board-table). A board a
   confirmed gym's page would not show (one a climber reported) is never looked up.
 
-- A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
-  under its board box, as a strip to swipe through, each photo a link to the full file,
-  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
-  and a closed gym, shows none. A list of gyms shows no photos.
+- A gym with photos shows them under its board box, as a strip to swipe through, each
+  photo a link to the full file, with the credits underneath; a lone photo is as wide as
+  the page. A gym without photos, and a closed gym, shows none. A list of gyms shows no
+  photos.
+- **The photos come with the gyms.** The gyms read embeds each gym's rows of `gym_photos`
+  (`site/lib/gyms-source.ts`), sorts them by `position` and then `id`, and gives each its
+  public address in the bucket. So a photo added or removed with the commands shows like
+  any other change to a gym: with the page's next rebuild, no deploy. A rebuild starts
+  with the first visit after the page's day ends and can read a gym list up to a day old,
+  so a change can take two days and two visits to show. A read whose rows lack their
+  photos fails like any other bad read.
+- **The site resizes photos from one place only**: the `gym-photos` bucket of the project
+  in `SUPABASE_URL` (`photoRemotePatterns` in `site/lib/gym-photos.ts`, used by
+  `site/next.config.ts`). Another bucket, another host and an address with a query string
+  are refused. A build whose `SUPABASE_URL` is not a plain `https://` host, such as a
+  local stand-in, shows no photo; on Vercel's production such a build fails. A resized
+  copy is kept for seven days.
 - Under its map, a gym that is not closed has one "Get directions" button
   (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
   the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with

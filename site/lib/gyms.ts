@@ -7,6 +7,7 @@
 import { cache } from 'react'
 import { fetchGyms } from './gyms-source'
 import { APP_MAP_LIVE } from './gym-indexing'
+import type { ShownPhoto } from './gym-photos'
 import { APP_URL, CONTACT_EMAIL } from './urls'
 
 /** `reported`: a climber said which board the gym has and the owner has not checked it.
@@ -47,6 +48,9 @@ export interface Gym {
   /** The boards the site holds for the gym, in the list's order; empty when none is known.
    *  Pages read them through `shownBoards`. */
   boards: GymBoard[]
+  /** The gym's photos, in the order they are shown; empty when it has none. A closed gym
+   *  keeps its photos and its page shows none. */
+  photos: ShownPhoto[]
 }
 
 export interface City {
