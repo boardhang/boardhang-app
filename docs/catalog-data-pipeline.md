@@ -312,7 +312,19 @@ pinned on all twenty-nine and on Blackfish, Tess and jloop (counts from the offi
 
 Entered this way on 2026-12-21, MoonBoard Masters 2017 at 25°: Curious Yellow 1.0 (existing row,
 unflagged; the official app lists it as a benchmark at 25°). Flag, grade, repeats and stars pinned
-(counts from the official app). The 25° benchmark lists have not been checked as a whole.
+(counts from the official app).
+
+Entered this way on 2026-12-21, at 25°, each checked against the official app's whole benchmark
+list and against the totals on the app's own screen. MoonBoard 2016 (57, where the snapshot had
+none flagged): 52 existing rows flagged, 24 of them taking the app's grade; ANIBAL EL CLEKAS IV,
+Eric’s Humblepie, Razooor, Revolution Deivis and Rock tumbler (hand ids). MoonBoard Masters 2017
+(213): AL FIN CUAL, Don’t know a name/grade, ROCKY TOP, SHIBA INU, Shoulder Man 25° Hard, Since 1885, Wood Be Nice RH, Zaz, onetowone (existing rows, unflagged). MoonBoard Masters 2019 (132): BRAIN FUDGE, Bruno der Bär, CANADIAN BACON 25°, Moon landings, SAINT PATOCH, SPANNER, Smells like team spirit, WOODIE, explore (existing rows,
+unflagged); BIG SALE (hand id), which the app has at 25° as its own benchmark on the holds our
+"Big sale 25°" also uses, so the slab now has both, as the app does. MoonBoard 2024 (44): And The Crowd Goes Wild… and ¿
+(existing rows, unflagged). Two of the flagged rows keep a setter the app has since replaced with
+its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, repeats and stars
+pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
+ten slabs match the official app.
 
 ## Runbook: refreshing a slab
 
