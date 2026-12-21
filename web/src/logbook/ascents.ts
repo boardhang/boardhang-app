@@ -9,6 +9,8 @@
 // export all read this one list. Board filtering is applied by the screen, mirroring iOS.
 // Writes: optimistic local update + a Supabase upsert/update; on failure we roll the
 // optimistic change back and surface the error. Deletes are soft (deleted = true).
+// A load takes several requests on a big logbook, so loads and writes overlap: only
+// the latest load publishes, and it keeps the writes made while it ran (LoadInFlight).
 //
 // Reactive via useSyncExternalStore, same shape as boardStore / recentsStore.
 
@@ -124,6 +126,61 @@ async function currentUserId(): Promise<string | null> {
   return data.session?.user.id ?? null
 }
 
+// ─── Loads in flight ──────────────────────────────────────────────────────────
+
+/**
+ * Bookkeeping for the load that is running. A big logbook is several requests long,
+ * so things happen while it runs:
+ *  - `writes`: every ascent saved or removed locally since the load started (null =
+ *    removed). The load may have read those rows before the write reached the server,
+ *    so its result is patched with them before it is published.
+ *  - `newestPage`: the first page of the read, which holds today's rows. A tap that
+ *    can't wait for the whole load (settleAscents gives up after its cap) reads it
+ *    through getAscentsSnapshot; it is never published to the store on its own.
+ */
+interface LoadInFlight {
+  writes: Map<string, Ascent | null>
+  newestPage: Ascent[] | null
+}
+
+/** Counts loads and resets. A load whose number is no longer the current one was
+ *  overtaken by a newer load or by a reset (sign-out), and drops what it read. */
+let loadGeneration = 0
+let loadInFlight: LoadInFlight | null = null
+
+/** Tell the load in flight (if any) about a local write, so its result keeps it.
+ *  Called wherever a write changes the store's rows, so the two stay in step.
+ *  Returns an undo for a write the server then refused. */
+function noteLocalWrite(id: string, row: Ascent | null): () => void {
+  const writes = loadInFlight?.writes
+  if (!writes) return () => {}
+  const had = writes.has(id)
+  const before = writes.get(id) ?? null
+  writes.set(id, row)
+  return () => {
+    if (had) writes.set(id, before)
+    else writes.delete(id)
+  }
+}
+
+/** `rows` with the local writes laid over them, newest first. */
+function withLocalWrites(rows: Ascent[], writes: Map<string, Ascent | null>): Ascent[] {
+  const byId = new Map(rows.map((a) => [a.id, a]))
+  for (const [id, row] of writes) {
+    if (row) byId.set(id, row)
+    else byId.delete(id)
+  }
+  return sortNewestFirst([...byId.values()])
+}
+
+/** Undo one failed write: put that row back the way it was (or take it out), leaving
+ *  every other row as it is NOW. A load may have published since the write began, so
+ *  restoring the whole earlier list would throw that load away. */
+function restoreRow(id: string, before: Ascent | undefined): void {
+  const rest = state.ascents.filter((a) => a.id !== id)
+  setState({ ascents: before ? sortNewestFirst([before, ...rest]) : rest })
+}
+
 /** Rows per request when reading the logbook. Hosted PostgREST caps every read at
  *  1000 rows (the project's max-rows setting) and returns the first 1000 WITHOUT an
  *  error, so the page must not exceed the cap or a page would come back short and end
@@ -139,10 +196,15 @@ const PAGE_SIZE = 1000
  * the next load; the window is the gap between two requests, and only logbooks past
  * one page have it.) Any failed page fails the whole read, so the caller never
  * publishes a half-loaded logbook.
+ *
+ * `isCurrent` is asked after every page: once the load has been overtaken the read
+ * stops and returns null. `onNewestPage` gets the first page as soon as it lands.
  */
 async function fetchAllAscentRows(
   client: NonNullable<typeof supabase>,
-): Promise<{ rows: AscentRow[]; error: string | null }> {
+  isCurrent: () => boolean,
+  onNewestPage: (rows: AscentRow[]) => void,
+): Promise<{ rows: AscentRow[]; error: string | null } | null> {
   const byId = new Map<string, AscentRow>()
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await client
@@ -152,8 +214,10 @@ async function fetchAllAscentRows(
       .order('date', { ascending: false })
       .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1)
+    if (!isCurrent()) return null
     if (error) return { rows: [], error: error.message }
     const page = (data ?? []) as AscentRow[]
+    if (from === 0) onNewestPage(page)
     for (const row of page) byId.set(row.id, row)
     if (page.length < PAGE_SIZE) return { rows: [...byId.values()], error: null }
   }
@@ -162,39 +226,76 @@ async function fetchAllAscentRows(
 /** Fetch the signed-in user's ascents, all of them (paged past the server's row cap).
  *  Signed-out / unconfigured → an empty loaded set (the screen shows its sign-in
  *  prompt). Best-effort: a network failure lands in the `error` status without
- *  clearing whatever was already shown. */
+ *  clearing whatever was already shown.
+ *
+ *  Only the latest load publishes: one overtaken by a newer load, or by a reset
+ *  (sign-out), drops what it read. A load also drops its rows when the signed-in user
+ *  at the end is not the one it started for, so two accounts never share a list, and
+ *  starts over for whoever is signed in now. */
 export async function loadAscents(): Promise<void> {
+  const generation = ++loadGeneration
+  const isCurrent = () => generation === loadGeneration
   if (!supabase) {
+    loadInFlight = null
     setState({ status: 'loaded', ascents: [], error: null })
     return
   }
   const userId = await currentUserId()
+  if (!isCurrent()) return
   if (!userId) {
+    loadInFlight = null
     setState({ status: 'loaded', ascents: [], error: null })
     return
   }
+  // A load that overtakes one still running takes over its bookkeeping: a write made
+  // during the older load may not have reached the server before this one reads.
+  const load: LoadInFlight = loadInFlight ?? { writes: new Map(), newestPage: null }
+  loadInFlight = load
   setState({ status: 'loading', error: null })
-  const { rows, error } = await fetchAllAscentRows(supabase)
-  if (error) {
-    setState({ status: 'error', error })
+  const result = await fetchAllAscentRows(supabase, isCurrent, (rows) => {
+    load.newestPage = rows.map(fromRow)
+  })
+  if (!result) return
+  if (result.error) {
+    loadInFlight = null
+    setState({ status: 'error', error: result.error })
     return
   }
+  // The pages were each read under whatever session was current at the time.
+  const userAtEnd = await currentUserId()
+  if (!isCurrent()) return
+  if (userAtEnd !== userId) {
+    resetAscents()
+    return loadAscents()
+  }
+  loadInFlight = null
   setState({
     status: 'loaded',
-    ascents: sortNewestFirst(rows.map(fromRow)),
+    ascents: withLocalWrites(result.rows.map(fromRow), load.writes),
     error: null,
   })
 }
 
-/** Clear the store (e.g. on sign-out) so one user's logbook never bleeds into the next. */
+/** Clear the store (e.g. on sign-out) so one user's logbook never bleeds into the next.
+ *  Also retires any load still running, so its rows are never published afterwards. */
 export function resetAscents(): void {
+  loadGeneration++
+  loadInFlight = null
   setState({ status: 'idle', ascents: [], error: null })
 }
 
-/** The store's current rows WITHOUT waiting for a React re-render — event handlers
- *  that just awaited a write need a fresh snapshot, not the render-closure array. */
+/** The freshest rows known right now, WITHOUT waiting for a React re-render — event
+ *  handlers that just awaited a write or settleAscents need a fresh snapshot, not the
+ *  render-closure array. Normally the store's rows. While a load is still running it
+ *  also holds that load's newest page (today's rows), laid over the store's rows, with
+ *  the writes made during the load on top: settleAscents can give up before a long
+ *  load ends, and the sent-today check must not read an empty or stale list then. */
 export function getAscentsSnapshot(): Ascent[] {
-  return state.ascents
+  const load = loadInFlight
+  if (!load?.newestPage) return state.ascents
+  const byId = new Map(state.ascents.map((a) => [a.id, a]))
+  for (const a of load.newestPage) byId.set(a.id, a)
+  return withLocalWrites([...byId.values()], load.writes)
 }
 
 /** The whole store state (status, rows, error) without subscribing. */
@@ -207,7 +308,9 @@ export function getAscentsState(): AscentsState {
  * sent-today gate, the absorb seed). Kicks off a (re)load when idle or errored — a
  * user-initiated retry — and waits for the in-flight load either way, capped so a
  * hung fetch can't wedge the tap; on timeout or a failed load the caller proceeds
- * with whatever the store holds.
+ * with whatever getAscentsSnapshot holds. A big logbook's load is several requests
+ * and can outlast the cap, which is why that snapshot includes the load's newest
+ * page as soon as it has landed.
  */
 export async function settleAscents(capMs = 5000): Promise<void> {
   if (!supabase) return
@@ -247,15 +350,20 @@ export async function createAscent(input: NewAscent): Promise<void> {
     sent: input.sent,
     boardLayoutId: input.boardLayoutId,
   }
-  const prev = state.ascents
+  const before = state.ascents.find((a) => a.id === optimistic.id)
   // Replace any existing row with the same id (attempt merge), else prepend.
-  const withoutDup = prev.filter((a) => a.id !== optimistic.id)
+  const withoutDup = state.ascents.filter((a) => a.id !== optimistic.id)
   setState({ ascents: sortNewestFirst([optimistic, ...withoutDup]) })
+  const forgetWrite = noteLocalWrite(optimistic.id, optimistic)
+  const rollBack = () => {
+    forgetWrite()
+    restoreRow(optimistic.id, before)
+  }
 
   if (!supabase) return
   const userId = await currentUserId()
   if (!userId) {
-    setState({ ascents: prev })
+    rollBack()
     throw new Error('You need to be signed in to log an ascent.')
   }
   const { data, error } = await supabase
@@ -282,11 +390,12 @@ export async function createAscent(input: NewAscent): Promise<void> {
     .select()
     .single()
   if (error) {
-    setState({ ascents: prev })
+    rollBack()
     throw new Error(error.message)
   }
   // Reconcile with the server representation (authoritative id/fields).
   const saved = fromRow(data as AscentRow)
+  noteLocalWrite(saved.id, saved)
   setState({
     ascents: sortNewestFirst([saved, ...state.ascents.filter((a) => a.id !== saved.id)]),
   })
@@ -353,10 +462,15 @@ export async function addAttemptTries(input: {
 
 /** Edit an existing ascent (optimistic; rolls back on failure). */
 export async function updateAscent(id: string, patch: AscentPatch): Promise<void> {
-  const prev = state.ascents
-  setState({
-    ascents: sortNewestFirst(prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
-  })
+  const before = state.ascents.find((a) => a.id === id)
+  const edited = before ? { ...before, ...patch } : undefined
+  let forgetWrite = () => {}
+  if (edited) {
+    setState({
+      ascents: sortNewestFirst(state.ascents.map((a) => (a.id === id ? edited : a))),
+    })
+    forgetWrite = noteLocalWrite(id, edited)
+  }
   if (!supabase) return
   const { error } = await supabase
     .from('ascents')
@@ -370,7 +484,8 @@ export async function updateAscent(id: string, patch: AscentPatch): Promise<void
     })
     .eq('id', id)
   if (error) {
-    setState({ ascents: prev })
+    forgetWrite()
+    if (before) restoreRow(id, before)
     throw new Error(error.message)
   }
 }
@@ -398,12 +513,14 @@ export async function absorbAttemptRow(id: string, expectedTries: number): Promi
 
 /** Soft-delete an ascent (optimistic remove; rolls back on failure). */
 export async function deleteAscent(id: string): Promise<void> {
-  const prev = state.ascents
-  setState({ ascents: prev.filter((a) => a.id !== id) })
+  const before = state.ascents.find((a) => a.id === id)
+  setState({ ascents: state.ascents.filter((a) => a.id !== id) })
+  const forgetWrite = noteLocalWrite(id, null)
   if (!supabase) return
   const { error } = await supabase.from('ascents').update({ deleted: true }).eq('id', id)
   if (error) {
-    setState({ ascents: prev })
+    forgetWrite()
+    if (before) restoreRow(id, before)
     throw new Error(error.message)
   }
 }
