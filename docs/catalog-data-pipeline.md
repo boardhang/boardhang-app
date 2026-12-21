@@ -351,6 +351,15 @@ originals the slab lacked while carrying their 25° versions: Sticks And Stones 
 slab had Sticks and Stones 25) and Oaktapus (flexbus; the slab had plaktipus). Kruse (Modus Murus,
 the 25° version of CRUISE) was left out: its earlier row at this angle, KRUSE, is retired.
 
+The other nine slabs followed the same day, 3,109 problems, none a benchmark: MoonBoard 2024 at
+25° (318), MoonBoard 2016 (556 at 40°, 163 at 25°), Masters 2017 (334 and 298), Masters 2019 (517
+and 343), Mini MoonBoard 2020 (198) and Mini MoonBoard 2025 (382). 135 share their holds with a
+row their slab already had. Ply Pinches (Ben Moon) and "Everthing is 5+" (Modus Murus) were left
+out of 2024 at 25° on the same grounds as Kruse: each has a retired row there. Rows the official
+app sets under one of the Masters boards' two screw-on foot rules carry no `method`, like the
+slabs' older rows with those rules; the snapshot has no label for them. Where the app shows its
+own system account as the setter, the new row carries that (MoonBoardSystem, 63 rows).
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
