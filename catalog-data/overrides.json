@@ -4432,6 +4432,132 @@
       "field": "stars",
       "value": 5,
       "note": "SOULS: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "7d3161de-c3c9-55a4-8c8e-2c3c5457a837",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Blackfish: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "7d3161de-c3c9-55a4-8c8e-2c3c5457a837",
+      "field": "grade",
+      "value": "7A",
+      "note": "Blackfish: the app's grade (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "7d3161de-c3c9-55a4-8c8e-2c3c5457a837",
+      "field": "repeats",
+      "value": 3617,
+      "note": "Blackfish: official app's repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "7d3161de-c3c9-55a4-8c8e-2c3c5457a837",
+      "field": "stars",
+      "value": 5,
+      "note": "Blackfish: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "29489d9e-1a42-50a1-88af-d2d328b7480b",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Tess: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "29489d9e-1a42-50a1-88af-d2d328b7480b",
+      "field": "grade",
+      "value": "6C+",
+      "note": "Tess: the app's grade (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "29489d9e-1a42-50a1-88af-d2d328b7480b",
+      "field": "repeats",
+      "value": 16789,
+      "note": "Tess: official app's repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "29489d9e-1a42-50a1-88af-d2d328b7480b",
+      "field": "stars",
+      "value": 4,
+      "note": "Tess: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "39ab0b9d-455e-5cb0-bd18-ad3b8a8454a4",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "jloop: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "39ab0b9d-455e-5cb0-bd18-ad3b8a8454a4",
+      "field": "grade",
+      "value": "7A+",
+      "note": "jloop: the app's grade (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "39ab0b9d-455e-5cb0-bd18-ad3b8a8454a4",
+      "field": "repeats",
+      "value": 2613,
+      "note": "jloop: official app's repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "39ab0b9d-455e-5cb0-bd18-ad3b8a8454a4",
+      "field": "stars",
+      "value": 4,
+      "note": "jloop: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "cb359a8d-bf62-5e58-bdb4-8dec4e6dd285",
+      "field": "isBenchmark",
+      "value": false,
+      "note": "Tess: a second row with the holds, name and setter of 29489d9e-1a42-50a1-88af-d2d328b7480b; the official app has one Tess, so only that row is the benchmark (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "8684ee28-4f6f-5c03-802c-2bc98fb3a73b",
+      "field": "isBenchmark",
+      "value": false,
+      "note": "jloop: a second row with the holds, name and setter of 39ab0b9d-455e-5cb0-bd18-ad3b8a8454a4; the official app has one jloop, so only that row is the benchmark (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
