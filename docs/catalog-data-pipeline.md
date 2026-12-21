@@ -295,6 +295,19 @@ super grover, Tension #2, Tiger Style, Timeless Witness, vase of glass, Vegetati
 vibe set, Way to sweaty, Wisdom Teeth and Zwischenzug (hand ids). Flag, grade, repeats and stars
 pinned on all thirty-six (counts from the official app).
 
+Entered this way on 2026-12-21, at 40°, each checked against the official app's whole benchmark
+list. MoonBoard 2016 (the app lists 571): OH! Titis (existing row, unflagged, 6B+ → 6C). The
+snapshot flags 573: Tess and jloop each have two flagged rows with the same holds where the app
+lists one benchmark, left as they are. MoonBoard Masters 2017 (364, which the snapshot now matches):
+Back Muscle Orgazm, Good big moves, Hybris, Missing bits and Space slam (existing rows, unflagged);
+Taboo down (hand id). MoonBoard Masters 2019 (440, which the snapshot now matches): ABOVE THE FOG,
+Crunch Deflection, DELICATE CAMPUS, Dream Rider, fallen skies, Featherlite, IMMORTAL, Infestation,
+Last journey, New things get old, PAS DE DEUX, Power to the pinch, SKIMASK ON MY FACE, SKULL STEP
+and SOULS (existing rows, unflagged; Featherlite 7C → 7B+, PAS DE DEUX 7C+ → 7C, SKULL STEP 7A →
+6C+); Apocalypse, wow!, community matters, shoulder shredder, smart soul, Vampire Dates, Vengafest
+Q4 and Y AGAIN (hand ids). Flag, grade, repeats and stars pinned on all twenty-nine (counts from the
+official app).
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
