@@ -7,13 +7,17 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
-# at the head of its chain, and its tables are left out of the grant block. See that file.
+# (0019, and the logbook import's 0021 and 0022) gets Supabase's defaults BEFORE the migration
+# instead, from stub_default_privileges.sql at the head of its chain, and its tables are left
+# out of the grant block. See that file.
 #
 # Usage:  supabase/migrations/tests/run_rls_test.sh
 #         RLS_ONLY=0020 supabase/migrations/tests/run_rls_test.sh   # only the cases whose label
 #                                                                   # contains 0020 (while iterating;
 #                                                                   # the full run is the gate)
+#         RLS_ONLY=logbook_import_ supabase/migrations/tests/run_rls_test.sh   # the four logbook
+#                                                                   # import cases (without the
+#                                                                   # last underscore: 0008 too)
 # Exit 0 = every case passed.
 set -euo pipefail
 
@@ -113,6 +117,9 @@ begin
   -- after the migration would undo that revoke and leave nothing to test. The 0019 chain loads
   -- stub_default_privileges.sql before the migration instead, so the tables are created with
   -- Supabase's default grants and the migration's own REVOKEs are what the assertions exercise.
+  -- 0021 and 0022 chains: the logbook import's tables (logbook_import_config, _access, _jobs,
+  -- _secrets and _waiting) are NOT granted here either, for the same reason: 0021 REVOKEs, and
+  -- its chains load stub_default_privileges.sql first.
 end $$;
 SQL
 
@@ -466,5 +473,74 @@ gym-0008: name
 gym-0009: address
 gym-0010: website
 !gym-0001'
+
+# 0021: logbook import requests — the invite list, the switches, a person's import request with
+# its sealed login, and the functions a signed-in person may call. The migration REVOKEs, so
+# stub_default_privileges.sql comes FIRST and its tables stay out of the grant block (see that
+# file, and the note in the grant block above). Needs ascents (0002), the catalog (0006),
+# sessions (0007) and the realtime stub with 0012; stub_extensions.sql and stub_cron.sql stand in
+# for what the hosted project has switched on. 0021 is in the chain TWICE: it says it is safe to
+# run on top of itself. Between the two, 0021_logbook_import_jobs_between_runs.sql (not a
+# migration) checks what the first application left and puts the database in use, so the second
+# application runs on a switched-on import with a waiting request, and the assertions start by
+# comparing. 0022 is NOT in this chain: nothing in 0021 may need it.
+run_case "$HERE/0021_logbook_import_jobs_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/0021_logbook_import_jobs_between_runs.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql"
+
+# 0022: the part of the logbook import that writes climbs. Same chain, then 0021, 0022, 0021,
+# 0022: 0022 needs 0021, and both say they are safe to run on top of themselves and each other.
+run_case "$HERE/0022_logbook_import_save_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/../0022_logbook_import_save.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/../0022_logbook_import_save.sql"
+
+# 0021 and 0022 on a database with no pg_cron: the chain of the case above WITHOUT stub_cron.sql.
+# pg_cron is switched on by hand in the dashboard, so both files must apply (and apply again)
+# where that has not been done, and schedule nothing there.
+run_case "$HERE/0022_logbook_import_without_cron.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/../0022_logbook_import_save.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/../0022_logbook_import_save.sql"
+
+# 0012's whole suite again, on what 0021 and 0022 leave: the two files add a column to ascents
+# and work on the tables the session nudge reads, so the nudge and its receive policy must
+# behave as they did. The 0012 chain, with the catalog (0006) and stub_extensions.sql, which the
+# two files need, and then both of them.
+run_case --label "0012_session_realtime_rls_after_logbook_import_save" "$HERE/0012_session_realtime_rls.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/../0021_logbook_import_jobs.sql" \
+  "$HERE/../0022_logbook_import_save.sql"
 
 echo "✅ ALL RLS CASES PASSED"
