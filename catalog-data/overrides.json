@@ -5437,6 +5437,141 @@
       "field": "setter",
       "value": "climbnewcastle",
       "note": "MONSTER FAMILY: the app has two problems of this name on these holds; this row has the grade and count of climbnewcastle's (6C+), not of Adamrv10's 40° benchmark, which is 6A+ with 2 repeats at 25° (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "2ad7381b-3baf-50f5-89e1-b8b0bd5fa6e0",
+      "field": "name",
+      "value": "pockets",
+      "note": "pockets: the app's name now; our row carried 'pocket pussy jr.' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "ee4b8b6d-1ff6-5638-93c4-543ea2aa36da",
+      "field": "name",
+      "value": "S** ON THE BEACH",
+      "note": "S** ON THE BEACH: the app's name now; our row carried 'sex on the beach' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "6f841810-59b1-58af-8cf0-ea05747c774b",
+      "field": "name",
+      "value": "Drink & drive",
+      "note": "Drink & drive: the app's name now; our row carried 'DRINK N DRIVE' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b5f560b9-eda5-5a55-933d-774250ff8700",
+      "field": "name",
+      "value": "Wahre Jungs",
+      "note": "Wahre Jungs: the app's name now; our row carried 'WARME JUNGS' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "12313a4f-81b1-5035-8385-ecfb50605e5f",
+      "field": "name",
+      "value": "Curious Yellow 1.0",
+      "note": "Curious Yellow 1.0: the app's name now; our row carried 'Curious Yellow  1.0' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1ebc3d27-1ad3-56d8-9d43-4125f04b1de5",
+      "field": "name",
+      "value": "#390 good morning",
+      "note": "#390 good morning: the app's name now; our row carried '#390 good morning (V2+)' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7d183cd2-1008-559a-9b41-0f4e76e414d7",
+      "field": "name",
+      "value": "#476 little fingers",
+      "note": "#476 little fingers: the app's name now; our row carried '#476 little fingers (V3+)' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f21dc00f-0f99-5b1f-8686-4d95985ab30c",
+      "field": "name",
+      "value": "#416 endurance",
+      "note": "#416 endurance: the app's name now; our row carried '#416 endurance (V3+)' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "7c20db70-b488-5148-b854-e2eebac17db9",
+      "field": "name",
+      "value": "STARK",
+      "note": "STARK: the app's name now; our row carried 'Stark by Jessica_climbs' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "ab4e1a03-cb43-50b1-9871-209336937dbe",
+      "field": "name",
+      "value": "EASY ACG35",
+      "note": "EASY ACG35: the app's name now; our row carried 'EASY ACG32' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "f07fbb98-271c-52cd-90a2-31642ec0d30e",
+      "field": "name",
+      "value": "PURE ACG35",
+      "note": "PURE ACG35: the app's name now; our row carried 'Pure ACG32' (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "12313a4f-81b1-5035-8385-ecfb50605e5f",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Curious Yellow 1.0: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "12313a4f-81b1-5035-8385-ecfb50605e5f",
+      "field": "grade",
+      "value": "7A+",
+      "note": "Curious Yellow 1.0: the app's grade (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "12313a4f-81b1-5035-8385-ecfb50605e5f",
+      "field": "repeats",
+      "value": 134,
+      "note": "Curious Yellow 1.0: official app's repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "12313a4f-81b1-5035-8385-ecfb50605e5f",
+      "field": "stars",
+      "value": 5,
+      "note": "Curious Yellow 1.0: held with the repeat count (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
