@@ -36,7 +36,8 @@
 --   • No client calls either helper: not the web app, not the iOS app, not a script.
 --   • The service role keeps what the project gave it. It is not a client.
 --   • The other functions of 0001 to 0017 are meant to be called by a signed-in person and
---     are granted to `authenticated` on purpose. They are not touched here.
+--     are granted to `authenticated` on purpose. They are not touched here. (They were
+--     left open to signed-out callers the same way: 0023 takes that away.)
 --
 -- Safe to run twice: a revoke of a right that is not there does nothing.
 -- The file opens with a guard that stops it, with nothing revoked, where the revoke would
