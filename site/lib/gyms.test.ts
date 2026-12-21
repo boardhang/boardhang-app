@@ -39,6 +39,7 @@ function gym(n: number, over: Partial<Gym> = {}): Gym {
     led: null,
     state: 'unconfirmed',
     boards: [],
+    photos: [],
     ...over,
   }
 }

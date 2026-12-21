@@ -25,6 +25,7 @@ function gymIn(country: string, n: number, over: Partial<Gym> = {}): Gym {
     led: null,
     state: 'unconfirmed',
     boards: [],
+    photos: [],
     ...over,
   }
 }

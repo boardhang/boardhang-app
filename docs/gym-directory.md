@@ -12,8 +12,7 @@ for any of it, and nobody but the app admin can add a gym.
 
 **What is on `main` so far:** the database, the owner's scripts, the nightly backup, and the
 site's `/gyms` pages, which read the table. Gym photos have their table, their bucket, their
-commands and their own backup; the pages still show the photos kept in the site's code until
-the site switch ([Rollout](#rollout), part four). The app's gym map, gym step, reporting and
+commands and their own backup, and the pages show them from there. The app's gym map, gym step, reporting and
 flagging are not on `main` yet: the pages do not link to them (`APP_MAP_LIVE` is off, see
 [Indexing and the two switches](#indexing-and-the-two-switches)). Where this doc says what
 the app shows or sends, it describes what the data and the two functions are built for. The
@@ -32,21 +31,20 @@ a reviewed sheet of them) · `scripts/find_gym_instagram.py` (the same for Insta
 `scripts/gym_photo_lib.py` (what a photo file may hold, the cut that removes the rest, the
 stored name) · `scripts/gym_photo_prepare.swift` (re-makes a photo the cut cannot clean, on
 a Mac) · `scripts/catalog_lib.py` (the calls to the table and to Storage) ·
-`scripts/carry_over_gym_photos.py` (the one-off that moves the site's ten photos over) ·
 `scripts/export_gyms.py`, `scripts/export_gym_photos.py` and
 `.github/workflows/gym-backup.yml` (the two nightly backups) ·
 `site/lib/gyms-source.ts` (the site's read of the table) · `site/lib/boards.generated.json`
 (the site's copy of the board table) · `site/app/gyms/**` (the pages) ·
 `site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts` (the
 directory over the gyms read, and every link a page makes) · `site/lib/gym-indexing.ts` (the
-indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
+indexing rule and the two switches) · `site/lib/gym-photos.ts` (a photo's address, and the image host the site allows) ·
 `site/lib/continents.ts` (the front page's grouping).
 Tests: `supabase/migrations/tests/0019_gyms_rls.sql`, `0020_gyms_identity.sql` and
 `0021_gym_photos_rls.sql` (run by `run_rls_test.sh`), `scripts/tests/test_gym_lib.py`,
 `test_gym_admin.py`, `test_confirm_gyms.py`, `test_find_gym_addresses.py`,
 `test_find_gym_instagram.py`, `test_publish_board_table.py`, `test_export_gyms.py`,
-`test_gym_photo_lib.py`, `test_catalog_lib_storage.py`, `test_export_gym_photos.py`,
-`test_carry_over_gym_photos.py`; `site/lib/gyms-source.test.ts` (the
+`test_gym_photo_lib.py`, `test_catalog_lib_storage.py`, `test_export_gym_photos.py`;
+`site/lib/gyms-source.test.ts` (the
 read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms.test.ts`,
 `gym-indexing.test.ts`, `gym-photos.test.ts`, `continents.test.ts`.
 
@@ -59,8 +57,7 @@ read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms
 | The table `gym_photos` and the bucket `gym-photos` in Supabase | A gym's photos: the files, their descriptions, credits and order | `gym_admin.py add-photo` and `remove-photo`; the table editor for a description, a credit or the order |
 
 There is no gym list file. The nightly backup branch and the private photo backup are
-copies for history, and nothing reads them. Until the site switch the pages show the photos
-in `site/lib/gym-photos.ts`, not the table's. A board's `boardName` and hold-set names are not in the database; the scripts,
+copies for history, and nothing reads them. A board's `boardName` and hold-set names are not in the database; the scripts,
 the site and the app take them from their board tables.
 
 ## Data flow
@@ -91,12 +88,14 @@ the site and the app take them from their board tables.
 
  gym_admin.py add-photo, remove-photo ──► gym_photos table and gym-photos bucket (0021)
    (the file is prepared on the owner's Mac first)        │
+                                                          ├─► site: read with the gyms, shown on a gym's page
                                                           └─► nightly GitHub Action,
                                                               export_gym_photos.py ──► private repository
 ```
 
 The site reads the table when it is built and again once a day, so a change made in the
-table reaches the site within a day without a deploy (see [The pages](#the-pages)). It reads
+table reaches the site without a deploy, usually within a day and at most two (see
+[The pages](#the-pages)). It reads
 with the service-role key, the only one that sees closed gyms, because a closed gym keeps
 its page. One thing is left out of what the site reads: a board a climber reported for a
 confirmed gym. That gym's page is indexed, so the site shows its confirmed boards only, and
@@ -546,28 +545,37 @@ it again; gyms already written are skipped.
 
 ### Add photos of a gym
 
-The photos the pages show are kept by hand in the site's code, until the site switch
-([Rollout](#rollout), part four). No script or deploy other than the site's is involved.
-Once the ten photos are carried over to the table, add none here: see part four, step 7.
+A photo is added with a command, with no pull request and no deploy. The gym's page shows
+it at its next rebuild, which can take two days and two visits
+([The pages](#the-pages)).
 
 1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
    take one from a gym's website, a map service or social media. Leave out photos in which
-   a person can be recognised unless they have agreed.
-2. Save it at `site/public/gym-photos/{gym id}/{name}.jpg` (`.jpeg`, `.png`, `.webp` and
-   `.avif` also work), about 2000 pixels on its long side at most.
-3. Add the gym to `GYM_PHOTOS` in `site/lib/gym-photos.ts`: its id, then one entry per
-   photo with `file`, `alt` (what the photo shows) and, for a photo that is not ours,
-   `credit`. The first photo leads the strip.
-4. Run `npm run test` in `site/` (`gym-photos.test.ts` fails on an id of the wrong shape, a
-   missing file or an empty `alt`), commit and deploy the site.
+   a person can be recognised unless they have agreed. A photo that is not ours carries a
+   credit.
+2. Run the dry run. Any picture file a Mac can open will do, of any size:
 
-To take a photo down, remove its entry and its file, and deploy.
+   ```bash
+   python3 scripts/gym_admin.py add-photo GYM FILE --alt "What the photo shows" [--credit "Whose it is"]
+   ```
+
+   It prepares a copy with nothing in it but the picture, at most 2000 pixels on its long
+   side, and prints where the copy is and the command that uploads it.
+3. Open the copy and look at it: the right picture, the right way up, nobody who can be
+   recognised.
+4. Run the printed command. The photo goes after the gym's last one; add `--lead` to both
+   runs to put it first.
+5. Check with `python3 scripts/gym_admin.py photos GYM`, which prints the photo's address.
+
+To take a photo down, see [Take a photo down](#take-a-photo-down). The commands are
+described one by one below.
 
 ### The photo commands
 
 These work on the photo list in the database (`gym_photos`) and on the files in the
-`gym-photos` bucket ([Gym photos](#gym-photos)). The site does not read them yet: it shows
-the photos of the section above.
+`gym-photos` bucket ([Gym photos](#gym-photos)). The site reads them with the gyms, so an
+applied add or remove shows on the gym's page at its next rebuild
+([The pages](#the-pages)).
 
 ```bash
 python3 scripts/gym_admin.py photos [GYM]             # a gym's photos, or every gym's, in the order shown
@@ -630,7 +638,44 @@ removal:
 | Copy | How long it lasts | To clear it sooner |
 | --- | --- | --- |
 | The file's own address, answered from a cache | Up to an hour. On the dev project it stopped within a minute. | Nothing to do but wait. Fetch the address `photos` printed to see that it has stopped. |
+| The gym's page on the site | Until the page's next rebuild: up to two days, and it needs two visits. | Delete the site's cached gym list and pages, below. |
+| Resized copies the site made of the photo, at addresses nothing links to once the page is rebuilt | Up to seven days. | Delete the photo's resized copies, below. |
 | The private backup repository | The next nightly run removes the file and its line. Earlier commits there still hold it, out of public view. | Replace that repository's history, below. |
+
+Ten photos are also in this public repository's history, under
+`site/public/gym-photos/`, and in the site's deployments from before the photos were read
+from the table. Taking one of those out means rewriting this repository's history and
+deleting those deployments in the Vercel dashboard, which the owner decides case by case.
+
+To clear the site's copies sooner, in this order. The order matters: a resized address
+that is asked for while the file's own address still answers is made again and kept for
+another seven days.
+
+1. Before the removal, note the file's address (`photos GYM` prints it) and the address of
+   one resized copy, from the page's source (it starts `/_next/image?url=`).
+2. Run `remove-photo --apply`.
+3. Delete the cached gym list and every gym page, from the repository root. Check first
+   that `site/.vercel/project.json` names `boardhang-site`, and that the site's log shows
+   no error that starts `gyms:`: with the cached pages gone, a read that fails has no
+   earlier page to fall back on.
+
+   ```bash
+   npx vercel@latest cache dangerously-delete --cwd site --tag gyms
+   ```
+
+   The command shows what it will delete and asks before it does. Open the gym's page: it
+   is built from the table and the photo is gone.
+4. Fetch the file's address until it no longer answers with the photo. That can take up to
+   an hour. Do not open a resized address before it has stopped.
+5. Delete the photo's resized copies. `ADDRESS` is the file's address from step 1:
+
+   ```bash
+   npx vercel@latest cache dangerously-delete --cwd site --srcimg "ADDRESS"
+   ```
+
+6. Only now fetch the resized address from step 1: it must not answer with the photo. If
+   it does, the file was still answering somewhere: wait out the hour since the removal
+   and run step 5 again.
 
 To replace the private repository's history, so that no commit holds the file:
 
@@ -1266,10 +1311,9 @@ it merges.
 
 #### Part four: gym photos in the database
 
-The photos move out of the site's code into the `gym_photos` table and the `gym-photos`
-bucket. The order matters: the table and the bucket first, then the backup, then the ten
-photos carried over, and only then the site switch. Until the site switch the pages show
-the photos in `site/lib/gym-photos.ts` and nothing reads the table.
+Photos are in the `gym_photos` table and the `gym-photos` bucket, and the site reads them
+from there. The order matters for a project set up anew: the table and the bucket first,
+then the backup, and only then a site that reads the table.
 
 Every photo command says in its first line which Supabase project it is pointed at. The
 owner's shell points at production: check that line before any `--apply`.
@@ -1321,7 +1365,7 @@ owner's shell points at production: check that line before any `--apply`.
    curl -s "${A[@]}" -H "Content-Type: application/json" -X POST "$SUPABASE_URL/rest/v1/gym_photos" \
      -d '{"gym_id":"gym-0001","path":"gym-0001/0000000000000000.jpg","alt":"x","position":0}'
 
-   # The read the site will make answers: one gym with "gym_photos":[].
+   # The read the site makes answers: one gym with "gym_photos":[].
    curl -s "${S[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,gym_photos(path)&limit=1"
 
    # The commands see an empty list and an empty bucket.
@@ -1348,16 +1392,18 @@ owner's shell points at production: check that line before any `--apply`.
    pull request's branch. Both jobs must be green. The private repository then holds one
    commit with `README.md` and a `gym-photos.json` that lists nothing. The gym list's job
    ran from the branch too, and its only change on `gym-data-backup` is the README.
-5. Merge the pull request. The app deploys on the merge and uses no photos.
-6. Carry the ten photos over, from latest `main`:
+5. Merge the pull request with the table's commands and the backup job. The app deploys
+   on the merge and uses no photos.
+6. Check that the table holds the photos the site is to show, and that the public key sees
+   no file and can upload none. `photos` must list every photo the live site shows at
+   that moment, gym by gym and in order: the site shows the table's photos and no other
+   from step 7 on, so a missing one stops the rollout here.
 
    ```bash
-   python3 scripts/carry_over_gym_photos.py            # dry run: ten photos of nine gyms
-   python3 scripts/carry_over_gym_photos.py --apply
-   python3 scripts/gym_admin.py photos                 # ten photos of nine gyms, in the site's order
+   python3 scripts/gym_admin.py photos
    python3 scripts/gym_admin.py photos --orphans       # No orphans
 
-   # The public key sees no file and can upload none: [] and then "statusCode":"403".
+   # [] and then "statusCode":"403".
    curl -s "${A[@]}" -H "Content-Type: application/json" -X POST \
      "$SUPABASE_URL/storage/v1/object/list/gym-photos" -d '{"prefix":"","limit":100,"offset":0}'
    curl -s "${A[@]}" -H "Content-Type: image/jpeg" -X POST \
@@ -1365,16 +1411,41 @@ owner's shell points at production: check that line before any `--apply`.
      --data-binary @scripts/tests/fixtures/base.jpg
    ```
 
-   The script ends by fetching every stored file and holding it against its name. It can be
-   run again at any point: a photo that is there is skipped. Then run the workflow by hand
-   on `main`, and check that the private repository holds ten files under `photos/`.
-7. From the carry-over until the site switch, add or change no photo in
-   `site/lib/gym-photos.ts`: `scripts/tests/test_carry_over_gym_photos.py` fails if one is.
-   Add and remove none in the table either, so the two stay the same ten.
+   Run the workflow by hand on `main`, and check that the private repository holds one file
+   under `photos/` for each photo.
+7. Deploy the site in two steps, from latest `main` at the repository root. Check first
+   that `site/.vercel/project.json` names `boardhang-site`.
 
-**Going back**, before the site switch: revert the pull request. That takes the commands
-and the photo job away, and nothing reads the table. The table and the bucket can stay. To
-remove them:
+   ```bash
+   npx vercel@latest deploy --cwd site --prod --skip-domain --yes   # builds; the domain stays where it is
+   ```
+
+   On the address it prints, open the page of each gym that has photos and check that the
+   photos load, and that the address of one resized photo (from the page's source) answers.
+   Then move the domain to it:
+
+   ```bash
+   npx vercel@latest promote DEPLOYMENT_ADDRESS --cwd site
+   ```
+
+8. Rehearse a take-down on the live site: add a throwaway photo of our own to one gym,
+   wait until its live page shows it, and follow [Take a photo down](#take-a-photo-down)
+   step by step, in its order. The page, the file's address and a resized address must
+   stop serving it.
+9. In the first days, look at the site's logs for errors that start `gyms:`, at the next
+   two scheduled runs of the backup workflow, and after a week at the project's count of
+   image transformations in the Vercel dashboard.
+
+**Going back from the site switch**: promote the deployment from before it
+(`npx vercel@latest promote` with that deployment's address), or revert the site's change
+and deploy. Both are clean only while the table holds exactly the photos that deployment
+has in its own code. After a `remove-photo`, going back would publish the removed file
+again from that code, and after an `add-photo` the new photo would vanish from the site.
+From the first add or remove onward, fix forward.
+
+**Going back on the table and the bucket** is possible only while no site reads the table:
+revert the pull request that added the commands and the photo job. The table and the bucket
+can stay. To remove them:
 
 1. Empty the bucket: with `remove-photo` before the revert, or in the Supabase dashboard
    (Storage, `gym-photos`).
@@ -1454,10 +1525,23 @@ change in `site/` still needs the manual deploy.
   is behind the database: see [Change the board table](#change-the-board-table). A board a
   confirmed gym's page would not show (one a climber reported) is never looked up.
 
-- A gym with photos (`site/lib/gym-photos.ts`, added by hand, see the runbook) shows them
-  under its board box, as a strip to swipe through, each photo a link to the full file,
-  with the credits underneath; a lone photo is as wide as the page. A gym without photos,
-  and a closed gym, shows none. A list of gyms shows no photos.
+- A gym with photos shows them under its board box, as a strip to swipe through, each
+  photo a link to the full file, with the credits underneath; a lone photo is as wide as
+  the page. A gym without photos, and a closed gym, shows none. A list of gyms shows no
+  photos.
+- **The photos come with the gyms.** The gyms read embeds each gym's rows of `gym_photos`
+  (`site/lib/gyms-source.ts`), sorts them by `position` and then `id`, and gives each its
+  public address in the bucket. So a photo added or removed with the commands shows like
+  any other change to a gym: with the page's next rebuild, no deploy. A rebuild starts
+  with the first visit after the page's day ends and can read a gym list up to a day old,
+  so a change can take two days and two visits to show. A read whose rows lack their
+  photos fails like any other bad read.
+- **The site resizes photos from one place only**: the `gym-photos` bucket of the project
+  in `SUPABASE_URL` (`photoRemotePatterns` in `site/lib/gym-photos.ts`, used by
+  `site/next.config.ts`). Another bucket, another host and an address with a query string
+  are refused. A build whose `SUPABASE_URL` is not a plain `https://` host, such as a
+  local stand-in, shows no photo; on Vercel's production such a build fails. A resized
+  copy is kept for seven days.
 - Under its map, a gym that is not closed has one "Get directions" button
   (`site/components/gym-directions.tsx`, a client component). It is a link to directions to
   the gym's pin in Google Maps (`directionsUrls` in `site/lib/gyms.ts`), so it works with

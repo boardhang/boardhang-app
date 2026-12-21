@@ -22,7 +22,6 @@ import {
   type Gym,
   type GymBoard,
 } from '@/lib/gyms'
-import { photosFor } from '@/lib/gym-photos'
 import { APP_URL, CONTACT_EMAIL } from '@/lib/urls'
 
 type Params = { country: string; city: string; gym: string }
@@ -220,7 +219,7 @@ export default async function GymPage({ params }: { params: Promise<Params> }) {
       {!closed && <GymDirections className="mt-3" gymName={gym.name} {...directionsUrls(gym)} />}
 
       <BoardBlock gym={gym} />
-      {!closed && <GymGallery className="mt-8" photos={photosFor(gym.id)} />}
+      {!closed && <GymGallery className="mt-8" photos={gym.photos} />}
 
       {(gym.address || gym.website || profile) && (
         <dl className="mt-8 grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
