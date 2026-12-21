@@ -486,6 +486,15 @@ the confirm dialog.
   a "(V…)" suffix); Masters 2017 @ 25°: Curious Yellow 1.0 (one space, not two); Masters 2019 @
   40°: EASY ACG35 and PURE ACG35 (were ACG32); Masters 2019 @ 25°: STARK (was "Stark by
   Jessica_climbs").
+- **Every benchmark carries the official app's user grade, as of 2026-12-21.** The feed carries
+  the setter's grade, so the benchmarks that came from the feed showed that while the hand-entered
+  ones showed the user grade. One pass gave the 112 feed-sourced benchmarks whose two grades
+  differ in the app its user grade (80 one step down, 30 one step up, 2 two steps down) and pinned
+  `grade` on each: 2024 @ 40° 37, Mini 2025 @ 40° 31, 2016 @ 40° 13, Mini 2020 @ 40° 12, 2024 @
+  25° 7, Masters 2019 @ 25° 6, Masters 2019 @ 40° 5, Masters 2017 @ 40° 1. Three of them had
+  drifted rather than differed in kind: on BOLDER and SHANTARAM (2024 @ 40°) and Duque de Ahumada
+  (2024 @ 25°, pinned 6C+ in November) the app's two grades agree and ours was neither. Rows that
+  are not benchmarks keep the setter's grade.
 - **Repeats and stars are the official app's, as of 2026-12-21.** One pass set both fields on every
   row from the official app: each row took the numbers of the app's problem with the same holds
   and name (same setter first), at the row's own angle only, since a problem set at 40° and 25°

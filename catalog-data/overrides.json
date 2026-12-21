@@ -282,8 +282,8 @@
       "angle": 25,
       "id": "3601c451-825c-5b53-b35d-4e767e3fe01f",
       "field": "grade",
-      "value": "6C+",
-      "note": "DUQUE DE AHUMADA: benchmark grade; our row said 7A (official MoonBoard app, 2026-11-15)"
+      "value": "6C",
+      "note": "Duque de Ahumada: the app's grade now, setter and users agreeing; pinned 6C+ on 2026-11-15, our row said 7A before that (official MoonBoard app, 2026-12-21)"
     },
     {
       "action": "pin",
@@ -8438,6 +8438,1005 @@
       "field": "stars",
       "value": 5,
       "note": "BIG SALE: held with the repeat count (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "0acad8cf-48b8-5283-99fa-bdfd817453c9",
+      "field": "grade",
+      "value": "7C",
+      "note": "NO MERCY: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "0f885132-ceab-593f-9ff5-660c004d978f",
+      "field": "grade",
+      "value": "7A+",
+      "note": "EXTRA SENSITIVE  SKIN: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "28dc8958-dee9-5182-855e-98f246e2114c",
+      "field": "grade",
+      "value": "7A",
+      "note": "ALBOULDER: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "62681335-ca71-59d2-ac70-60d83b5c5281",
+      "field": "grade",
+      "value": "6B",
+      "note": "TURKEYS: the app's user grade; the feed has the setter's 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "650b9408-e567-5313-a3e6-1ccebae5d1bb",
+      "field": "grade",
+      "value": "7A",
+      "note": "LET THAT BOY HOOK: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "7c49274a-d0d5-5d25-938d-5e1b3e170e42",
+      "field": "grade",
+      "value": "7C+",
+      "note": "BRUCE LEE: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "88c431da-e7ea-516d-9e15-22dc37b404e2",
+      "field": "grade",
+      "value": "7C",
+      "note": "BO-KATAN: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "9706b86c-8343-56b1-bcdc-bd5d7447895e",
+      "field": "grade",
+      "value": "6B+",
+      "note": "TOOKY SHUFFLE: the app's user grade; the feed has the setter's 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "b7c98c3c-bec9-5f26-a40a-f063beb1c7c1",
+      "field": "grade",
+      "value": "6C+",
+      "note": "NON FARE IL DENDI: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "bca5d9b2-d186-587e-9243-4b8f5cba8643",
+      "field": "grade",
+      "value": "6B+",
+      "note": "Fall Out: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "be1bfa32-d450-571d-9170-cdae01cf1ba6",
+      "field": "grade",
+      "value": "6B+",
+      "note": "JUKKA SARASTI: the app's user grade; the feed has the setter's 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 6,
+      "angle": 40,
+      "id": "daafa46f-44ad-5dbb-a0c0-72e5f29779c0",
+      "field": "grade",
+      "value": "6B+",
+      "note": "BRUCE WAYNE: the app's user grade; the feed has the setter's 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "03c1ea58-81fb-5882-82fc-48d34fe4af65",
+      "field": "grade",
+      "value": "6C+",
+      "note": "Marmaduke Bradley: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "05c9fb14-2f75-5543-b4ee-3b53522bc060",
+      "field": "grade",
+      "value": "6B+",
+      "note": "Luciferase: the app's user grade; the feed has the setter's 6B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "0cb40eb7-f36c-55e5-8b57-bb68ef075cfe",
+      "field": "grade",
+      "value": "7A",
+      "note": "Intro to J12: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "1f9093d0-6ef4-585c-8b5f-d6e03e8f0cb0",
+      "field": "grade",
+      "value": "7C",
+      "note": "Hear the willow cry: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "201681f9-40df-549d-a945-b3a77a3cd296",
+      "field": "grade",
+      "value": "7C",
+      "note": "Forwarding Service: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "25666980-f8d0-543c-8fd4-f2f490d66ecc",
+      "field": "grade",
+      "value": "7A+",
+      "note": "Squish: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "25a49d42-cac5-5f5b-beb0-50dafe72eff8",
+      "field": "grade",
+      "value": "7A+",
+      "note": "Bunny's Contact!: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "2bb04592-9208-590f-8ed9-ea4c022b79bb",
+      "field": "grade",
+      "value": "6C",
+      "note": "Strictly Business: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "2d1329b0-28f3-5a87-bb0e-ec28cf02769e",
+      "field": "grade",
+      "value": "7B",
+      "note": "bitter sweet: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "31639c78-1ae0-5f5c-90ca-da775637f5c7",
+      "field": "grade",
+      "value": "7B",
+      "note": "Dark Depths: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "39c4b89a-9b70-5e74-8c1e-87dca88c1467",
+      "field": "grade",
+      "value": "6B",
+      "note": "Easy Pinch: the app's user grade; the feed has the setter's 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "3a233c7e-6156-51f3-93d4-78f24b747e20",
+      "field": "grade",
+      "value": "7C",
+      "note": "Humboldt Fog: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "3bdc9429-5e95-5e01-a70a-75ec68d9d88e",
+      "field": "grade",
+      "value": "6B",
+      "note": "Free ride: the app's user grade; the feed has the setter's 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "4084427b-f5ad-5495-916c-ba92d602e7fe",
+      "field": "grade",
+      "value": "7B+",
+      "note": "Kvasir: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "4a32e2ff-6628-5ee1-9fb4-32c99d02cbcd",
+      "field": "grade",
+      "value": "6B",
+      "note": "friction addiction: the app's user grade; the feed has the setter's 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "63b64df5-0a82-543e-91d7-26748ac06686",
+      "field": "grade",
+      "value": "7C",
+      "note": "Expressive Iteration: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "704b933b-19da-5546-ae09-d05697571d43",
+      "field": "grade",
+      "value": "7C+",
+      "note": "The Three Yolkateers: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "7f5ab508-c081-5700-ad93-228334b18fcf",
+      "field": "grade",
+      "value": "7B+",
+      "note": "Larry Lovestein: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "8f12584d-0c4d-52ef-ab7f-7e00dcab7dd5",
+      "field": "grade",
+      "value": "7B+",
+      "note": "hopefully: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "93864396-631a-5fa5-ad68-107110ca6166",
+      "field": "grade",
+      "value": "7A+",
+      "note": "Hard Knock Life: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "95539f97-88a7-5ac9-be43-ded5583fb65f",
+      "field": "grade",
+      "value": "7A",
+      "note": "TIME TO FIND A CRASHPAD: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "9a3a9574-dc2e-518e-9c40-37d1ffcfdd5a",
+      "field": "grade",
+      "value": "6B+",
+      "note": "You’ve Ben comped: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "a63c649c-64c7-57d5-aa98-afa1d87e22f2",
+      "field": "grade",
+      "value": "7B",
+      "note": "Get in Line: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "b3fd9973-777c-5106-926e-83f38358ef69",
+      "field": "grade",
+      "value": "7B+",
+      "note": "sentient cheese: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "ba72ab3e-1325-558a-ad44-a740b5662454",
+      "field": "grade",
+      "value": "6B",
+      "note": "catfish: the app's user grade; the feed has the setter's 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "e094be10-7b09-52a8-bec7-d3b24d8b37cd",
+      "field": "grade",
+      "value": "7A+",
+      "note": "SpockLock: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "e9851794-3d9f-5278-9fbd-0091e2a0ce59",
+      "field": "grade",
+      "value": "7A+",
+      "note": "cold shoulder: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "eda99e45-70e9-592c-83e3-51de339827e2",
+      "field": "grade",
+      "value": "6B",
+      "note": "going going gone: the app's user grade; the feed has the setter's 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "edd18ad7-dfd5-5ebf-ac85-6415aca4846b",
+      "field": "grade",
+      "value": "7A+",
+      "note": "funky kong asmr: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "f53d3e68-fa19-5269-aaf4-67b30256c24b",
+      "field": "grade",
+      "value": "6B+",
+      "note": "theater of magic: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 7,
+      "angle": 40,
+      "id": "fc29bc75-b580-59e0-9d84-1f581c9fc269",
+      "field": "grade",
+      "value": "7C",
+      "note": "Underground Epiphany: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "050fcc15-62fd-569f-9bd8-1b55ac1f1237",
+      "field": "grade",
+      "value": "7B",
+      "note": "GO BIG SIM: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "0bd6fe3e-705c-5157-bbd8-c40170bde13b",
+      "field": "grade",
+      "value": "7B+",
+      "note": "Johanpoxan: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "39a7d586-c417-5195-a974-31186a1d211f",
+      "field": "grade",
+      "value": "8A+",
+      "note": "TURRRRBO: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "47db41c2-0f8a-58fe-8131-a1ad965946e1",
+      "field": "grade",
+      "value": "8B",
+      "note": "PROJECT 2: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "7c4fc54d-887e-5543-8cf6-a0fbfc63a4a3",
+      "field": "grade",
+      "value": "7A+",
+      "note": "FRENDSHIP: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "99c45943-fca8-5d0e-b9a0-c3419cd781ab",
+      "field": "grade",
+      "value": "7B+",
+      "note": "WORDS OF MEANING: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "9e784ebe-e8f0-5fb1-835e-749aa0000a8c",
+      "field": "grade",
+      "value": "6C+",
+      "note": "Half Moon Var: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "a1af533d-1cea-52b4-9ade-c0a84dd4b0bc",
+      "field": "grade",
+      "value": "7B+",
+      "note": "Hipster Rig: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "a92375e9-6ac7-5349-b0ba-0dd67eb0d018",
+      "field": "grade",
+      "value": "7B",
+      "note": "Control over B7: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "b2d03de4-487d-5a80-aab4-67767af201d6",
+      "field": "grade",
+      "value": "7C+",
+      "note": "no problemsolver: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "c16e101c-3dd1-5f47-8a5d-b21fdde3fd6c",
+      "field": "grade",
+      "value": "6C",
+      "note": "課題2: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "d296d18d-68b0-5d85-9afc-834e2cac649c",
+      "field": "grade",
+      "value": "8A",
+      "note": "Bologna: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 2,
+      "angle": 40,
+      "id": "fd10d0af-ed63-5175-ac6f-27c2b59d4e36",
+      "field": "grade",
+      "value": "7B",
+      "note": "HOOPLA: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "150368e9-94ad-5b22-b25e-8bf898334d44",
+      "field": "grade",
+      "value": "6B",
+      "note": "the long shortcut: the app's user grade; the feed has the setter's 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "296bdaa9-74a2-59e1-af66-ed3cf0215bf2",
+      "field": "grade",
+      "value": "6B",
+      "note": "big squeezy: the app's user grade; the feed has the setter's 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "39fef8e6-f5c2-5cf9-827c-0b31e87c4b98",
+      "field": "grade",
+      "value": "6B",
+      "note": "Everything is 6b+: the app's user grade; the feed has the setter's 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "9ab5268c-0257-5dca-83c1-3ffde52b536a",
+      "field": "grade",
+      "value": "6C+",
+      "note": "Tiny Timmy: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "bd540bb3-8230-5420-92f7-593d6d56e603",
+      "field": "grade",
+      "value": "6B+",
+      "note": "Laputa: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 25,
+      "id": "c6496b68-4059-5234-880a-784e0b8c410b",
+      "field": "grade",
+      "value": "6B",
+      "note": "The Cure: the app's user grade; the feed has the setter's 6B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "0c135afd-021a-5932-b1fc-1fa646ba8029",
+      "field": "grade",
+      "value": "7C+",
+      "note": "RIPCORD: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "1a31942a-634b-5c35-946b-5b7488971326",
+      "field": "grade",
+      "value": "6B+",
+      "note": "RAPTORS: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "2d1022f5-06fe-5b6a-9453-5c3ac66111c8",
+      "field": "grade",
+      "value": "7A+",
+      "note": "THE SKY’S THE LIMIT: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "37351cba-ea20-5e15-8a49-1ba4cf840ad1",
+      "field": "grade",
+      "value": "8A",
+      "note": "ENGLISH LONGBOW: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "3914550a-7c6d-59a5-adeb-2226ea3de7de",
+      "field": "grade",
+      "value": "6C",
+      "note": "OMR2: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4144cfeb-d515-528a-aa76-6546db79e564",
+      "field": "grade",
+      "value": "7A+",
+      "note": "BOLDA: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "4c2ae3eb-4387-51ac-87f3-60f677ef1e01",
+      "field": "grade",
+      "value": "7B+",
+      "note": "Mr Bump: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "575113be-8e5b-5e5e-bbab-9f0bb7701006",
+      "field": "grade",
+      "value": "7C",
+      "note": "BOLDER: the app's grade, setter and users agreeing; our row said 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "5b95a198-18db-5f8d-a352-01e62d28d4c0",
+      "field": "grade",
+      "value": "6B+",
+      "note": "SHANTARAM: the app's grade, setter and users agreeing; our row said 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "608295ea-bc61-531b-beab-0afcf9767cb2",
+      "field": "grade",
+      "value": "6C",
+      "note": "BIG SQUEEZY: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "61788508-b541-5aaf-a9c0-727d3e077e52",
+      "field": "grade",
+      "value": "7B",
+      "note": "Choking On Fumes: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "703de15e-cc1b-56a3-b6a0-c7f57e9fbe05",
+      "field": "grade",
+      "value": "6C",
+      "note": "HYBRID MOMENTS: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "794018fe-74f6-509b-8b76-0f34c147754e",
+      "field": "grade",
+      "value": "8A",
+      "note": "WAGON: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "839ba72c-ddf4-5d35-9e27-3ab60c71a034",
+      "field": "grade",
+      "value": "8A",
+      "note": "FOREIGN EXCHANGE: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "90f50c09-aa21-542e-b848-c61886198231",
+      "field": "grade",
+      "value": "6B+",
+      "note": "CLAN WAR: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "954e467b-7823-58e2-9c64-27e431c56d56",
+      "field": "grade",
+      "value": "7A",
+      "note": "FLYING SPACE CREAM: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "9c747818-2876-5100-8367-ffe49ae88088",
+      "field": "grade",
+      "value": "6C+",
+      "note": "NO TIME LEFT: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a19654b0-4c7e-57be-8524-6429f0b705fa",
+      "field": "grade",
+      "value": "7B",
+      "note": "NEED2: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "a524cf9d-19c1-5f4f-bfb0-22b2e668626a",
+      "field": "grade",
+      "value": "7C",
+      "note": "IMPOSSIBLE ROLL OVER: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "aa08aebe-dd86-524d-a9e1-4d1d1e341804",
+      "field": "grade",
+      "value": "7B+",
+      "note": "PETRIFIED WOOD: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "aa0de58d-9893-56b3-aba2-71aec2060268",
+      "field": "grade",
+      "value": "7C+",
+      "note": "GALACTIC FEDERATION: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "ab2586b5-80c1-5d7c-8980-fc90e45b43bc",
+      "field": "grade",
+      "value": "7A",
+      "note": "ALUMULUMU: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b13c313c-b45f-569c-9d36-f9cb6fc5e775",
+      "field": "grade",
+      "value": "7C",
+      "note": "TIME AND SPACE: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b7a73747-1102-5228-9cc6-c6b3d5dd0b5a",
+      "field": "grade",
+      "value": "7C",
+      "note": "LEFT HANDED CELLIST: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "b8c83b21-a847-56e9-9c2f-274421085d41",
+      "field": "grade",
+      "value": "7B+",
+      "note": "SLEEPDANCER: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "bd317919-d4a4-50ea-ade6-7d7ab20fbb3d",
+      "field": "grade",
+      "value": "7C",
+      "note": "SPIN ECHO: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "c7722fc9-d586-5eef-ac13-5af382a4f344",
+      "field": "grade",
+      "value": "7B",
+      "note": "LA RASCASSE: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "cc83ef71-2918-569c-aedd-070ab13069e6",
+      "field": "grade",
+      "value": "7C+",
+      "note": "MIDNIGHT: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "cd136d65-6c73-581d-bc3f-ae6dc5398443",
+      "field": "grade",
+      "value": "8A",
+      "note": "BLACK WIDOW: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "cdcf6bf7-fb87-57bf-bead-2986cb0482d3",
+      "field": "grade",
+      "value": "7C+",
+      "note": "LET IT RIP!!!: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "d296b715-708b-5423-93f9-aff3abbff9b3",
+      "field": "grade",
+      "value": "6B+",
+      "note": "BANANA GRENADE: the app's user grade; the feed has the setter's 6C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "dc4fd8b5-5210-57cc-aca7-37ea8db842cc",
+      "field": "grade",
+      "value": "7A",
+      "note": "SHADOW AND FLAME: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e12abdb4-370e-5657-94a3-8351f69f201f",
+      "field": "grade",
+      "value": "6C",
+      "note": "DELTA BRAVO KILO: the app's user grade; the feed has the setter's 6C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "e3fcd2df-cae4-58c8-86d7-db57ad9e7041",
+      "field": "grade",
+      "value": "7C",
+      "note": "BASICALLY EVEREST: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f00899b8-75a1-5eda-b5c5-736ddc6bf844",
+      "field": "grade",
+      "value": "7A",
+      "note": "BOKA BOKA: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f362e768-0505-5f87-aae7-938ddf7e1787",
+      "field": "grade",
+      "value": "7C",
+      "note": "PENDULUM: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "f9e0843a-85fe-55b2-b8fa-a5159bae33c3",
+      "field": "grade",
+      "value": "6C+",
+      "note": "TEA BREAK: the app's user grade; the feed has the setter's 7A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1697d43e-f535-5eda-8dbc-7d3f3caca972",
+      "field": "grade",
+      "value": "7C+",
+      "note": "philipp 16: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "4c58ee22-1686-5ee8-a3e9-450e41d1ab47",
+      "field": "grade",
+      "value": "7B",
+      "note": "TANKRABATT: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "6e01c7a8-a9e6-5323-816e-4b4882aff04f",
+      "field": "grade",
+      "value": "7B",
+      "note": "Nein nein nein: the app's user grade; the feed has the setter's 7B+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "78952b6a-423c-50f7-a048-a9255e80a74f",
+      "field": "grade",
+      "value": "7B+",
+      "note": "CRITICAL BUMP: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "c720e22e-e1b1-5ccb-9229-6c72ffe9e756",
+      "field": "grade",
+      "value": "6A+",
+      "note": "NO FALLES: the app's user grade; the feed has the setter's 6A (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "d4fc969e-8a83-5466-8929-f6ca9d7b1e35",
+      "field": "grade",
+      "value": "7A",
+      "note": "THEKINGISBLACK: the app's user grade; the feed has the setter's 7B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 25,
+      "id": "d6bfa608-bd57-5deb-ad57-f78bc3f9df58",
+      "field": "grade",
+      "value": "7B+",
+      "note": "FINAL M 5: the app's user grade; the feed has the setter's 7C (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "24c3633e-bbc6-5df6-b7bd-e674735dae88",
+      "field": "grade",
+      "value": "8A+",
+      "note": "THE ART OF THE MOMENT: the app's user grade; the feed has the setter's 8B (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "8b49146d-e74e-535b-a025-df666db0c225",
+      "field": "grade",
+      "value": "8A",
+      "note": "kushnir: the app's user grade; the feed has the setter's 8A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "b4de1270-df8c-5eff-9feb-6acbe0224a08",
+      "field": "grade",
+      "value": "7B",
+      "note": "WASP: the app's user grade; the feed has the setter's 7A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "c50d6ecd-0e99-5391-820a-81fc047695d2",
+      "field": "grade",
+      "value": "7C",
+      "note": "Maulwurf: the app's user grade; the feed has the setter's 7C+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 5,
+      "angle": 40,
+      "id": "e7e3a686-c449-531d-8ef8-223c3bda7c53",
+      "field": "grade",
+      "value": "8A+",
+      "note": "GIZUMO: the app's user grade; the feed has the setter's 8A (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
