@@ -280,6 +280,11 @@ all fifteen (counts from the official app). リハ❸ (しんぺい, 7C; hand id
 app draws the digit as a filled circle, read as U+2778). WEDDING RINGS (existing benchmark) pinned
 to its user grade 8A; boardsesh carries the setter grade 8A+.
 
+Entered this way on 2026-12-21, MoonBoard 2024 at 40°, checked against the official app's whole
+benchmark list (507, which the snapshot now matches): EASTWARD and GLINTBLADE (existing rows,
+unflagged); bejczmark, Drink 'N Drive, pinch deez, Twist and Turn, Wing Zero and 青唐辛子 (hand
+ids). Flag, grade, repeats and stars pinned on all eight (counts from the official app).
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
