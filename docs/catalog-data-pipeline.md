@@ -458,7 +458,10 @@ the confirm dialog.
   each row kept its id and holds and took the official app's name, setter, repeats and stars for
   those holds, and its name and setter are pinned so the feed cannot put the namesake's back. No
   other slab showed the pattern. The sign to look for: the official app has a row's holds only
-  under another name, and has the row's name on other holds.
+  under another name, and has the row's name on other holds. A relative of it, fixed the same day:
+  MONSTER FAMILY on Masters 2017 @ 25° was credited to Adamrv10, whose 40° benchmark of that name
+  is 6A+ with 2 repeats at 25°, but carried the grade (6C+) and count of a second problem with the
+  same name and holds by climbnewcastle. The row's setter is now climbnewcastle, pinned.
 - **Eighteen rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second

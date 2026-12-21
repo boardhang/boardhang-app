@@ -5428,6 +5428,15 @@
       "field": "setter",
       "value": "alex___ma",
       "note": "Mochi: the app's setter for these holds; our row carried 'smallboy', which is another problem's (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 25,
+      "id": "cd729c5b-b165-5c28-8ecc-f4c654a3d578",
+      "field": "setter",
+      "value": "climbnewcastle",
+      "note": "MONSTER FAMILY: the app has two problems of this name on these holds; this row has the grade and count of climbnewcastle's (6C+), not of Adamrv10's 40° benchmark, which is 6A+ with 2 repeats at 25° (official MoonBoard app, 2026-12-21)"
     }
   ]
 }
