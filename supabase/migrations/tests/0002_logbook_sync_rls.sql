@@ -14,6 +14,9 @@
 --   3. `ascents_unsent_attempt_key`: one person holds at most one live unsent row per problem
 --      and UTC day. A send, a row on the next UTC day and a row started after a tombstone are
 --      all allowed next to it.
+--   4. The update the web app makes on a found row (`tries` and `date`, where the row is still
+--      unsent and live) changes one row, and changes no row and raises nothing when the row
+--      has become a send or a tombstone in the meantime.
 -- Negative cases wrap the refused statement in a block and RAISE when it is wrongly allowed;
 -- psql runs with ON_ERROR_STOP so any raise fails the whole run. True state is read after
 -- `reset role` (the superuser bypasses row security).
@@ -258,6 +261,37 @@ begin
     assert _ids = array['0000000a-0000-0000-0000-000000000006'::uuid],
         'FAIL: A''s lookup after the tombstone returned ' || coalesce(_ids::text, '<no row>');
     raise notice 'PASS: a send the same day, a row on the next UTC day and a row after a tombstone are all allowed';
+end $$;
+
+-- ── The update the web app makes: tries and date, only while the row is live and unsent ──
+-- `update … where id = … and sent = false and deleted = false returning *`. On a row that was
+-- sent or tombstoned after the lookup found it, no row changes and nothing is raised; the app
+-- reads the empty answer as a miss and inserts.
+do $$
+declare _n int; _tries int;
+begin
+    update public.ascents set tries = 9, date = '2026-07-04T20:00:00Z'
+        where id = '0000000a-0000-0000-0000-000000000001' and sent = false and deleted = false;
+    get diagnostics _n = row_count;
+    assert _n = 0, 'FAIL: the conditional update changed a tombstone';
+    update public.ascents set tries = 9, date = '2026-07-04T20:00:00Z'
+        where id = '0000000a-0000-0000-0000-000000000003' and sent = false and deleted = false;
+    get diagnostics _n = row_count;
+    assert _n = 0, 'FAIL: the conditional update changed a send';
+    assert (select deleted and tries = 2 and date = '2026-07-04T10:00:00Z'
+            from public.ascents where id = '0000000a-0000-0000-0000-000000000001')
+       and (select sent and tries = 4 and stars = 3 and comment = 'sent it'
+               and date = '2026-07-04T15:00:00Z'
+            from public.ascents where id = '0000000a-0000-0000-0000-000000000003'),
+        'FAIL: the tombstone or the send is not as it was';
+
+    update public.ascents set tries = 5, date = '2026-07-04T20:00:00Z'
+        where id = '0000000a-0000-0000-0000-000000000006' and sent = false and deleted = false
+        returning tries into _tries;
+    get diagnostics _n = row_count;
+    assert _n = 1 and _tries = 5,
+        'FAIL: the conditional update did not change the live unsent row and return it';
+    raise notice 'PASS: the tries update changes a live unsent row, and no row once it is sent or tombstoned';
 end $$;
 
 -- ── As B: the id clash is the same when A's row is a tombstone ────────────────

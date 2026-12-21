@@ -304,14 +304,15 @@ describe('addAttemptTries — find, then update or insert', () => {
   })
 
   it('starts a new row beside a tombstone and never writes to the tombstone (AE4)', async () => {
-    // The server holds only a tombstone for the key (`tomb-1`, 5 tries folded into a
-    // send). The lookup asks for live rows, so it answers with no row.
+    // The server holds only a tombstone for the key. What keeps it out of the answer is
+    // the `deleted = false` filter, pinned here; that the server then skips the tombstone
+    // is proven in supabase/migrations/tests/0002_logbook_sync_rls.sql. With no row
+    // answered, nothing is updated and the new row starts from the added count.
     await addAttemptTries(input)
     expect(supa.selects[0]).toContainEqual(['eq', 'deleted', false])
     expect(supa.updates).toHaveLength(0)
     expect(supa.inserts).toHaveLength(1)
     expect(supa.inserts[0].tries).toBe(2)
-    expect(supa.inserts[0].id).not.toBe('tomb-1')
   })
 
   it('leaves a send of the same problem and day as it is (AE3)', async () => {
@@ -368,6 +369,30 @@ describe('addAttemptTries — one retry round after a clash', () => {
     expect(supa.updates[0].id).toBe('other-tab')
     expect(supa.updates[0].patch).toEqual({ tries: 6, date: DATE })
     expect(storeTries()).toEqual(['other-tab:6'])
+  })
+
+  it('looks a user problem up the same way in the second round', async () => {
+    const upRow = { source_catalog_id: null, user_problem_id: 'up-1' }
+    supa.selectAnswers.push(NONE, {
+      data: supa.row({ id: 'other-tab', tries: 4, ...upRow }),
+      error: null,
+    })
+    supa.insertAnswers.push(CLASH)
+    supa.updateAnswers.push({
+      data: [supa.row({ id: 'other-tab', tries: 6, ...upRow })],
+      error: null,
+    })
+    await addAttemptTries({ ...input, sourceCatalogId: null, userProblemId: 'up-1' })
+    expect(supa.selects).toHaveLength(2)
+    expect(supa.selects[1]).toEqual(supa.selects[0])
+    expect(supa.selects[1]).toEqual(
+      expect.arrayContaining([
+        ['eq', 'user_problem_id', 'up-1'],
+        ['is', 'source_catalog_id', null],
+      ]),
+    )
+    expect(supa.updates[0].id).toBe('other-tab')
+    expect(supa.updates[0].patch).toEqual({ tries: 6, date: DATE })
   })
 
   it('inserts once more when the second lookup finds nothing', async () => {
@@ -440,11 +465,47 @@ describe('addAttemptTries — when the lookup read fails', () => {
     await seedStore({ id: 'other-problem', tries: 5, sourceCatalogId: 'cat-2' })
     await seedStore({ id: 'yesterday', tries: 5, date: '2026-07-23T23:30:00.000Z' })
     await seedStore({ id: 'send-1', tries: 5, sent: true })
+    await seedStore({ id: 'user-problem', tries: 5, sourceCatalogId: null, userProblemId: 'up-1' })
     supa.selectAnswers.push(FAILED)
     await addAttemptTries(input)
     expect(supa.updates).toHaveLength(0)
     expect(supa.inserts).toHaveLength(1)
     expect(supa.inserts[0].tries).toBe(2)
+  })
+
+  it('uses the store row of a user problem, not a catalog row of the same day', async () => {
+    await seedStore({ id: 'up-row', tries: 5, sourceCatalogId: null, userProblemId: 'up-1' })
+    await seedStore({ id: 'other-up', tries: 9, sourceCatalogId: null, userProblemId: 'up-2' })
+    await seedStore({ id: 'cat-row', tries: 9 })
+    supa.selectAnswers.push(FAILED)
+    await addAttemptTries({ ...input, sourceCatalogId: null, userProblemId: 'up-1' })
+    expect(supa.updates).toHaveLength(1)
+    expect(supa.updates[0].id).toBe('up-row')
+    expect(supa.updates[0].patch.tries).toBe(7)
+  })
+
+  it('goes on to insert when the store row it used is no longer live and unsent', async () => {
+    await seedStore({ id: 'stale', tries: 5 }) // absorbed by a send on another device
+    supa.selectAnswers.push(FAILED)
+    supa.updateAnswers.push({ data: [], error: null })
+    await addAttemptTries(input)
+    expect(supa.updates).toHaveLength(1)
+    expect(supa.updates[0].id).toBe('stale')
+    expect(supa.inserts).toHaveLength(1)
+    expect(supa.inserts[0].tries).toBe(2)
+    expect(storeTries()).toEqual([`${supa.inserts[0].id}:2`])
+  })
+
+  it('runs the retry round from the server row, not from the store row again', async () => {
+    // Lookup fails, the store row stands in but is stale, the insert then loses a race.
+    await seedStore({ id: 'stale', tries: 5 })
+    supa.selectAnswers.push(FAILED, { data: supa.row({ id: 'winner', tries: 4 }), error: null })
+    supa.updateAnswers.push({ data: [], error: null })
+    supa.insertAnswers.push(CLASH)
+    await addAttemptTries(input)
+    expect(supa.updates.map((u) => `${u.id}:${u.patch.tries}`)).toEqual(['stale:7', 'winner:6'])
+    expect(supa.inserts).toHaveLength(1)
+    expect(storeTries()).toEqual(['winner:6'])
   })
 
   it('inserts when the store holds no row for the key', async () => {
@@ -472,6 +533,24 @@ describe('addAttemptTries — the store after a save', () => {
     await addAttemptTries(input)
     expect(storeTries()).toEqual(['saved:3', 'yesterday:1'])
     expect(getAscentsSnapshot().map((a) => a.id)).toContain('other-problem')
+  })
+
+  it('replaces a stale row of a user problem and leaves other problems alone', async () => {
+    const upRow = { source_catalog_id: null, user_problem_id: 'up-1' }
+    await seedStore({ id: 'stale-up', tries: 5, sourceCatalogId: null, userProblemId: 'up-1' })
+    await seedStore({ id: 'other-up', tries: 1, sourceCatalogId: null, userProblemId: 'up-2' })
+    await seedStore({ id: 'cat-row', tries: 1 })
+    supa.selectAnswers.push({ data: supa.row({ id: 'saved-up', tries: 1, ...upRow }), error: null })
+    supa.updateAnswers.push({
+      data: [supa.row({ id: 'saved-up', tries: 3, ...upRow })],
+      error: null,
+    })
+    await addAttemptTries({ ...input, sourceCatalogId: null, userProblemId: 'up-1' })
+    expect(
+      getAscentsSnapshot()
+        .map((a) => `${a.id}:${a.tries}`)
+        .sort(),
+    ).toEqual(['cat-row:1', 'other-up:1', 'saved-up:3'])
   })
 
   it('holds the saved row once when the store had its id as something else', async () => {
