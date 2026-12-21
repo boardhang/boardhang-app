@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
+# (0019, 0020, 0021, 0022) gets Supabase's defaults BEFORE the migration instead, from stub_default_privileges.sql
 # at the head of its chain, and its tables are left out of the grant block. See that file.
 #
 # Usage:  supabase/migrations/tests/run_rls_test.sh
@@ -570,5 +570,132 @@ SQL
   trap - RETURN EXIT
 }
 run_0021_guard_case
+
+# 0022: the two session nudge helpers (0012, 0013) are for the triggers only. The chain is
+# 0013's, with stub_default_privileges.sql FIRST so the helpers are created executable by anon
+# and authenticated, as on a hosted project, and 0022's REVOKE is what takes that away. 0022 is
+# applied twice: a second run must change nothing.
+run_case "$HERE/0022_session_nudge_helpers_private_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/../0013_session_membership_realtime.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql"
+
+# 0022's guard. The revoke is safe only where each trigger function runs as the owner of its
+# helper: a trigger function that runs as the person writing the row would need the very
+# right 0022 takes away, and every logbook write (or every join and leave) by a signed-in
+# person would be refused. So 0022 is EXPECTED TO FAIL, at its guard and nowhere else and
+# with nothing revoked, on a database where a trigger function is not SECURITY DEFINER, where
+# a helper has another owner than its trigger function, or where a function is missing. With
+# the functions as 0012 and 0013 make them it must apply.
+run_0022_guard_case() {
+  selected "0022_session_nudge_guard" || return 0
+  local container="mb-rls-test-$$-0022_session_nudge_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0022 guard (a trigger function that does not run as its helper's owner)"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs and the chain up to 0013…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" < "$HERE/../0007_collaboration_sessions.sql"
+  "${psql_in[@]}" < "$HERE/stub_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0012_session_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0013_session_membership_realtime.sql"
+  "${psql_in[@]}" -c "create role _other_owner nologin" >/dev/null
+
+  # expect_stop <what is wrong> <sql that makes it so> <sql that puts it right again>
+  expect_stop() {
+    local what="$1" setup="$2" undo="$3" out
+    echo "→ $what: 0022 must stop at its guard…"
+    "${psql_in[@]}" -c "$setup" >/dev/null
+    if out="$("${psql_in[@]}" < "$HERE/../0022_session_nudge_helpers_private.sql" 2>&1)"; then
+      echo "❌ FAIL: 0022 applied although $what"
+      exit 1
+    fi
+    if ! grep -q '0022 stops here' <<<"$out"; then
+      echo "❌ FAIL: 0022 stopped, but not at its guard:"
+      echo "$out"
+      exit 1
+    fi
+    "${psql_in[@]}" <<'SQL'
+do $$
+declare _fn regprocedure;
+begin
+    foreach _fn in array array[
+        to_regprocedure('public.emit_ascent_activity(uuid, int)'),
+        to_regprocedure('public.emit_session_membership_change(uuid, uuid, text)')
+    ] loop
+        continue when _fn is null;
+        assert (select count(*) from pg_proc p, aclexplode(p.proacl) a
+                where p.oid = _fn and a.privilege_type = 'EXECUTE'
+                  and a.grantee in ('anon'::regrole, 'authenticated'::regrole)) = 2,
+            'FAIL: the stopped migration revoked something on ' || _fn::text;
+    end loop;
+    raise notice 'PASS: the migration stopped at its guard and revoked nothing';
+end $$;
+SQL
+    "${psql_in[@]}" -c "$undo" >/dev/null
+  }
+
+  expect_stop "the trigger function on ascents runs as the person writing" \
+    "alter function public.ascents_emit_activity() security invoker" \
+    "alter function public.ascents_emit_activity() security definer"
+  expect_stop "the trigger function on session_members runs as the person writing" \
+    "alter function public.session_members_emit_membership() security invoker" \
+    "alter function public.session_members_emit_membership() security definer"
+  expect_stop "a helper has another owner than its trigger function" \
+    "alter function public.emit_ascent_activity(uuid, int) owner to _other_owner" \
+    "alter function public.emit_ascent_activity(uuid, int) owner to postgres"
+  expect_stop "a trigger function has another owner than its helper" \
+    "alter function public.session_members_emit_membership() owner to _other_owner" \
+    "alter function public.session_members_emit_membership() owner to postgres"
+
+  expect_stop "0013's functions are not there" \
+    "drop trigger session_members_emit_membership on public.session_members; drop function public.session_members_emit_membership(); drop function public.emit_session_membership_change(uuid, uuid, text)" \
+    "select 1"
+
+  echo "→ putting 0013 back…"
+  "${psql_in[@]}" < "$HERE/../0013_session_membership_realtime.sql" >/dev/null
+
+  echo "→ with the four functions as 0012 and 0013 make them, 0022 must apply…"
+  "${psql_in[@]}" < "$HERE/../0022_session_nudge_helpers_private.sql"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert not exists (
+        select 1 from pg_proc p, aclexplode(p.proacl) a
+        where p.oid in ('public.emit_ascent_activity(uuid, int)'::regprocedure,
+                        'public.emit_session_membership_change(uuid, uuid, text)'::regprocedure)
+          and a.grantee <> p.proowner),
+        'FAIL: 0022 applied but a helper is still granted to somebody other than its owner';
+    raise notice 'PASS: with the functions as 0012 and 0013 make them the migration applies and revokes';
+end $$;
+SQL
+
+  echo "✅ 0022 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0022_guard_case
 
 echo "✅ ALL RLS CASES PASSED"
