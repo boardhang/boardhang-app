@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -19,7 +20,7 @@ import unittest
 import urllib.parse
 from unittest import mock
 
-from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
+from catalog_fakes import GYM_PHOTOS_COLUMNS, GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -113,7 +114,7 @@ class AdminCase(unittest.TestCase):
         return ClampingServer([], tables={"gyms": gyms, "gym_reports": reports, "gym_flags": flags,
                                           "gym_report_settings": [settings] if settings else [],
                                           "gym_photos": photos},
-                              stamped=("gyms",), columns={"gyms": GYMS_COLUMNS},
+                              stamped=("gyms",), columns={"gyms": GYMS_COLUMNS, "gym_photos": GYM_PHOTOS_COLUMNS},
                               buckets={BUCKET: dict(objects or {})},
                               bucket_limits={BUCKET: (photo.MAX_BYTES, (photo.MIME_TYPE,))}, **kw)
 
@@ -1389,6 +1390,13 @@ class CloseReopenResolveTests(AdminCase):
         self.assertIn("shown on its page again", out)
         self.assertEqual(len(server.tables["gym_photos"]), 3)
 
+    def test_the_reopen_dry_run_says_how_many_photos_come_back(self):
+        server = self.server(gyms=[gym(1, lib.CLOSED)], photos=[photo_row(1, 1)])
+        out, code = self.run_cli(["reopen", "gym-0001"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 photo", out)
+        self.assertEqual(server.writes, [])
+
     def test_close_and_reopen_of_a_gym_without_photos_do_not_mention_them(self):
         server = self.server(gyms=[gym(1, C)])
         for argv in (["close", "gym-0001", "--apply"], ["reopen", "gym-0001", "--apply"]):
@@ -1760,6 +1768,58 @@ class PhotoTests(AdminCase):
             self.assertEqual(server.writes, [])
         self.assertEqual(len(self.rows(server)), 1)
 
+    def test_a_listed_photo_whose_file_the_bucket_lost_gets_its_file_back_and_keeps_its_row(self):
+        """The restore case: the row is there and the file is not. Only the file is stored."""
+        for state in (C, lib.CLOSED):
+            with self.subTest(state):
+                listed = photo_row(1, 1, position=4, alt="As it was", credit="Kim")
+                server = self.server(gyms=[gym(1, state)], photos=[listed])
+                extra = ("--alt", "Another description", "--lead")
+                out, code = self.add(server, apply=False, extra=extra)
+                self.assertEqual(code, 0, out)
+                self.assertIn("has lost its file", out)
+                self.assertIn("1 file would be stored again", out)
+                self.assertEqual((server.writes, self.files(server)), ([], {}))
+
+                out, code = self.add(server, extra=extra)
+                self.assertEqual(code, 0, out)
+                self.assertIn("stored again", out)
+                self.assertEqual(self.files(server), {self.PATH: CLEAN})
+                self.assertEqual(self.rows(server), [("gym-0001", self.PATH, "As it was", "Kim", 4)])
+                self.assertEqual([(method, "/storage/v1/" in url) for method, url, _ in server.writes],
+                                 [("POST", True)], "the upload and no row write")
+
+                out, code = self.add(server, extra=extra)
+                self.assertIn("already has this photo", out)
+
+    def test_a_listed_photo_whose_stored_file_is_another_files_is_refused(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: OTHER})
+        for apply in (False, True):
+            out, code = self.add(server, apply=apply)
+            self.assertEqual(code, 1, out)
+            self.assertIn("does not match its name", out)
+            self.assertEqual(server.writes, [])
+        self.assertEqual(self.files(server), {self.PATH: OTHER})
+
+    def test_a_file_the_bucket_says_it_holds_and_cannot_give_back_adds_no_row(self):
+        """The upload answers "exists" and the read-back answers "no such file": the first
+        upload may still be on its way in. No row is added, and a rerun finishes it."""
+        server = self.server(gyms=[gym(1)], objects={self.PATH: CLEAN})
+        server.fail_once("GET", "/" + self.PATH, http_error(400, json.dumps(
+            {"statusCode": "404", "error": "not_found", "message": "Object not found"}).encode()))
+        out, code = self.add(server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not be read back", out)
+        self.assertEqual(self.rows(server), [])
+        out, code = self.add(server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.rows(server)), 1)
+
+    def test_the_stand_in_tables_columns_are_the_migrations(self):
+        sql = (_SCRIPTS.parent / "supabase" / "migrations" / "0021_gym_photos.sql").read_text(encoding="utf-8")
+        table = re.search(r"create table if not exists public\.gym_photos \((.+?)\n\n", sql, re.S).group(1)
+        self.assertEqual(tuple(line.split()[0] for line in table.strip().splitlines()), GYM_PHOTOS_COLUMNS)
+
     def test_the_same_file_may_be_added_to_another_gym(self):
         server = self.server(gyms=[gym(1), gym(2)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
         out, code = self.add(server, gym_id="gym-0002")
@@ -1913,14 +1973,60 @@ class PhotoTests(AdminCase):
                              photos=[photo_row(1, 1), photo_row(2, 2, OTHER_NAME)],
                              objects={self.PATH: CLEAN, f"gym-0001/{THIRD_NAME}": THIRD, "stray.txt": b"x"})
         out, code = self.run_cli(["photos", "--orphans"], server)
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, "orphans found: a script can tell by the exit status")
         self.assertIn(f"gym-0001/{THIRD_NAME}", out)
         self.assertIn("stray.txt", out)
         self.assertIn(f"gym-0002/{OTHER_NAME}", out)
         self.assertNotIn(self.PATH, out)
         self.assertIn("2 files no row lists", out)
         self.assertIn("1 row whose file is missing", out)
+        self.assertIn("remove-photo GYM NAME --apply` deletes it", out)
+        self.assertIn("1 file of them is not named as a stored photo is", out)
+        self.assertIn("stores the file again and keeps the row", out)
         self.assertEqual(server.writes, [])
+
+    def test_orphans_says_which_files_remove_photo_cannot_take(self):
+        """A file put in by hand under an ordinary name: `remove-photo` takes stored names
+        only, so the report sends the owner to the dashboard for it and does not name the
+        command when no file is one the command takes."""
+        strays = {"gym-0001/board.jpg": b"x", "top.jpg": b"x", f"gym-0001/deeper/{CLEAN_NAME}": b"x"}
+        server = self.server(gyms=[gym(1)], objects=strays)
+        out, code = self.run_cli(["photos", "--orphans"], server)
+        self.assertEqual(code, 1, out)
+        for path in strays:
+            self.assertIn(path, out)
+        self.assertIn("3 files of them are not named as a stored photo is", out)
+        self.assertIn("Supabase dashboard", out)
+        self.assertNotIn("deletes it", out)
+        for path in strays:
+            gym_id, _, name = path.partition("/")
+            if name and "/" not in name:
+                refused, code = self.run_cli(["remove-photo", gym_id, name, "--apply"], server)
+                self.assertEqual(code, 1, refused)
+        self.assertEqual(self.files(server), strays)
+
+    def test_orphans_takes_no_gym(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli(["photos", "--orphans", "gym-0001"], server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("leave GYM out", out)
+
+    def test_photos_marks_a_closed_gyms_photos(self):
+        server = self.server(gyms=[gym(1, lib.CLOSED), gym(2)], photos=[photo_row(1, 1), photo_row(2, 2)],
+                             objects={self.PATH: CLEAN, f"gym-0002/{CLEAN_NAME}": CLEAN})
+        out, code = self.run_cli(["photos"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("closed: its page shows none"), 1)
+
+    def test_the_remove_dry_run_says_which_half_is_missing(self):
+        row_only = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)])
+        file_only = self.server(gyms=[gym(1)], objects={self.PATH: CLEAN})
+        for server, word in ((row_only, "none: the bucket holds no such file"),
+                             (file_only, "none: no row lists this file")):
+            out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME], server)
+            self.assertEqual(code, 0, out)
+            self.assertIn(word, out)
+            self.assertEqual(server.writes, [])
 
     def test_orphans_reports_none_when_both_sides_agree(self):
         server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})

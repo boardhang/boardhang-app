@@ -9,12 +9,13 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from catalog_fakes import ClampingServer, http_error
+from catalog_fakes import GYM_PHOTOS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -68,6 +69,7 @@ class ExportCase(unittest.TestCase):
     def server(self, rows, stored=None, **kw):
         """A project with these photo rows and, unless `stored` gives the bucket, their files."""
         return ClampingServer([], tables={"gym_photos": [dict(r) for r in rows]},
+                              columns={"gym_photos": GYM_PHOTOS_COLUMNS},
                               buckets={BUCKET: objects(rows) if stored is None else dict(stored)}, **kw)
 
     def run_cli(self, server, argv=None, env=SERVICE_ENV):
@@ -108,6 +110,12 @@ class ExportCase(unittest.TestCase):
         """The requests that fetched a file from the bucket."""
         return [r for r in server.requests
                 if r.get_method() == "GET" and f"/storage/v1/object/authenticated/{BUCKET}/" in r.full_url]
+
+    def assert_names_no_gym_or_file(self, out, rows):
+        """The workflow's log is public: a fault says which row, by its number alone."""
+        for r in rows:
+            self.assertNotIn(r["path"].rsplit("/", 1)[-1], out)
+            self.assertNotIn(r["gym_id"], out)
 
     def assert_refused(self, server, *words):
         """The run exits non-zero, says each of `words`, and leaves the folder as it was."""
@@ -235,7 +243,7 @@ class ExportTests(ExportCase):
 
     def test_a_file_in_the_photos_folder_that_no_row_lists_is_removed(self):
         self.run_cli(self.server([row(1)]))
-        (self.out / "photos" / "gym-0001" / "notes.txt").write_text("x")
+        (self.out / "photos" / "gym-0001" / "0123456789abcdef.jpg").write_bytes(b"x")
         (self.out / "photos" / "gym-0500").mkdir()
         (self.out / "photos" / "gym-0500" / "0123456789abcdef.jpg").write_bytes(b"x")
         out, code = self.run_cli(self.server([row(1)]))
@@ -256,13 +264,15 @@ class ExportTests(ExportCase):
 class RefusalTests(ExportCase):
     def test_a_row_whose_file_is_missing_from_the_bucket(self):
         rows = [row(1), row(2, gym=2)]
-        self.assert_refused(self.server(rows, stored=objects(rows[:1])), path_of(2, 2), "1 problem")
+        out = self.assert_refused(self.server(rows, stored=objects(rows[:1])), "row 2: its file is not in the bucket",
+                                  "1 problem")
+        self.assert_names_no_gym_or_file(out, rows)
 
     def test_a_row_whose_file_the_folder_holds_but_the_bucket_has_lost(self):
         rows = [row(1), row(2, gym=2)]
         self.run_cli(self.server(rows))
         server = self.server(rows, stored=objects(rows[:1]))
-        self.assert_refused(server, path_of(2, 2), "not in the bucket")
+        self.assert_refused(server, "row 2: its file is not in the bucket")
         self.assertEqual(self.fetches(server), [])
 
     def test_a_file_in_the_bucket_that_no_row_lists(self):
@@ -281,13 +291,15 @@ class RefusalTests(ExportCase):
 
     def test_a_file_whose_content_does_not_match_its_name(self):
         rows = [row(1), row(2, gym=2)]
-        self.assert_refused(self.server(rows, stored={**objects(rows), path_of(2, 2): b"another picture"}),
-                            path_of(2, 2), "does not match its name")
+        out = self.assert_refused(self.server(rows, stored={**objects(rows), path_of(2, 2): b"another picture"}),
+                                  "row 2: the content of its file does not match its name")
+        self.assert_names_no_gym_or_file(out, rows)
 
     def test_every_fault_is_reported_in_one_run(self):
         rows = [row(1), row(2, gym=2), row(3, gym=3)]
         stored = {path_of(2, 2): b"another picture", path_of(3, 3): content(3), "stray.jpg": b"x"}
-        self.assert_refused(self.server(rows, stored=stored), path_of(1, 1), path_of(2, 2),
+        self.assert_refused(self.server(rows, stored=stored), "row 1: its file is not in the bucket",
+                            "row 2: the content of its file does not match its name",
                             "1 file in the bucket that no row lists", "3 problems")
 
     def test_a_row_that_breaks_a_rule_is_refused_before_any_file_is_fetched(self):
@@ -346,6 +358,21 @@ class RefusalTests(ExportCase):
         self.assertEqual(server.requests, [])
         self.assertEqual(self.tree(), before)
 
+    def test_a_photos_folder_that_holds_anything_but_stored_photos_is_refused(self):
+        """The export removes the files no row lists, so it only works in a folder an export
+        wrote: a hand run with --out at a folder with a `photos` folder of its own deletes
+        nothing there."""
+        strays = ("holiday.png", "gym-0001/notes.txt", "gym-0001/deeper/0123456789abcdef.jpg",
+                  "albums/0123456789abcdef.jpg", "gym-1/0123456789abcdef.jpg", "gym-0001/0123456789ABCDEF.jpg")
+        for stray in strays:
+            with self.subTest(stray):
+                file = self.out / "photos" / stray
+                file.parent.mkdir(parents=True)
+                file.write_bytes(b"mine")
+                self.assert_refused(self.server([row(1)]), "not a folder an export wrote")
+                self.assertEqual(file.read_bytes(), b"mine")
+                shutil.rmtree(self.out / "photos")
+
     def test_a_link_in_place_of_a_folder_is_refused(self):
         """A link under `photos/` would send a write or a delete somewhere else."""
         elsewhere = pathlib.Path(self.dir.name, "elsewhere")
@@ -356,7 +383,7 @@ class RefusalTests(ExportCase):
                               (self.out / "photos" / "gym-0001").symlink_to(elsewhere, target_is_directory=True))):
             with self.subTest():
                 make()
-                self.assert_refused(self.server([row(1)]), "a link")
+                self.assert_refused(self.server([row(1)]), "through no link")
                 self.assertEqual(os.listdir(elsewhere), ["keep.txt"])
                 for link in (self.out / "photos" / "gym-0001", self.out / "photos"):
                     if link.is_symlink():

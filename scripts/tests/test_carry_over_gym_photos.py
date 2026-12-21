@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest import mock
 
-from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
+from catalog_fakes import GYM_PHOTOS_COLUMNS, GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -66,7 +66,8 @@ class CarryOverCase(unittest.TestCase):
     def server(self, closed=(), without=(), photos=(), objects=None):
         gyms = [gym(g, "closed" if g in closed else "confirmed") for g in GYM_IDS if g not in without]
         return ClampingServer([], tables={"gyms": gyms, "gym_photos": [dict(r) for r in photos]},
-                              columns={"gyms": GYMS_COLUMNS}, buckets={BUCKET: dict(objects or {})},
+                              columns={"gyms": GYMS_COLUMNS, "gym_photos": GYM_PHOTOS_COLUMNS},
+                              buckets={BUCKET: dict(objects or {})},
                               bucket_limits={BUCKET: (photo.MAX_BYTES, (photo.MIME_TYPE,))})
 
     def run_cli(self, server, argv=(), env=SERVICE_ENV, urlopen=None):
@@ -259,6 +260,15 @@ class CarryOverTests(CarryOverCase):
         self.assertEqual(code, 1, out)
         self.assertIn(PATHS[3], out)
         self.assertIn("does not match its name", out)
+
+    def test_a_listed_photo_whose_file_the_bucket_lost_fails_the_final_check(self):
+        server = self.server()
+        self.run_cli(server, ["--apply"])
+        del server.buckets[BUCKET][PATHS[3]]
+        server.cached.clear()
+        out, code = self.run_cli(server, ["--apply"])
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{PATHS[3]} is listed and the bucket does not hold it", out)
 
     def test_it_needs_the_service_role_key(self):
         server = self.server()

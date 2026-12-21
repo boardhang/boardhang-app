@@ -505,6 +505,12 @@ class NameTests(unittest.TestCase):
         changed = BASE[:400] + bytes([BASE[400] ^ 1]) + BASE[401:]
         self.assertNotEqual(lib.stored_name(BASE), lib.stored_name(changed))
 
+    def test_a_file_matches_the_name_its_content_gives_and_no_other(self):
+        path = "gym-0766/" + lib.stored_name(BASE)
+        self.assertTrue(lib.matches_name(BASE, path))
+        self.assertFalse(lib.matches_name(BASE + b"x", path))
+        self.assertFalse(lib.matches_name(BASE, "gym-0766/0123456789abcdef.jpg"))
+
     def test_the_names_shape(self):
         self.assertTrue(lib.NAME_RE.fullmatch(lib.stored_name(BASE)))
         self.assertTrue(lib.NAME_RE.fullmatch("0123456789abcdef.jpg"))

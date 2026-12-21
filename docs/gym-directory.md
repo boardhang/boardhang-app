@@ -595,18 +595,24 @@ it is pointed at. `NAME` is a photo's stored name, such as `0123456789abcdef.jpg
   photo goes after the gym's last one, or before its first with `--lead`. It is refused for
   a gym the table lacks and for a closed gym. A photo the gym already has is reported and
   nothing is written.
+- **A listed photo whose file the bucket has lost** gets its file back from the same
+  `add-photo`: only the file is stored, the row keeps its description, credit and place,
+  and this works for a closed gym too.
 - **The rules for a photo** are those of the section above: only a photo we took or one
   whose owner has said we may show it, a credit on a photo that is not ours, and no person
   who can be recognised unless they have agreed. The dry run prints them.
 - **`remove-photo`** deletes the photo's row and then its file. It is allowed for a closed
   gym. It works by the gym and the stored name alone, so it also clears a row whose file is
-  gone and a file no row lists.
+  gone and a file no row lists. It takes stored names only: a file someone put in the
+  bucket by hand under another name is deleted in the Supabase dashboard (Storage,
+  `gym-photos`).
 - **A command that stops halfway is run again.** `add-photo` uploads before it adds the
   row, and `remove-photo` deletes the row before the file, so a stop in between leaves a
   file no row lists, which nothing shows. The same command finishes the work: `add-photo`
   finds the file in the bucket, checks its content against its name and adds the row.
-- **`photos --orphans`** compares the whole bucket with the whole list. Run it after a
-  command that failed, and after a restore.
+- **`photos --orphans`** compares the whole bucket with the whole list, names every file no
+  row lists and every row whose file is missing, and says how to clear each. Its exit
+  status is 1 when it found any. Run it after a command that failed, and after a restore.
 - **`close` and `reopen`** say how many photos the gym has. A closed gym keeps its photos
   in the list and the bucket.
 - **To correct a description, a credit or the order**, edit `alt`, `credit` or `position`
@@ -616,8 +622,10 @@ it is pointed at. `NAME` is a photo's stored name, such as `0123456789abcdef.jpg
 
 ### Take a photo down
 
-`remove-photo --apply` deletes the photo's row and its file at once. These copies can
-outlive it:
+`remove-photo --apply` deletes the photo's row and its file at once, for one gym. The same
+picture added to another gym is a photo of its own with the same stored name: `photos`
+lists every gym's, so look for the name there and remove each. These copies can outlive a
+removal:
 
 | Copy | How long it lasts | To clear it sooner |
 | --- | --- | --- |
@@ -642,7 +650,7 @@ To replace the private repository's history, so that no commit holds the file:
 4. The old commits are now reachable from no branch. GitHub can keep them for a while,
    readable only by someone who has access to the private repository and knows a commit's
    id. When that is not enough, delete the private repository and set it up again as in
-   [Rollout](#rollout), part four, step 4. The next nightly run makes its first commit.
+   [Rollout](#rollout), part four, step 3. The next nightly run makes its first commit.
 
 ### Change a gym's state or boards
 
@@ -763,22 +771,25 @@ private because a photo that is taken down must not stay readable in a public hi
 two jobs do not depend on each other: one can fail and the other still runs.
 
 ```bash
-python3 scripts/export_gym_photos.py --out FOLDER   # the same export, into a folder of your choice
+python3 scripts/export_gym_photos.py --out FOLDER   # the same export, into an empty folder or an earlier export's
 ```
 
 - **It writes** `gym-photos.json`, one photo per line, sorted by gym and then by the photo's
   place in the gym's order, and `photos/<gym id>/<name>.jpg`, each file byte for byte as
   the bucket holds it. A file the folder already holds is not fetched again, and a file no
-  row lists any more is removed. It commits only when something changed.
+  row lists any more is removed. Because it removes files, it refuses a folder whose
+  `photos` folder holds anything but gyms' folders of stored photos. It commits only when
+  something changed.
 - **Every run compares the whole bucket with the whole table.** It fails and writes nothing
   when a read fails, when a row breaks one of the table's rules, when a row's file is not
   in the bucket, when the bucket holds a file that no row lists, or when a file's content
   does not match its name. Run `python3 scripts/gym_admin.py photos --orphans` to see what
-  is out of step, clear it with `remove-photo`, and run the workflow by hand. An `add-photo`
-  or `remove-photo` that is halfway through at that minute fails the run in the same way;
-  the next night's run passes.
-- **The log gives counts and no file name**, because the workflow's log is public. A fault
-  names the row it is about, but never a file that no row lists.
+  is out of step, clear it as that command says, and run the workflow by hand. An
+  `add-photo` or `remove-photo` that is halfway through at that minute fails the run in
+  the same way; the next night's run passes.
+- **The log gives counts and names no gym and no file**, because the workflow's log is
+  public. A fault says which row it is about by the row's number, and only counts the
+  files that no row lists.
 - **It pushes with a deploy key** that can write to the private repository and to nothing
   else. Its private half is the Actions secret `GYM_PHOTO_BACKUP_DEPLOY_KEY` of this
   repository. Without it the photo job fails. The job has read-only access to this
@@ -793,8 +804,11 @@ python3 scripts/export_gym_photos.py --out FOLDER   # the same export, into a fo
 comes out the same, because it is made from the file's content.
 
 1. Clone the private repository. To restore an earlier state, check out that commit.
-2. If the gym is closed, `reopen` it first and `close` it again afterwards: `add-photo` is
-   refused for a closed gym.
+2. When only files are lost and their rows are still in the table, skip to step 4: each
+   command stores the file again and leaves the row as it is, for a closed gym too.
+   When a closed gym's rows are gone, `reopen` it first and `close` it again afterwards:
+   `add-photo` adds no row to a closed gym. Between the two the gym is listed as not
+   confirmed, and `reopen` voids the reports the gym had.
 3. If the gym still has some of its photos and the order matters, take those down first
    with `remove-photo`: a restored photo goes after the gym's last one.
 4. From this repository's root, print one command for each photo in the list, in the list's
@@ -812,8 +826,8 @@ comes out the same, because it is made from the file's content.
    ```
 
 5. Run the printed commands for the gyms to restore, in the order printed. Each says in its
-   first line which project it is pointed at. A photo the gym already has is reported and
-   skipped.
+   first line which project it is pointed at. A photo the gym already has, row and file,
+   is reported and skipped.
 6. Check with `python3 scripts/gym_admin.py photos GYM` and `photos --orphans`. The stored
    names, descriptions, credits and order are those of the list. The `position` numbers can
    differ, since each restored photo takes the next free place.
@@ -1279,9 +1293,15 @@ owner's shell points at production: check that line before any `--apply`.
    ```sql
    select relrowsecurity from pg_class where oid = 'public.gym_photos'::regclass;              -- true
    select count(*) from pg_policies where schemaname = 'public' and tablename = 'gym_photos';  -- 0
-   -- no Storage policy names the bucket
+   -- every Storage policy is tied to a bucket of its own, and none to this one
    select count(*) from pg_policies where schemaname = 'storage' and tablename = 'objects'
-      and coalesce(qual, '') || coalesce(with_check, '') like '%gym-photos%';                   -- 0
+      and (coalesce(qual, '') || coalesce(with_check, '') not like '%bucket_id = %'
+           or coalesce(qual, '') || coalesce(with_check, '') like '%gym-photos%');              -- 0
+   -- the trigger that keeps a photo's gym and path is there and on, and so are the three checks
+   select tgname, tgenabled from pg_trigger
+    where tgrelid = 'public.gym_photos'::regclass and not tgisinternal;    -- gym_photos_keep_identity, O
+   select count(*) from pg_constraint
+    where conrelid = 'public.gym_photos'::regclass and contype = 'c';      -- 3
    -- false, false, true: only the service role holds any right on the table
    select r, has_table_privilege(r, 'public.gym_photos', 'select, insert, update, delete')
      from unnest(array['anon', 'authenticated', 'service_role']) as r;
@@ -1354,9 +1374,20 @@ owner's shell points at production: check that line before any `--apply`.
 
 **Going back**, before the site switch: revert the pull request. That takes the commands
 and the photo job away, and nothing reads the table. The table and the bucket can stay. To
-remove them, empty the bucket first, with `remove-photo` or in the dashboard, then drop the
-bucket and the table. The private repository, its deploy key and the secret are removed by
-hand.
+remove them:
+
+1. Empty the bucket: with `remove-photo` before the revert, or in the Supabase dashboard
+   (Storage, `gym-photos`).
+2. Delete the bucket in the dashboard. Supabase refuses a `delete` on its Storage tables
+   from the SQL Editor.
+3. In the SQL Editor:
+
+   ```sql
+   drop table public.gym_photos;
+   drop function public.gym_photos_keep_identity();
+   ```
+
+The private repository, its deploy key and the secret are removed by hand.
 
 ### Mail
 

@@ -30,14 +30,17 @@ is written, the folder is left as it was, and the exit is non-zero, when:
   * a row breaks one of the table's own rules (`gym_photo_lib.check_row`), or two rows name
     one file,
   * a row's file is not in the bucket,
-  * the bucket holds a file that no row lists, or
-  * a fetched file's content does not match its name.
+  * the bucket holds a file that no row lists,
+  * a fetched file's content does not match its name, or
+  * FOLDER/photos holds anything but gyms' folders of stored photos: the export removes the
+    files no row lists there, so it only works in a folder an export wrote.
 There is no "fewer than last time" rule: photos are removed, so the count can fall. Zero
 photos is a whole, valid export.
 
 It prints counts and no file name: the workflow's log is public. A fault names the row it is
-about, which the site shows anyway, but never a file that no row lists, since that may be a
-photo on its way down; `gym_admin.py photos --orphans` lists those.
+about by the row's number, never by its gym or file, and a file that no row lists is only
+counted, since that may be a photo on its way down; `gym_admin.py photos --orphans` names
+them all.
 
 Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY: no other key can read the table or list the
 bucket. It writes nothing to Supabase.
@@ -59,10 +62,6 @@ LIST_NAME = "gym-photos.json"
 FILES_NAME = "photos"
 # A row's columns as the list keeps them, in this order.
 LISTED = ("gym_id", "path", "alt", "credit", "position")
-
-
-class Refusal(Exception):
-    """The export would not be a faithful backup; `args[0]` lists why, as sentences."""
 
 
 def in_order(rows):
@@ -90,17 +89,13 @@ def compare(rows, stored):
     bucket (named), and files in the bucket that no row lists (counted, not named)."""
     listed = {row["path"] for row in rows}
     in_bucket = set(stored)
-    problems = [f"row {row['id']}: its file {row['path']} is not in the bucket" for row in rows
+    problems = [f"row {row['id']}: its file is not in the bucket" for row in rows
                 if row["path"] not in in_bucket]
     unlisted = len(in_bucket - listed)
     if unlisted:
         problems.append(f"{count(unlisted, 'file')} in the bucket that no row lists "
                         "(`python3 scripts/gym_admin.py photos --orphans` names them)")
     return problems
-
-
-def matches_name(data, path):
-    return photo.stored_name(data) == path.rsplit("/", 1)[-1]
 
 
 def read_file(path):
@@ -111,15 +106,25 @@ def read_file(path):
         return None
 
 
-def links_under(files_dir):
-    """The symbolic links at or under `files_dir`. A link there would send a write or a delete
-    to wherever it points, so the export refuses a folder that has one."""
+def not_the_backups_own(files_dir):
+    """The entries at or under `files_dir` that an export did not write: a symbolic link, a
+    file that is not at `<gym id>/<stored name>`, a folder that is not a gym's. The export
+    removes files no row lists, and a link would send a write or a delete to wherever it
+    points, so it refuses a folder that holds anything of another shape: it only ever
+    deletes a file an export could have put there."""
     if os.path.islink(files_dir):
         return [files_dir]
     found = []
     for folder, folders, files in os.walk(files_dir):
-        found += [os.path.join(folder, name) for name in folders + files
-                  if os.path.islink(os.path.join(folder, name))]
+        at_top = folder == files_dir
+        for name in folders:
+            full = os.path.join(folder, name)
+            if os.path.islink(full) or not (at_top and photo.GYM_ID_RE.fullmatch(name)):
+                found.append(full)
+        for name in files:
+            full = os.path.join(folder, name)
+            if os.path.islink(full) or at_top or not photo.NAME_RE.fullmatch(name):
+                found.append(full)
     return found
 
 
@@ -173,10 +178,11 @@ def main():
     if problems:
         refuse(problems, out)
     stored = rest.storage_list(base_url, key, photo.BUCKET)
-    links = links_under(files_dir)
-    if links:
-        refuse([f"{count(len(links), 'entry')} at or under {files_dir} is a link, not a file or a folder of "
-                "the backup's own, and the export reads and writes through no link"], out)
+    foreign = not_the_backups_own(files_dir)
+    if foreign:
+        refuse([f"{len(foreign)} of the entries at or under {files_dir} {'is' if len(foreign) == 1 else 'are'} "
+                "not a gym's folder or a stored photo, so this is not a folder an export wrote: the export "
+                "removes the files no row lists there, and reads and writes through no link"], out)
     # Both faults of the comparison and every file's own fault are found before the run
     # stops, so one failed night names everything that is wrong.
     problems = compare(rows, stored)
@@ -191,13 +197,13 @@ def main():
             if path not in in_bucket:
                 continue  # named by the comparison
             held = read_file(place[path])
-            if held is not None and matches_name(held, path):
+            if held is not None and photo.matches_name(held, path):
                 continue
             data = rest.storage_fetch(base_url, key, photo.BUCKET, path)
             if data is None:
-                problems.append(f"row {row['id']}: its file {path} is not in the bucket")
-            elif not matches_name(data, path):
-                problems.append(f"row {row['id']}: the content of its file {path} does not match its name")
+                problems.append(f"row {row['id']}: its file is not in the bucket")
+            elif not photo.matches_name(data, path):
+                problems.append(f"row {row['id']}: the content of its file does not match its name")
             else:
                 fetched[path] = os.path.join(staging, str(n))
                 write_atomic(fetched[path], data)

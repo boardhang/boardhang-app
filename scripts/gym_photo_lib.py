@@ -15,7 +15,10 @@ known to be bad. A clean file is:
   - with no byte after its end marker.
 
 `check_clean` is that check. It walks the whole file, every scan up to the end marker, so a
-segment tucked between two scans of a progressive JPEG is seen too.
+segment tucked between two scans of a progressive JPEG is seen too. It works on segments and
+does not decode the picture: bytes someone hid on purpose inside a table or the image data
+are not seen. No camera or editor writes anything there, so this is no route for a photo's
+place, date or device.
 
 `cut` removes every other segment and any bytes after the end marker, and touches nothing
 else. It does not re-encode: the image data comes out byte for byte as it went in.
@@ -596,6 +599,12 @@ def stored_name(data):
     """The name a clean file is stored under, made from its content: the same bytes always
     get the same name, and a name never comes to hold other bytes."""
     return hashlib.sha256(data).hexdigest()[:16] + ".jpg"
+
+
+def matches_name(data, path):
+    """Whether `data` is the file its stored name says: the last part of `path` is the name
+    its content gives."""
+    return stored_name(data) == path.rsplit("/", 1)[-1]
 
 
 def object_path(gym_id, name):

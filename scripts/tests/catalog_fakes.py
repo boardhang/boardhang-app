@@ -66,6 +66,9 @@ from urllib.error import HTTPError
 CATALOG = "catalog_problems"
 STORAGE_ROOT = "/storage/v1/object/"
 
+# The columns of `public.gym_photos` (supabase/migrations/0021_gym_photos.sql), for `columns=`.
+GYM_PHOTOS_COLUMNS = ("id", "gym_id", "path", "alt", "credit", "position", "created_at")
+
 # The columns of `public.gyms` (supabase/migrations/0019_gyms.sql), for `columns=`.
 GYMS_COLUMNS = ("id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat", "lng", "address",
                 "website", "instagram", "led", "state", "boards", "updated_at")

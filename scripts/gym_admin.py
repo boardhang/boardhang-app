@@ -130,7 +130,9 @@ Every photo command says in its first line which Supabase project it is pointed 
                 uploaded. The photo goes after the gym's last one, or before its first with
                 --lead. Refused for a gym the table lacks, a closed gym, a blank --alt or
                 --credit, and a file that is not a clean photo. A photo the gym already has
-                is reported and nothing is written.
+                is reported and nothing is written. When the gym lists the photo and the
+                bucket has lost its file, only the file is stored again: the row stays as
+                it is, and this works for a closed gym too.
                 If it stops after the upload and before the row, run the same command again:
                 it finds the file in the bucket, checks it against its name and adds the row.
   remove-photo  Deletes the photo's row and then its file, by the gym and the stored name
@@ -140,8 +142,9 @@ Every photo command says in its first line which Supabase project it is pointed 
                 until it is next rebuilt: see "Take a photo down" in docs/gym-directory.md.
   photos        Lists a gym's photos (or every gym's) in the order the page shows them, each
                 with its stored name, description, credit and address. With --orphans it
-                compares the whole bucket with the whole list and names every file no row
-                lists and every row whose file is missing; `remove-photo` clears either.
+                compares the whole bucket with the whole list, names every file no row
+                lists and every row whose file is missing, says how to clear each, and
+                exits with status 1 when it found any.
 
 A description, a credit or a place in the order is corrected in the Supabase table editor,
 as a gym's name is. The table refuses a changed gym or path: remove the photo and add it again.
@@ -553,14 +556,27 @@ def store_photo(base_url, key, row, data):
     path = row["path"]
     answer = rest.storage_upload(base_url, key, photo.BUCKET, path, data, photo.MIME_TYPE, photo.CACHE_SECONDS)
     if answer == "exists":
-        stored = rest.storage_fetch(base_url, key, photo.BUCKET, path)
-        if stored is None or photo.stored_name(stored) != path.rsplit("/", 1)[-1]:
-            sys.exit(f"REFUSING: the bucket already holds a file at {path} and it does not match its name "
-                     f"({'it could not be read back' if stored is None else 'its content is another file' + chr(39) + 's'}). "
-                     f"Nothing was changed. Take it out with `gym_admin.py remove-photo {row['gym_id']} "
-                     f"{path.rsplit('/', 1)[-1]} --apply`, then add the photo again.")
+        check_stored(row["gym_id"], path, rest.storage_fetch(base_url, key, photo.BUCKET, path))
     rest.sb_insert(base_url, key, PHOTOS, [row])
     return answer == "exists"
+
+
+def check_stored(gym_id, path, stored):
+    """Exit, changing nothing, unless `stored`, the bytes the bucket gave for `path` (None for
+    no file), are the file the name says."""
+    if stored is None:
+        sys.exit(f"REFUSING: the bucket says it holds a file at {path}, and it could not be read back. Nothing "
+                 "was changed. Run the same command again.")
+    if not photo.matches_name(stored, path):
+        sys.exit(f"REFUSING: the bucket already holds a file at {path} and it does not match its name: its "
+                 f"content is another file's. Nothing was changed. Take it out with `gym_admin.py remove-photo "
+                 f"{gym_id} {path.rsplit('/', 1)[-1]} --apply`, then add the photo again.")
+
+
+def is_photo_path(path):
+    """Whether `path` is one this tool stores a photo at: a gym's id, a slash, a stored name."""
+    gym_id, slash, name = path.partition("/")
+    return bool(slash and photo.GYM_ID_RE.fullmatch(gym_id) and photo.NAME_RE.fullmatch(name))
 
 
 def prepared_copy_folder():
@@ -1262,8 +1278,6 @@ def cmd_add_photo(args):
     base_url, key = credentials()
     name_project(base_url)
     gym = read_gym(base_url, key, gym_id)
-    if gym["state"] == lib.CLOSED:
-        sys.exit(f"REFUSING: {label(gym)} is closed, and a closed gym's page shows no photo. Nothing written.")
 
     if args.apply:
         # Only a file that is clean as it stands: the bytes the owner looked at are the bytes
@@ -1290,28 +1304,44 @@ def cmd_add_photo(args):
     name = photo.stored_name(data)
     path = photo.object_path(gym_id, name)
     listed = photos_of(base_url, key, gym_id)
-    if any(row["path"] == path for row in listed):
-        print(f"{label(gym)} already has this photo ({name}): nothing to do.")
-        return
-    if not listed:
-        position, place = 0, "the gym's first photo"
-    elif args.lead:
-        position, place = listed[0]["position"] - 1, f"before its first (it has {len(listed)})"
-    else:
-        position, place = listed[-1]["position"] + 1, f"after its last (it has {len(listed)})"
-    row = {"gym_id": gym_id, "path": path, "alt": alt, "credit": credit, "position": position}
-    problems = photo.check_row(row)
-    if problems:
-        sys.exit("REFUSING: the table would refuse this photo: " + "; ".join(problems) + ". Nothing written.")
+    # A row that lists this photo already: the photo is there, unless the bucket has lost its
+    # file. Then the file is stored again and the row stays as it is, for a closed gym too.
+    lost = None
+    for listed_row in listed:
+        if listed_row["path"] == path:
+            stored = rest.storage_fetch(base_url, key, photo.BUCKET, path)
+            if stored is not None:
+                check_stored(gym_id, path, stored)
+                print(f"{label(gym)} already has this photo ({name}): nothing to do.")
+                return
+            lost = listed_row
+    if lost is None:
+        if gym["state"] == lib.CLOSED:
+            sys.exit(f"REFUSING: {label(gym)} is closed, and a closed gym's page shows no photo. Nothing written.")
+        if not listed:
+            position, place = 0, "the gym's first photo"
+        elif args.lead:
+            position, place = listed[0]["position"] - 1, f"before its first (it has {len(listed)})"
+        else:
+            position, place = listed[-1]["position"] + 1, f"after its last (it has {len(listed)})"
+        row = {"gym_id": gym_id, "path": path, "alt": alt, "credit": credit, "position": position}
+        problems = photo.check_row(row)
+        if problems:
+            sys.exit("REFUSING: the table would refuse this photo: " + "; ".join(problems) + ". Nothing written.")
 
-    banner(args.apply, f"uploading to the {photo.BUCKET} bucket and writing the photo list")
+    banner(args.apply, f"uploading to the {photo.BUCKET} bucket" + ("" if lost else " and writing the photo list"))
     print(f"add-photo  {label(gym)}")
     print(f"    file          {safe(args.file)}" + (f" ({how})" if how else ""))
     print(f"    stored name   {name}")
     print(f"    size          {info.width} x {info.height} pixels, {info.size:,} bytes")
-    print(f"    description   {safe(alt)}")
-    print(f"    credit        {'no credit: our own photo' if credit is None else 'credit: ' + safe(credit)}")
-    print(f"    place         {place}")
+    if lost:
+        print("    row           the gym lists this photo already, and the bucket has lost its file.")
+        print("                  Only the file is stored again: the row keeps its description, credit and place,")
+        print("                  and --alt, --credit and --lead change nothing.")
+    else:
+        print(f"    description   {safe(alt)}")
+        print(f"    credit        {'no credit: our own photo' if credit is None else 'credit: ' + safe(credit)}")
+        print(f"    place         {place}")
 
     if not args.apply:
         folder = prepared_copy_folder()
@@ -1326,7 +1356,13 @@ def cmd_add_photo(args):
         again += ["--lead"] if args.lead else []
         print(f"    prepared copy {copy}")
         print(f"\n{PHOTO_RULES}")
-        print(f"\nDry run: 1 photo would be added. To add it, run:\n  {shlex.join([*again, '--apply'])}")
+        print(f"\nDry run: 1 {'file would be stored again' if lost else 'photo would be added'}. To do it, run:\n"
+              f"  {shlex.join([*again, '--apply'])}")
+        return
+    if lost:
+        if rest.storage_upload(base_url, key, photo.BUCKET, path, data, photo.MIME_TYPE, photo.CACHE_SECONDS) == "exists":
+            check_stored(gym_id, path, rest.storage_fetch(base_url, key, photo.BUCKET, path))
+        print(f"\nDone: the file of a photo {gym_id} lists is stored again, at {photo_address(base_url, path)}")
         return
     if store_photo(base_url, key, row, data):
         print("\nThe file was already in the bucket (an earlier run stored it), and it matches its name.")
@@ -1386,15 +1422,26 @@ def cmd_photos(args):
             print(f"No orphans: the bucket's {count(len(stored), 'file')} and the list's "
                   f"{count(len(listed), 'row')} agree.")
             return
+        ours = [path for path in unlisted if is_photo_path(path)]
+        foreign = [path for path in unlisted if not is_photo_path(path)]
         print(f"{count(len(unlisted), 'file')} no row lists" + (":" if unlisted else "."))
-        for path in unlisted:
+        for path in ours + foreign:
             print(f"    {safe(path)}")
         print(f"{count(len(missing), 'row')} whose file is missing" + (":" if missing else "."))
         for path in missing:
             print(f"    {safe(path)}")
-        print("\n`gym_admin.py remove-photo GYM NAME --apply` clears either; for a missing file, add the photo "
-              "again afterwards from the backup.")
-        return
+        print()
+        if ours:
+            print("A file no row lists: `gym_admin.py remove-photo GYM NAME --apply` deletes it.")
+        if foreign:
+            print(f"{count(len(foreign), 'file')} of them {'is' if len(foreign) == 1 else 'are'} not named as a "
+                  f"stored photo is, so this tool did not store {'it' if len(foreign) == 1 else 'them'} and "
+                  f"`remove-photo` does not take {'it' if len(foreign) == 1 else 'them'}: delete "
+                  f"{'it' if len(foreign) == 1 else 'them'} in the Supabase dashboard (Storage, {photo.BUCKET}).")
+        if missing:
+            print("A row whose file is missing: `gym_admin.py add-photo GYM FILE --alt TEXT` with the file from "
+                  "the backup stores the file again and keeps the row; `remove-photo` takes the row away.")
+        sys.exit(1)
     if gym_id:
         gyms = {gym_id: read_gym(base_url, key, gym_id)}
     rows = photos_of(base_url, key, gym_id)

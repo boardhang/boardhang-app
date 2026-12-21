@@ -125,7 +125,7 @@ def main():
         stored = rest.storage_fetch(base_url, key, photo.BUCKET, row["path"])
         if stored is None:
             wrong.append(f"{row['path']} is listed and the bucket does not hold it")
-        elif photo.stored_name(stored) != row["path"].rsplit("/", 1)[-1]:
+        elif not photo.matches_name(stored, row["path"]):
             wrong.append(f"the stored file {row['path']} does not match its name")
     for problem in wrong:
         print(f"WRONG: {problem}", file=sys.stderr)
