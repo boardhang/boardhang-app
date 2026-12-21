@@ -15,8 +15,9 @@ integer column compares as a number, text as text.
 Writes: POST with `Prefer: resolution=merge-duplicates` is an upsert on the table's key; a
 plain POST is an insert that answers 409 when a key already exists (nothing of that request
 is written). PATCH updates every row its URL filters select and refuses a URL with no filter,
-as the hosted project does. `Prefer: return=representation` answers a write with the rows it
-wrote. The key column is `id`, or `source_catalog_id` for `catalog_problems`, or what `keys`
+as the hosted project does. DELETE removes every row its URL filters select, and refuses a URL
+with no filter the same way. `Prefer: return=representation` answers a write with the rows it
+wrote, or removed. The key column is `id`, or `source_catalog_id` for `catalog_problems`, or what `keys`
 says; `defaults` gives a table's column defaults for inserted rows, and a row inserted
 without a key gets the next integer.
 
@@ -31,8 +32,30 @@ Two behaviours of a real table are off unless a suite switches them on, per tabl
 The gym suites switch both on for `gyms`: the owner's scripts write a gym only where
 `updated_at` is still what they read. The catalog and beta-video suites leave them off.
 
+It also stands in for Supabase Storage, for the buckets `buckets` names, e.g.
+`ClampingServer(buckets={"gym-photos": {"gym-0001/0123456789abcdef.jpg": b"..."}})`. Every
+answer is the one the dev project gave on 2026-12-21, and Storage sends most refusals as
+HTTP 400 with the status it means in the body:
+  * `POST /storage/v1/object/<bucket>/<path>` stores the body: 200 `{"Key", "Id"}`. A name
+    that is taken is not overwritten: 400 `{"statusCode":"409","error":"Duplicate",...}`.
+    With `bucket_limits={"gym-photos": (max_bytes, mime_types)}` an upload over the size
+    answers 400 `"statusCode":"413"` and one of another declared type 400 `"statusCode":"415"`,
+    for every key, the service role's included.
+  * `GET /storage/v1/object/authenticated/<bucket>/<path>` answers the bytes, or 400
+    `{"statusCode":"404","error":"not_found",...}`. A cache sits in front of that address:
+    a request WITHOUT a query string is answered from `cached` when it holds the path, even
+    after the stored file changed, and fills it otherwise. A request with a query string
+    reads the bucket.
+  * `DELETE /storage/v1/object/<bucket>/<path>`: 200 `{"message":"Successfully deleted"}`, or
+    the same 400 `"statusCode":"404"` for an object that is not there.
+  * `POST /storage/v1/object/list/<bucket>` with `{"prefix", "limit", "offset"}` lists ONE
+    folder level, sorted by name: a file as `{"name", "id": "<uuid>", "metadata": {...}}`, a
+    folder as `{"name", "id": null}`. An empty or unknown folder is `[]`.
+
 It records every request, and raises injected failures in order so retry paths can be
-exercised.
+exercised. `fail_once(method, path, error)` fails one chosen request instead of the next one:
+the first request with that method whose path ends with `path` raises `error`, changes
+nothing, and the same request passes when it is sent again.
 """
 import datetime
 import io
@@ -41,6 +64,10 @@ import urllib.parse
 from urllib.error import HTTPError
 
 CATALOG = "catalog_problems"
+STORAGE_ROOT = "/storage/v1/object/"
+
+# The columns of `public.gym_photos` (supabase/migrations/0021_gym_photos.sql), for `columns=`.
+GYM_PHOTOS_COLUMNS = ("id", "gym_id", "path", "alt", "credit", "position", "created_at")
 
 # The columns of `public.gyms` (supabase/migrations/0019_gyms.sql), for `columns=`.
 GYMS_COLUMNS = ("id", "slug", "country_slug", "city_slug", "name", "country", "city", "lat", "lng", "address",
@@ -51,8 +78,9 @@ _FIRST_STAMP = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc)
 
 
 class FakeResponse:
-    def __init__(self, body, content_range=None, status=200):
-        self._body = json.dumps(body).encode() if body is not None else b""
+    def __init__(self, body, content_range=None, status=200, raw=None):
+        """`body` is sent as JSON; `raw` is sent as it is (a stored file's bytes)."""
+        self._body = raw if raw is not None else json.dumps(body).encode() if body is not None else b""
         self.headers = {"Content-Range": content_range} if content_range else {}
         self.status = status
 
@@ -109,7 +137,7 @@ class ClampingServer:
     """Callable drop-in for `urllib.request.urlopen` over in-memory tables."""
 
     def __init__(self, rows=(), clamp=1000, honour_count=True, failures=(), tables=None, keys=None,
-                 defaults=None, stamped=(), columns=None):
+                 defaults=None, stamped=(), columns=None, buckets=None, bucket_limits=None):
         self.tables = {CATALOG: [dict(r) for r in rows]}
         for name, table_rows in (tables or {}).items():
             self.tables[name] = [dict(r) for r in table_rows]
@@ -120,8 +148,14 @@ class ClampingServer:
         self._stamps = 0
         self.clamp, self.honour_count = clamp, honour_count
         self.failures = list(failures)  # exceptions raised on the next N calls, in order
+        self._chosen_failures = []      # (method, path ending, exception), each raised once
+        # Storage: bucket -> {object path -> {"data", "content_type", "cache_control"}}
+        self.buckets = {name: {path: self._stored(data) for path, data in objects.items()}
+                        for name, objects in (buckets or {}).items()}
+        self.bucket_limits = dict(bucket_limits or {})  # bucket -> (max bytes, allowed types)
+        self.cached = {}                # (bucket, path) -> bytes the cache in front still serves
         self.requests = []              # every Request object, in order
-        self.writes = []                # (method, url, body) for POST/PATCH, in order
+        self.writes = []                # (method, url, body) for POST/PATCH/DELETE, in order
 
     @property
     def rows(self):
@@ -132,11 +166,22 @@ class ClampingServer:
     def rows(self, rows):
         self.tables[CATALOG] = rows
 
+    def fail_once(self, method, path, error):
+        """Raise `error` for the first `method` request whose path ends with `path`."""
+        self._chosen_failures.append((method, path, error))
+
     def __call__(self, req, timeout=None):
         self.requests.append(req)
         if self.failures:
             raise self.failures.pop(0)
         method = req.get_method()
+        path = urllib.parse.urlparse(req.full_url).path
+        for chosen in self._chosen_failures:
+            if chosen[0] == method and path.endswith(chosen[1]):
+                self._chosen_failures.remove(chosen)
+                raise chosen[2]
+        if path.startswith(STORAGE_ROOT):
+            return self._storage(req, method, path[len(STORAGE_ROOT):])
         table = self._table(req)
         if table not in self.tables:
             raise http_error(404, f'{{"code":"PGRST205","message":"Could not find the table public.{table}"}}'.encode())
@@ -148,6 +193,8 @@ class ClampingServer:
             return self._post(req, table, body)
         if method == "PATCH":
             return self._patch(req, table, body)
+        if method == "DELETE":
+            return self._delete(req, table)
         raise AssertionError(f"unsupported method {method}")
 
     @staticmethod
@@ -286,6 +333,90 @@ class ClampingServer:
             row.update(body)
             self._stamp(table, row)
         return self._written(req, rows, 204)
+
+    def _delete(self, req, table):
+        rows, _, _, filters = self._selected(req, table)
+        if not filters:
+            raise http_error(400, b'{"code":"21000","message":"DELETE requires a WHERE clause"}')
+        gone = [id(row) for row in rows]  # the stored dicts themselves
+        self.tables[table] = [row for row in self.tables[table] if id(row) not in gone]
+        return self._written(req, rows, 204)
+
+    # -- Storage ------------------------------------------------------------------------
+    @staticmethod
+    def _stored(data, content_type="image/jpeg", cache_control=None):
+        if isinstance(data, dict):
+            return dict(data)
+        return {"data": bytes(data), "content_type": content_type, "cache_control": cache_control}
+
+    @staticmethod
+    def _storage_refusal(status, error, message, code):
+        """Storage's way of refusing: HTTP 400, and the status it means in the body."""
+        body = {"statusCode": str(status), "error": error, "message": message, "code": code}
+        return http_error(400, json.dumps(body).encode())
+
+    def _storage(self, req, method, rest):
+        route, _, tail = rest.partition("/")
+        if method == "POST" and route == "list":
+            return self._storage_list(req, urllib.parse.unquote(tail))
+        if method == "GET" and route in ("authenticated", "public"):
+            bucket, _, path = tail.partition("/")
+        else:
+            bucket, path = route, tail
+        bucket, path = urllib.parse.unquote(bucket), urllib.parse.unquote(path)
+        if bucket not in self.buckets:
+            raise self._storage_refusal(404, "Bucket not found", "Bucket not found", "NoSuchBucket")
+        objects = self.buckets[bucket]
+        if method == "GET":
+            fresh = bool(urllib.parse.urlparse(req.full_url).query)
+            if not fresh and (bucket, path) in self.cached:
+                return FakeResponse(None, raw=self.cached[(bucket, path)])
+            if path not in objects:
+                raise self._storage_refusal(404, "not_found", "Object not found", "NoSuchKey")
+            if not fresh:
+                self.cached[(bucket, path)] = objects[path]["data"]
+            return FakeResponse(None, raw=objects[path]["data"])
+        self.writes.append((method, req.full_url, req.data))
+        if method == "POST":
+            content_type = req.get_header("Content-type")
+            max_bytes, types = self.bucket_limits.get(bucket, (None, None))
+            if types is not None and content_type not in types:
+                raise self._storage_refusal(415, "invalid_mime_type",
+                                            f"mime type {content_type} is not supported", "InvalidMimeType")
+            if max_bytes is not None and len(req.data) > max_bytes:
+                raise self._storage_refusal(413, "Payload too large",
+                                            "The object exceeded the maximum allowed size", "EntityTooLarge")
+            if path in objects:
+                raise self._storage_refusal(409, "Duplicate", "The resource already exists", "KeyAlreadyExists")
+            objects[path] = self._stored(req.data, content_type, req.get_header("Cache-control"))
+            return FakeResponse({"Key": f"{bucket}/{path}", "Id": f"00000000-0000-0000-0000-{len(self.writes):012d}"})
+        if method == "DELETE":
+            if path not in objects:
+                raise self._storage_refusal(404, "not_found", "Object not found", "NoSuchKey")
+            del objects[path]
+            return FakeResponse({"message": "Successfully deleted"})
+        raise AssertionError(f"unsupported Storage request {method} {rest}")
+
+    def _storage_list(self, req, bucket):
+        if bucket not in self.buckets:
+            raise self._storage_refusal(404, "Bucket not found", "Bucket not found", "NoSuchBucket")
+        asked = json.loads(req.data.decode())
+        prefix = asked.get("prefix", "").strip("/")
+        under = prefix + "/" if prefix else ""
+        entries = {}
+        for path, stored in self.buckets[bucket].items():
+            if not path.startswith(under):
+                continue
+            name, slash, _ = path[len(under):].partition("/")
+            if slash:   # a folder: no id, as Storage lists it
+                entries.setdefault(name, {"name": name, "id": None, "metadata": None})
+            else:
+                entries[name] = {"name": name, "id": f"object-{bucket}-{path}",
+                                 "metadata": {"size": len(stored["data"]), "mimetype": stored["content_type"],
+                                              "cacheControl": stored["cache_control"]}}
+        listed = [entries[name] for name in sorted(entries)]
+        offset = int(asked.get("offset", 0))
+        return FakeResponse(listed[offset:offset + int(asked.get("limit", 100))])
 
     # -- helpers for assertions ----------------------------------------------------------
     def row(self, key, table=CATALOG):

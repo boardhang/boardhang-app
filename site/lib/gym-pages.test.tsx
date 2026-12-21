@@ -48,7 +48,14 @@ vi.mock('./gyms', async (importOriginal) => {
     instagram: null,
     led: null,
     boards: [],
+    photos: [],
   }
+  /** A photo as the gym read gives it: its address in the bucket, its description, its credit. */
+  const photo = (path: string, alt: string, credit: string | null = null) => ({
+    src: `https://project.example.test/storage/v1/object/public/gym-photos/${path}`,
+    alt,
+    credit,
+  })
   const sets = { holdSets: [1, 2], holdSetNames: ['Hold Set D', 'Wooden Holds'] }
   /** A MoonBoard 2024 at 25° unless `over` says otherwise. */
   const board = (state: GymBoard['state'], over: Partial<GymBoard> = {}): GymBoard => ({
@@ -93,8 +100,21 @@ vi.mock('./gyms', async (importOriginal) => {
       website: 'https://www.confirmed.example/',
       instagram: 'confirmed_gym',
       boards: [board('confirmed', sets)],
+      photos: [
+        photo('gym-0003/aaaaaaaaaaaaaaaa.jpg', 'The board at Confirmed Gym'),
+        photo('gym-0003/bbbbbbbbbbbbbbbb.jpg', 'The training room', 'Ada Example'),
+        photo('gym-0003/cccccccccccccccc.jpg', 'The door', 'Ada Example'),
+      ],
     },
-    { ...base, id: 'gym-0004', slug: 'closed-gym', name: 'Closed Gym', state: 'closed' },
+    // A closed gym keeps its photos in the table; its page shows none.
+    {
+      ...base,
+      id: 'gym-0004',
+      slug: 'closed-gym',
+      name: 'Closed Gym',
+      state: 'closed',
+      photos: [photo('gym-0004/dddddddddddddddd.jpg', 'The board before it went')],
+    },
     // A confirmed Stockholm gym the public list says has LED lights.
     {
       ...base,
@@ -106,6 +126,7 @@ vi.mock('./gyms', async (importOriginal) => {
       // A handle no check would let into the list: no row is built from it.
       instagram: 'x/../evil',
       boards: [board('confirmed')],
+      photos: [photo('gym-0005/eeeeeeeeeeeeeeee.jpg', 'The only photo', 'Bo Example')],
     },
     {
       ...base,
@@ -162,26 +183,6 @@ vi.mock('./gyms', async (importOriginal) => {
   table.gyms = fixture
   // Not cached, unlike the real one: a gym a test adds is read on the next render.
   return { ...real, getDirectory: async () => real.createDirectory(table.gyms) }
-})
-
-vi.mock('./gym-photos', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./gym-photos')>()
-  const table: Record<string, { file: string; alt: string; credit?: string }[]> = {
-    'gym-0003': [
-      { file: 'board.jpg', alt: 'The board at Confirmed Gym' },
-      { file: 'room.jpg', alt: 'The training room', credit: 'Ada Example' },
-    ],
-    'gym-0004': [{ file: 'old.jpg', alt: 'The board before it went' }],
-  }
-  return {
-    ...real,
-    photosFor: (id: string) =>
-      (table[id] ?? []).map((photo) => ({
-        src: real.photoSrc(id, photo.file),
-        alt: photo.alt,
-        credit: photo.credit ?? null,
-      })),
-  }
 })
 
 const gymPage = await import('@/app/gyms/[country]/[city]/[gym]/page')
@@ -738,35 +739,65 @@ describe('a gym in a list', () => {
 })
 
 describe('photos of a gym', () => {
-  it('a gym with photos shows each one, linked to its file, with its description and the credit', async () => {
+  const BUCKET = 'https://project.example.test/storage/v1/object/public/gym-photos'
+
+  it('a gym with photos shows each one in order, linked to its file in the bucket, with its description', async () => {
     const page = await gym('confirmed-gym')
-    expect(page.html).toContain('href="/gym-photos/gym-0003/board.jpg"')
-    expect(page.html).toContain('href="/gym-photos/gym-0003/room.jpg"')
+    const links = [...page.html.matchAll(/<a href="([^"]+gym-photos[^"]+)"/g)].map((match) => match[1])
+    expect(links).toEqual([
+      `${BUCKET}/gym-0003/aaaaaaaaaaaaaaaa.jpg`,
+      `${BUCKET}/gym-0003/bbbbbbbbbbbbbbbb.jpg`,
+      `${BUCKET}/gym-0003/cccccccccccccccc.jpg`,
+    ])
     expect(page.html).toContain('alt="The board at Confirmed Gym"')
     expect(page.html).toContain('alt="The training room"')
-    expect(page.text).toContain('Photos: Ada Example')
   })
 
-  it('the photos come after the board box, under their own heading with the number of photos', async () => {
+  it('a credit shows once under the gallery, though two photos carry it', async () => {
+    const page = await gym('confirmed-gym')
+    expect(page.text).toContain('Photos: Ada Example')
+    expect(page.text.match(/Ada Example/g)).toHaveLength(1)
+  })
+
+  it('the photos come after the board box, as a strip under a heading with the number of photos', async () => {
     const page = await gym('confirmed-gym')
     expect(page.html.indexOf('<figure')).toBeGreaterThan(page.html.indexOf('</section>'))
-    expect(page.text).toContain('Photos 2')
+    expect(page.text).toContain('Photos 3')
+    expect(page.html).toContain('snap-start')
+  })
+
+  it('a lone photo is as wide as the page, linked to its file, under a heading with no number', async () => {
+    const page = await gym('bare-confirmed-gym')
+    expect(page.html).toContain(`<a href="${BUCKET}/gym-0005/eeeeeeeeeeeeeeee.jpg"`)
+    expect(page.html).toContain('<li class="w-full shrink-0">')
+    expect(page.html).not.toContain('snap-start')
+    expect(page.text).toContain('Photo: Bo Example')
+    expect(page.text).not.toMatch(/Photos? \d/)
   })
 
   it('a gym with none has no gallery', async () => {
-    const page = await gym('bare-confirmed-gym')
+    const page = await gym('reported-gym')
     expect(page.html).not.toContain('<figure')
   })
 
-  it('a closed gym shows no photos', async () => {
+  it('a closed gym shows no photos, though it has one', async () => {
     const page = await gym('closed-gym')
-    expect(page.html).not.toContain('/gym-photos/gym-0004/')
+    expect(page.html).not.toContain('<figure')
+    expect(page.html).not.toContain('gym-photos')
   })
 
   it('a list of gyms shows no photo', async () => {
-    const params = Promise.resolve({ country: 'sweden', city: 'stockholm' })
-    const html = renderToStaticMarkup(await cityPage.default({ params }))
-    expect(html).not.toContain('gym-photos')
+    for (const html of [
+      renderToStaticMarkup(await cityPage.default({ params: Promise.resolve({ country: 'sweden', city: 'stockholm' }) })),
+      renderToStaticMarkup(await countryPage.default({ params: Promise.resolve({ country: 'sweden' }) })),
+      renderToStaticMarkup(await frontPage.default()),
+    ]) {
+      expect(html).not.toContain('gym-photos')
+    }
+  })
+
+  it('a pin on a map carries no photo', () => {
+    expect(JSON.stringify(pinsFor(directory.gyms))).not.toContain('gym-photos')
   })
 })
 

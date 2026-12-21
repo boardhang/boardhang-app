@@ -1,72 +1,65 @@
-// Photos of the gyms, added by hand (runbook: docs/gym-directory.md, "Add photos of a
-// gym"). The site alone shows them: they are not in the gyms table or the app. A gym with
-// no entry simply has no gallery.
-//
-// Each file lives at `site/public/gym-photos/<gym id>/<file>`. Only add a photo we took
-// ourselves or have the owner's permission to show, and say whose it is in `credit` when it
-// is not ours. `gym-photos.test.ts` fails on a malformed gym id, a missing file or an
-// empty description; the nightly export (scripts/export_gyms.py) refuses an id the table
-// lacks.
+// Photos of the gyms (runbook: docs/gym-directory.md, "Add photos of a gym"). The rows are in
+// the `gym_photos` table and the files in the public Storage bucket `gym-photos`, both on the
+// Supabase project the gym list is read from. A gym's photos come with the gym
+// (lib/gyms-source.ts), and a gym with none simply has no gallery.
 
-export interface GymPhoto {
-  /** The file's name inside the gym's folder, for example `board.jpg`. */
-  file: string
+import type { RemotePattern } from 'next/dist/shared/lib/image-config'
+
+export interface ShownPhoto {
+  /** The file's public address in the bucket. */
+  src: string
   /** What the photo shows, for a visitor who cannot see it. */
   alt: string
   /** Whose photo it is, when it is not ours. Shown under the gallery. */
-  credit?: string
-}
-
-/** The file types a photo may have. */
-export const PHOTO_TYPES = ['.jpg', '.jpeg', '.png', '.webp', '.avif']
-
-/** Gym id to its photos, in the order they are shown. */
-export const GYM_PHOTOS: Record<string, GymPhoto[]> = {
-  // Palpa Roca, Castelló de la Plana
-  'gym-0758': [
-    { file: 'board.jpg', alt: 'The MoonBoard at Palpa Roca, beside the gym’s spray wall' },
-    { file: 'boards.jpg', alt: 'The Kilter Board at Palpa Roca, with the MoonBoard to its right' },
-  ],
-  // Moumo Skrapan, Stockholm
-  'gym-0454': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Moumo Skrapan, beside a Kilter Board' }],
-  // Blöckle Boulderhalle, Ravensburg
-  'gym-0347': [{ file: 'board.jpg', alt: 'The MoonBoard 2024 at Blöckle Boulderhalle, seen from the front' }],
-  // Stuntwerk Senden
-  'gym-0651': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Stuntwerk Senden, seen from the side' }],
-  // urban apes Lübeck
-  'gym-0710': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2017 at urban apes Lübeck, seen from the front' }],
-  // Gaia Boulderhalle, Marburg
-  'gym-0759': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Gaia Boulderhalle, seen from the front' }],
-  // Västerviks Klättercenter
-  'gym-0760': [{ file: 'board.jpg', alt: 'The MoonBoard Masters 2019 at Västerviks Klättercenter' }],
-  // Blocschokolade bouldern & backen, Trier
-  'gym-0334': [{ file: 'boards.jpg', alt: 'The two MoonBoards at Blocschokolade bouldern & backen, side by side' }],
-  // New York Climbing Elche
-  'gym-0766': [
-    { file: 'board.jpg', alt: 'The MoonBoard 2024 at New York Climbing Elche, with the gym’s spray wall to its right' },
-  ],
-}
-
-export interface ShownPhoto {
-  src: string
-  alt: string
   credit: string | null
 }
 
-export function photoSrc(gymId: string, file: string): string {
-  return `/gym-photos/${gymId}/${file}`
-}
+/** Where a Supabase project serves the bucket's files to anyone, after its own address. */
+const PUBLIC_PATH = '/storage/v1/object/public/gym-photos/'
 
-/** A gym's photos with their addresses on the site; empty when it has none. */
-export function photosFor(gymId: string): ShownPhoto[] {
-  return (GYM_PHOTOS[gymId] ?? []).map((photo) => ({
-    src: photoSrc(gymId, photo.file),
-    alt: photo.alt,
-    credit: photo.credit ?? null,
-  }))
+/** A photo's public address: `base` is the project's address without a trailing slash, and
+ *  `path` the row's stored path, `<gym id>/<name>.jpg`. */
+export function photoSrc(base: string, path: string): string {
+  return `${base}${PUBLIC_PATH}${path}`
 }
 
 /** The distinct credits of a set of photos, in the order they first appear. */
 export function credits(photos: ShownPhoto[]): string[] {
   return [...new Set(photos.flatMap((photo) => (photo.credit ? [photo.credit] : [])))]
+}
+
+/** The addresses `next/image` may fetch and resize, for next.config.ts: the photo bucket's
+ *  public files on the project in `SUPABASE_URL`, and nothing else there. Not another bucket,
+ *  such as `avatars`, which users write to, and no query string.
+ *
+ *  An address that is not a bare https host (a local stand-in on http, a port, a path, a
+ *  wildcard) gives no pattern, so a build against it shows no photo. On Vercel's production
+ *  that is a broken build and it throws, as the gym read does without its address. */
+export function photoRemotePatterns(env: Record<string, string | undefined>): RemotePattern[] {
+  const hostname = projectHost(env.SUPABASE_URL)
+  if (hostname === null) {
+    if (env.VERCEL_ENV === 'production') {
+      throw new Error('gym photos: SUPABASE_URL is not set to a plain https project address, so no photo could load')
+    }
+    return []
+  }
+  return [{ protocol: 'https', hostname, port: '', pathname: `${PUBLIC_PATH}**`, search: '' }]
+}
+
+/** The host of a project address that is `https://<host>` and nothing more, bar trailing
+ *  slashes; null for any other. */
+function projectHost(address = ''): string | null {
+  const trimmed = address.replace(/\/+$/, '')
+  // A star in the host is a wildcard to the image pattern, and `?` or `#` starts a part that
+  // a bare address lacks, even when nothing follows it.
+  if (/[*?#]/.test(trimmed)) return null
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return null
+  }
+  const bare = url.protocol === 'https:' && !url.port && !url.username && !url.password && url.pathname === '/'
+  // Letters, digits, dots and hyphens only: the image pattern reads other characters as a glob.
+  return bare && /^[a-z0-9.-]+$/.test(url.hostname) ? url.hostname : null
 }

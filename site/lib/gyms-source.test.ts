@@ -11,6 +11,7 @@ const URL_BASE = 'https://table.example.test'
 const KEY = 'test-service-role-key-not-real'
 
 type RowBoard = GymRow['boards'][number]
+type RowPhoto = GymRow['gym_photos'][number]
 
 function row(n: number, over: Partial<GymRow> = {}): GymRow {
   return {
@@ -29,8 +30,13 @@ function row(n: number, over: Partial<GymRow> = {}): GymRow {
     led: null,
     state: 'unconfirmed',
     boards: [],
+    gym_photos: [],
     ...over,
   }
+}
+
+function rowPhoto(id: number, over: Partial<RowPhoto> = {}): RowPhoto {
+  return { id, path: `gym-0001/${String(id).padStart(16, '0')}.jpg`, alt: `Photo ${id}`, credit: null, position: 0, ...over }
 }
 
 function rowBoard(over: Partial<RowBoard> = {}): RowBoard {
@@ -119,11 +125,10 @@ describe('fetchGyms paging', () => {
     expect(first.searchParams.get('order')).toBe('id.asc')
     expect(first.searchParams.get('limit')).toBe('1000')
     expect(first.searchParams.get('id')).toBeNull()
-    expect(first.searchParams.get('select')?.split(',').sort()).toEqual(
-      [
-        'id', 'slug', 'country_slug', 'city_slug', 'name', 'country', 'city', 'lat', 'lng',
-        'address', 'website', 'instagram', 'led', 'state', 'boards',
-      ].sort(),
+    // the photos ride in the same request, embedded: their columns sit inside the brackets
+    expect(first.searchParams.get('select')).toBe(
+      'id,slug,country_slug,city_slug,name,country,city,lat,lng,address,website,instagram,led,state,boards,' +
+        'gym_photos(id,path,alt,credit,position)',
     )
   })
 
@@ -204,6 +209,7 @@ describe('fetchGyms mapping', () => {
         },
         { layoutId: 3, angle: 25, boardName: 'MoonBoard 2024', holdSets: null, state: 'confirmed', holdSetNames: null },
       ],
+      photos: [],
     })
   })
 
@@ -253,6 +259,52 @@ describe('fetchGyms mapping', () => {
     const [gym] = await fetchGyms()
     expect(gym.id).toBe('gym-0001')
     expect(gym.boards).toHaveLength(1)
+  })
+})
+
+describe('fetchGyms photos', () => {
+  const BUCKET = `${URL_BASE}/storage/v1/object/public/gym-photos`
+
+  it('gives a gym its photos in position order, each with its address in the bucket', async () => {
+    const photos = [
+      rowPhoto(1, { position: 1, alt: 'The second', credit: 'Ada Example' }),
+      rowPhoto(2, { position: 0, alt: 'The first' }),
+    ]
+    vi.stubGlobal('fetch', serve([row(1, { gym_photos: photos }), ...filler()]))
+    const [gym] = await fetchGyms()
+    expect(gym.photos).toEqual([
+      { src: `${BUCKET}/gym-0001/0000000000000002.jpg`, alt: 'The first', credit: null },
+      { src: `${BUCKET}/gym-0001/0000000000000001.jpg`, alt: 'The second', credit: 'Ada Example' },
+    ])
+  })
+
+  it('orders two photos of the same position by id', async () => {
+    const photos = [rowPhoto(9, { position: -1 }), rowPhoto(4, { position: -1 }), rowPhoto(7, { position: -2 })]
+    vi.stubGlobal('fetch', serve([row(1, { gym_photos: photos }), ...filler()]))
+    const [gym] = await fetchGyms()
+    expect(gym.photos.map((photo) => photo.alt)).toEqual(['Photo 7', 'Photo 4', 'Photo 9'])
+  })
+
+  it('gives a gym with an empty embed no photos, and keeps a closed gym’s', async () => {
+    vi.stubGlobal('fetch', serve([row(1), row(2, { state: 'closed', gym_photos: [rowPhoto(3)] }), ...filler()]))
+    const [none, closed] = await fetchGyms()
+    expect(none.photos).toEqual([])
+    expect(closed.photos).toHaveLength(1)
+  })
+
+  it('builds the addresses from a SUPABASE_URL with a trailing slash too', async () => {
+    vi.stubEnv('SUPABASE_URL', `${URL_BASE}/`)
+    vi.stubGlobal('fetch', serve([row(1, { gym_photos: [rowPhoto(1)] }), ...filler()]))
+    const [gym] = await fetchGyms()
+    expect(gym.photos[0].src).toBe(`${BUCKET}/gym-0001/0000000000000001.jpg`)
+  })
+
+  it('throws on a row that came without its photos, naming the gym', async () => {
+    const { gym_photos: _, ...bare } = row(7)
+    vi.stubGlobal('fetch', serve([bare as GymRow, ...filler()]))
+    await expect(fetchGyms()).rejects.toThrow(/gyms: gym-0007 came without its photos/)
+    vi.stubGlobal('fetch', serve([row(8, { gym_photos: null as unknown as RowPhoto[] }), ...filler()]))
+    await expect(fetchGyms()).rejects.toThrow(/gyms: gym-0008 came without its photos/)
   })
 })
 

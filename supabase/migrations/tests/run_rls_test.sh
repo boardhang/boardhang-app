@@ -7,9 +7,9 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019, and the logbook import's 0024 and 0025) gets Supabase's defaults BEFORE the migration
-# instead, from stub_default_privileges.sql at the head of its chain, and its tables are left
-# out of the grant block. See that file.
+# (0019, 0020, 0021, 0022, and the logbook import's 0024 and 0025) gets Supabase's defaults
+# BEFORE the migration instead, from stub_default_privileges.sql at the head of its chain, and
+# its tables are left out of the grant block. See that file.
 #
 # Usage:  supabase/migrations/tests/run_rls_test.sh
 #         RLS_ONLY=0020 supabase/migrations/tests/run_rls_test.sh   # only the cases whose label
@@ -117,6 +117,7 @@ begin
   -- after the migration would undo that revoke and leave nothing to test. The 0019 chain loads
   -- stub_default_privileges.sql before the migration instead, so the tables are created with
   -- Supabase's default grants and the migration's own REVOKEs are what the assertions exercise.
+  -- 0021 chain: gym_photos is left out for the same reason.
   -- 0024 and 0025 chains: the logbook import's tables (logbook_import_config, _access, _jobs,
   -- _secrets and _waiting) are NOT granted here either, for the same reason: 0024 REVOKEs, and
   -- its chains load stub_default_privileges.sql first.
@@ -474,6 +475,236 @@ gym-0009: address
 gym-0010: website
 !gym-0001'
 
+# 0021: the list of gym photos and the bucket their files live in — no client privilege on the
+# table, its sequence or its trigger function, the row checks that tie a photo to its gym's
+# folder and a stored name, a gym and path that never change, and a public bucket no client can
+# list or write (docs/plans/2026-12-21-001-feat-gym-photos-in-database-plan.md, U1). The chain is
+# 0020's with 0008 and 0009 added, so the bucket assertions run against the real storage
+# policies and the two per-user cap triggers. stub_default_privileges.sql comes FIRST, as for
+# 0019, and gym_photos is not granted after the migration. 0021 is in the chain twice: it says
+# it is safe to run on top of itself.
+run_case "$HERE/0021_gym_photos_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0008_logbook_imports.sql" \
+  "$HERE/../0009_avatars.sql" \
+  "$HERE/../0019_gyms.sql" \
+  "$HERE/../0020_gyms_identity.sql" \
+  "$HERE/../0021_gym_photos.sql" \
+  "$HERE/../0021_gym_photos.sql"
+
+# 0021's guard, and a bucket that was there first. The path check of gym_photos relies on the
+# shape 0020 gives a gym id, and a photo's gym is never deleted only because 0020 refuses it.
+# So 0021 is EXPECTED TO FAIL on a database that has 0019's gyms table without 0020, at its
+# guard and nowhere else, leaving nothing behind. Then 0020 is applied, a `gym-photos` bucket
+# is made the way a hand in the dashboard might make one (private, no limits), and 0021 must
+# apply and leave that bucket public with its limits.
+run_0021_guard_case() {
+  selected "0021_guard" || return 0
+  local container="mb-rls-test-$$-0021_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0021 guard (0020 was never applied), then a bucket made by hand"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs, 0002 and 0019…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" < "$HERE/../0019_gyms.sql"
+
+  echo "→ applying 0021_gym_photos.sql, which must stop at its guard…"
+  local out
+  if out="$("${psql_in[@]}" < "$HERE/../0021_gym_photos.sql" 2>&1)"; then
+    echo "❌ FAIL: 0021_gym_photos.sql applied on a gyms table without 0020's rules"
+    exit 1
+  fi
+  if ! grep -q 'public.gyms is not in the shape 0020_gyms_identity.sql leaves' <<<"$out"; then
+    echo "❌ FAIL: 0021_gym_photos.sql stopped, but not at its guard:"
+    echo "$out"
+    exit 1
+  fi
+
+  echo "→ checking that nothing was created…"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert to_regclass('public.gym_photos') is null,
+        'FAIL: the stopped migration left gym_photos behind';
+    assert not exists (select 1 from pg_proc
+                       where pronamespace = 'public'::regnamespace and proname like 'gym_photos%'),
+        'FAIL: the stopped migration left a function behind';
+    assert not exists (select 1 from storage.buckets where id = 'gym-photos'),
+        'FAIL: the stopped migration left the bucket behind';
+    raise notice 'PASS: without 0020 the migration stops at its guard and creates nothing';
+end $$;
+SQL
+
+  echo "→ applying 0020, making a private gym-photos bucket without limits, then applying 0021…"
+  "${psql_in[@]}" < "$HERE/../0020_gyms_identity.sql"
+  "${psql_in[@]}" <<'SQL'
+insert into storage.buckets (id, name, public) values ('gym-photos', 'gym-photos', false);
+SQL
+  "${psql_in[@]}" < "$HERE/../0021_gym_photos.sql"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert (select count(*) from storage.buckets where id = 'gym-photos') = 1
+       and (select public and file_size_limit = 3145728 and allowed_mime_types = array['image/jpeg']
+            from storage.buckets where id = 'gym-photos'),
+        'FAIL: a gym-photos bucket that was private and unlimited did not end public, 3 MB and JPEG only';
+    assert to_regclass('public.gym_photos') is not null,
+        'FAIL: 0021 did not create gym_photos once 0020 was in place';
+    raise notice 'PASS: a bucket made by hand as private and unlimited ends public with its limits';
+end $$;
+SQL
+
+  echo "✅ 0021 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0021_guard_case
+
+# 0022: the two session nudge helpers (0012, 0013) are for the triggers only. The chain is
+# 0013's, with stub_default_privileges.sql FIRST so the helpers are created executable by anon
+# and authenticated, as on a hosted project, and 0022's REVOKE is what takes that away. 0022 is
+# applied twice: a second run must change nothing.
+run_case "$HERE/0022_session_nudge_helpers_private_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/../0013_session_membership_realtime.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql"
+
+# 0022's guard. The revoke is safe only where each trigger function runs as the owner of its
+# helper: a trigger function that runs as the person writing the row would need the very
+# right 0022 takes away, and every logbook write (or every join and leave) by a signed-in
+# person would be refused. So 0022 is EXPECTED TO FAIL, at its guard and nowhere else and
+# with nothing revoked, on a database where a trigger function is not SECURITY DEFINER, where
+# a helper has another owner than its trigger function, or where a function is missing. With
+# the functions as 0012 and 0013 make them it must apply.
+run_0022_guard_case() {
+  selected "0022_session_nudge_guard" || return 0
+  local container="mb-rls-test-$$-0022_session_nudge_guard"
+
+  cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
+  trap cleanup RETURN
+  trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
+
+  echo "── case: 0022 guard (a trigger function that does not run as its helper's owner)"
+  echo "→ starting throwaway postgres ($IMAGE)…"
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    if docker exec "$container" psql -U postgres -d app -tAc 'select 1' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
+
+  echo "→ loading the stubs and the chain up to 0013…"
+  "${psql_in[@]}" < "$HERE/stub_supabase.sql"
+  "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
+  "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
+  "${psql_in[@]}" < "$HERE/../0007_collaboration_sessions.sql"
+  "${psql_in[@]}" < "$HERE/stub_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0012_session_realtime.sql"
+  "${psql_in[@]}" < "$HERE/../0013_session_membership_realtime.sql"
+  "${psql_in[@]}" -c "create role _other_owner nologin" >/dev/null
+
+  # expect_stop <what is wrong> <sql that makes it so> <sql that puts it right again>
+  expect_stop() {
+    local what="$1" setup="$2" undo="$3" out
+    echo "→ $what: 0022 must stop at its guard…"
+    "${psql_in[@]}" -c "$setup" >/dev/null
+    if out="$("${psql_in[@]}" < "$HERE/../0022_session_nudge_helpers_private.sql" 2>&1)"; then
+      echo "❌ FAIL: 0022 applied although $what"
+      exit 1
+    fi
+    if ! grep -q '0022 stops here' <<<"$out"; then
+      echo "❌ FAIL: 0022 stopped, but not at its guard:"
+      echo "$out"
+      exit 1
+    fi
+    "${psql_in[@]}" <<'SQL'
+do $$
+declare _fn regprocedure;
+begin
+    foreach _fn in array array[
+        to_regprocedure('public.emit_ascent_activity(uuid, int)'),
+        to_regprocedure('public.emit_session_membership_change(uuid, uuid, text)')
+    ] loop
+        continue when _fn is null;
+        assert (select count(*) from pg_proc p, aclexplode(p.proacl) a
+                where p.oid = _fn and a.privilege_type = 'EXECUTE'
+                  and a.grantee in ('anon'::regrole, 'authenticated'::regrole)) = 2,
+            'FAIL: the stopped migration revoked something on ' || _fn::text;
+    end loop;
+    raise notice 'PASS: the migration stopped at its guard and revoked nothing';
+end $$;
+SQL
+    "${psql_in[@]}" -c "$undo" >/dev/null
+  }
+
+  expect_stop "the trigger function on ascents runs as the person writing" \
+    "alter function public.ascents_emit_activity() security invoker" \
+    "alter function public.ascents_emit_activity() security definer"
+  expect_stop "the trigger function on session_members runs as the person writing" \
+    "alter function public.session_members_emit_membership() security invoker" \
+    "alter function public.session_members_emit_membership() security definer"
+  expect_stop "a helper has another owner than its trigger function" \
+    "alter function public.emit_ascent_activity(uuid, int) owner to _other_owner" \
+    "alter function public.emit_ascent_activity(uuid, int) owner to postgres"
+  expect_stop "a trigger function has another owner than its helper" \
+    "alter function public.session_members_emit_membership() owner to _other_owner" \
+    "alter function public.session_members_emit_membership() owner to postgres"
+
+  expect_stop "0013's functions are not there" \
+    "drop trigger session_members_emit_membership on public.session_members; drop function public.session_members_emit_membership(); drop function public.emit_session_membership_change(uuid, uuid, text)" \
+    "select 1"
+
+  echo "→ putting 0013 back…"
+  "${psql_in[@]}" < "$HERE/../0013_session_membership_realtime.sql" >/dev/null
+
+  echo "→ with the four functions as 0012 and 0013 make them, 0022 must apply…"
+  "${psql_in[@]}" < "$HERE/../0022_session_nudge_helpers_private.sql"
+  "${psql_in[@]}" <<'SQL'
+do $$
+begin
+    assert not exists (
+        select 1 from pg_proc p, aclexplode(p.proacl) a
+        where p.oid in ('public.emit_ascent_activity(uuid, int)'::regprocedure,
+                        'public.emit_session_membership_change(uuid, uuid, text)'::regprocedure)
+          and a.grantee <> p.proowner),
+        'FAIL: 0022 applied but a helper is still granted to somebody other than its owner';
+    raise notice 'PASS: with the functions as 0012 and 0013 make them the migration applies and revokes';
+end $$;
+SQL
+
+  echo "✅ 0022 guard passed"
+  echo
+  cleanup
+  trap - RETURN EXIT
+}
+run_0022_guard_case
+
 # 0024: logbook import requests — the invite list, the switches, a person's import request with
 # its sealed login, and the functions a signed-in person may call. The migration REVOKEs, so
 # stub_default_privileges.sql comes FIRST and its tables stay out of the grant block (see that
@@ -547,9 +778,9 @@ run_case --label "0012_session_realtime_rls_after_logbook_import_save" "$HERE/00
 # without that column every logbook write would fail from the moment the trigger is there. So
 # the file runs a guard straight after the extension. Here 0024 has NOT been applied, and 0025
 # is EXPECTED TO FAIL, at its guard and nowhere else, leaving a logbook that writes as before.
-run_0022_guard_case() {
+run_0025_guard_case() {
   selected "0025_logbook_import_guard" || return 0
-  local container="mb-rls-test-$$-0022_logbook_import_guard"
+  local container="mb-rls-test-$$-0025_logbook_import_guard"
 
   cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
@@ -628,6 +859,6 @@ SQL
   cleanup
   trap - RETURN EXIT
 }
-run_0022_guard_case
+run_0025_guard_case
 
 echo "✅ ALL RLS CASES PASSED"

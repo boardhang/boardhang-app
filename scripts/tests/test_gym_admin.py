@@ -7,15 +7,20 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
+import shlex
+import shutil
+import struct
 import sys
+import tempfile
 import unittest
 import urllib.parse
 from unittest import mock
 
-from catalog_fakes import GYMS_COLUMNS, ClampingServer, http_error
+from catalog_fakes import GYM_PHOTOS_COLUMNS, GYMS_COLUMNS, ClampingServer, http_error
 
 _SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
@@ -23,8 +28,9 @@ if str(_SCRIPTS) not in sys.path:
 _spec = importlib.util.spec_from_file_location("gym_admin", _SCRIPTS / "gym_admin.py")
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
-lib = mod.lib    # gym_lib, as the script imported it
-rest = mod.rest  # catalog_lib, as the script imported it
+lib = mod.lib      # gym_lib, as the script imported it
+rest = mod.rest    # catalog_lib, as the script imported it
+photo = mod.photo  # gym_photo_lib, as the script imported it
 
 BASE = "https://x.supabase.co"
 SERVICE_ENV = {"SUPABASE_URL": BASE, "SUPABASE_SERVICE_ROLE_KEY": "service", "SUPABASE_ANON_KEY": "anon"}
@@ -81,14 +87,54 @@ def flag(flag_id, n, device=DEV_B, hours_ago=3, suggested=(None, None, None), no
 
 SETTINGS_OPEN = {"id": True, "reports_open": True, "flags_open": True}
 
+# Photo files. CLEAN and OTHER are files that may be uploaded as they stand; DIRTY is CLEAN
+# with a comment segment, which the cut removes; BROKEN stops halfway and is refused.
+_FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
+CLEAN = (_FIXTURES / "base.jpg").read_bytes()
+OTHER = (_FIXTURES / "quadrant.jpg").read_bytes()
+THIRD = (_FIXTURES / "progressive.jpg").read_bytes()
+DIRTY = CLEAN[:2] + b"\xff\xfe" + struct.pack(">H", 2 + 5) + b"hello" + CLEAN[2:]
+BROKEN = CLEAN[:200]
+CLEAN_NAME, OTHER_NAME, THIRD_NAME = (photo.stored_name(d) for d in (CLEAN, OTHER, THIRD))
+BUCKET = photo.BUCKET
+
+
+def photo_row(photo_id, n, name=CLEAN_NAME, position=0, alt="A board", credit=None):
+    """A `gym_photos` row."""
+    gym_id = lib.format_id(n)
+    return {"id": photo_id, "gym_id": gym_id, "path": f"{gym_id}/{name}", "alt": alt, "credit": credit,
+            "position": position, "created_at": at(50)}
+
 
 class AdminCase(unittest.TestCase):
-    def server(self, gyms=(), reports=(), flags=(), settings=SETTINGS_OPEN, **kw):
+    def server(self, gyms=(), reports=(), flags=(), settings=SETTINGS_OPEN, photos=(), objects=None, **kw):
         """A project whose `gyms` table behaves like the real one: its columns and no other,
-        and an `updated_at` that every write changes."""
+        and an `updated_at` that every write changes. `photos` are `gym_photos` rows and
+        `objects` the files of the photo bucket, by path; the bucket has its real limits."""
         return ClampingServer([], tables={"gyms": gyms, "gym_reports": reports, "gym_flags": flags,
-                                          "gym_report_settings": [settings] if settings else []},
-                              stamped=("gyms",), columns={"gyms": GYMS_COLUMNS}, **kw)
+                                          "gym_report_settings": [settings] if settings else [],
+                                          "gym_photos": photos},
+                              stamped=("gyms",), columns={"gyms": GYMS_COLUMNS, "gym_photos": GYM_PHOTOS_COLUMNS},
+                              buckets={BUCKET: dict(objects or {})},
+                              bucket_limits={BUCKET: (photo.MAX_BYTES, (photo.MIME_TYPE,))}, **kw)
+
+    def scratch(self):
+        """A folder of this test's own, removed after it: photo files to add, and the copies
+        a dry run of `add-photo` prepares (in place of a folder under the system's temp)."""
+        if not hasattr(self, "_scratch"):
+            self._scratch = tempfile.TemporaryDirectory()
+            self.addCleanup(self._scratch.cleanup)
+        return self._scratch.name
+
+    def copy_folder(self):
+        """Where a dry run of `add-photo` writes its prepared copy, in these tests."""
+        return tempfile.mkdtemp(dir=self.scratch())
+
+    def file(self, data, name="photo.jpg"):
+        path = os.path.join(self.scratch(), name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
 
     def run_cli(self, argv, server, env=SERVICE_ENV, urlopen=None):
         """Run the script; (stdout + stderr + exit message, exit code)."""
@@ -96,6 +142,8 @@ class AdminCase(unittest.TestCase):
         code = 0
         with mock.patch.object(sys, "argv", ["gym_admin.py", *argv]), mock.patch.dict(os.environ, env), \
                 mock.patch.object(rest, "urlopen", urlopen or server), mock.patch.object(mod, "now", lambda: NOW), \
+                mock.patch.object(mod, "prepared_copy_folder", self.copy_folder), \
+                mock.patch.object(rest.time, "sleep"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 mod.main()
@@ -1325,6 +1373,37 @@ class CloseReopenResolveTests(AdminCase):
             self.assertEqual(self.listed(server, 1), ("closed", []), row["state"])
             self.assertEqual(self.gym_writes(server)[0][1], {"state": "closed", "boards": []})
 
+    def test_close_and_reopen_say_how_many_photos_the_gym_has(self):
+        photos = [photo_row(1, 1), photo_row(2, 1, OTHER_NAME, position=1), photo_row(3, 2)]
+        server = self.server(gyms=[gym(1, C), gym(2)], photos=photos)
+        out, code = self.run_cli(["close", "gym-0001"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 photos", out)
+        self.assertIn("shows none while it is closed", out)
+        out, code = self.run_cli(["close", "gym-0001", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 photos", out)
+        self.assertEqual(len(server.tables["gym_photos"]), 3, "closing a gym keeps its photos")
+        out, code = self.run_cli(["reopen", "gym-0001", "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 photos", out)
+        self.assertIn("shown on its page again", out)
+        self.assertEqual(len(server.tables["gym_photos"]), 3)
+
+    def test_the_reopen_dry_run_says_how_many_photos_come_back(self):
+        server = self.server(gyms=[gym(1, lib.CLOSED)], photos=[photo_row(1, 1)])
+        out, code = self.run_cli(["reopen", "gym-0001"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 photo", out)
+        self.assertEqual(server.writes, [])
+
+    def test_close_and_reopen_of_a_gym_without_photos_do_not_mention_them(self):
+        server = self.server(gyms=[gym(1, C)])
+        for argv in (["close", "gym-0001", "--apply"], ["reopen", "gym-0001", "--apply"]):
+            out, code = self.run_cli(argv, server)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("photo", out)
+
     def test_close_on_a_closed_gym_writes_nothing(self):
         server = self.server(gyms=[gym(1, lib.CLOSED)])
         out, code = self.run_cli(["close", "gym-0001", "--apply"], server)
@@ -1441,10 +1520,14 @@ class DryRunAndKeyTests(AdminCase):
               ["close", "gym-0001"], ["reopen", "gym-0003"], ["resolve", "gym-0001"],
               ["pause"], ["pause", "--reports"], ["resume", "--flags"],
               ["add-gym", "--name", "New Gym", "--country", "Sweden", "--city", "Stockholm",
-               "--lat", "59.31", "--lng", "18.07"])
-    READS = (["flags"], ["reports"])
-    # The commands that update a listed gym (add-gym inserts one).
-    GYM_WRITES = tuple(argv for argv in WRITES if argv[0] not in ("resolve", "pause", "resume", "add-gym"))
+               "--lat", "59.31", "--lng", "18.07"],
+              ["add-photo", "gym-0002", str(_FIXTURES / "base.jpg"), "--alt", "A board"],
+              ["remove-photo", "gym-0004", OTHER_NAME])
+    READS = (["flags"], ["reports"], ["photos"], ["photos", "gym-0004"], ["photos", "--orphans"])
+    # The commands that update a listed gym (add-gym inserts one, the photo commands write
+    # the photo table and the bucket).
+    GYM_WRITES = tuple(argv for argv in WRITES
+                       if argv[0] not in ("resolve", "pause", "resume", "add-gym", "add-photo", "remove-photo"))
 
     def full(self, **kw):
         return self.server(gyms=[gym(1, R), gym(2), gym(3, lib.CLOSED),
@@ -1452,16 +1535,19 @@ class DryRunAndKeyTests(AdminCase):
                            reports=[report(1, 1), report(2, 3, DEV_B),
                                     report(3, 4, DEV_C, layout_id=5, user=USER_A, further=True)],
                            flags=[flag(1, 1)],
-                           settings={"id": True, "reports_open": True, "flags_open": False}, **kw)
+                           settings={"id": True, "reports_open": True, "flags_open": False},
+                           photos=[photo_row(1, 4, OTHER_NAME)], objects={f"gym-0004/{OTHER_NAME}": OTHER}, **kw)
 
     def test_every_subcommand_without_apply_writes_nothing(self):
         for argv in self.WRITES + self.READS:
             server = self.full()
             before = {name: [dict(r) for r in rows] for name, rows in server.tables.items()}
+            files = {path: dict(stored) for path, stored in server.buckets[BUCKET].items()}
             out, code = self.run_cli(argv, server)
             self.assertEqual(code, 0, f"{argv}: {out}")
             self.assertEqual(server.writes, [], argv)
             self.assertEqual(server.tables, before, argv)
+            self.assertEqual(server.buckets[BUCKET], files, argv)
             self.assertTrue(server.gets(), argv)  # the dry run reads the real state
             if argv in self.WRITES:
                 self.assertIn("DRY RUN", out, argv)
@@ -1516,6 +1602,447 @@ class DryRunAndKeyTests(AdminCase):
             self.assertEqual(len(ids), len(set(ids)), argv)
 
 
+class PhotoTests(AdminCase):
+    """add-photo, remove-photo and photos: the photo list (`gym_photos`) and the bucket."""
+    PATH = f"gym-0001/{CLEAN_NAME}"
+
+    def rows(self, server):
+        return [(r["gym_id"], r["path"], r["alt"], r["credit"], r["position"]) for r in server.tables["gym_photos"]]
+
+    def files(self, server):
+        return {path: stored["data"] for path, stored in server.buckets[BUCKET].items()}
+
+    def storage_requests(self, server, method):
+        return [r for r in server.requests if "/storage/v1/" in r.full_url and r.get_method() == method]
+
+    def add(self, server, data=CLEAN, gym_id="gym-0001", extra=("--alt", "The MoonBoard"), apply=True, **kw):
+        return self.run_cli(["add-photo", gym_id, self.file(data), *extra, *(["--apply"] if apply else [])],
+                            server, **kw)
+
+    # -- the first line ------------------------------------------------------------------
+    def test_every_photo_command_names_the_project_first(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        for argv in (["add-photo", "gym-0001", self.file(OTHER), "--alt", "A board"],
+                     ["remove-photo", "gym-0001", CLEAN_NAME], ["photos"], ["photos", "gym-0001"],
+                     ["photos", "--orphans"]):
+            out, code = self.run_cli(argv, server)
+            self.assertEqual(code, 0, f"{argv}: {out}")
+            self.assertEqual(out.splitlines()[0], "Supabase project: x.supabase.co (not a project this script knows)",
+                             argv)
+
+    def test_the_two_known_projects_are_named_in_words(self):
+        for ref, words in (("wfgabizrlttwgmbavxuh", "PRODUCTION"), ("okrkgbzmdrmsfgctsari", "dev")):
+            env = {**SERVICE_ENV, "SUPABASE_URL": f"https://{ref}.supabase.co/"}
+            out, code = self.run_cli(["photos"], self.server(), env=env)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out.splitlines()[0], f"Supabase project: {ref}.supabase.co ({words})")
+
+    # -- add-photo: the dry run ----------------------------------------------------------
+    def test_a_dry_run_prepares_a_copy_and_prints_the_command_that_uploads_it(self):
+        server = self.server(gyms=[gym(1, C)])
+        out, code = self.add(server, DIRTY, extra=("--alt", "The MoonBoard at Gym 1"), apply=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRY RUN", out)
+        self.assertEqual(server.writes, [])
+        self.assertEqual(self.rows(server), [])
+        self.assertEqual(self.files(server), {})
+        self.assertEqual(self.storage_requests(server, "POST"), [])
+        for word in ("gym-0001 (Gym 1, Stockholm)", CLEAN_NAME, "48 x 32 pixels", f"{len(CLEAN):,} bytes",
+                     "no credit: our own photo"):
+            self.assertIn(word, out)
+        # the rules of who may be shown and whose photo it is
+        for word in ("we took", "may show it", "credit", "recognised"):
+            self.assertIn(word, out)
+        # the prepared copy: outside the repo, the clean bytes, named for its content
+        command = next(line.strip() for line in out.splitlines() if line.strip().startswith("python3 "))
+        argv = shlex.split(command)
+        self.assertEqual(argv[:4], ["python3", "scripts/gym_admin.py", "add-photo", "gym-0001"])
+        self.assertEqual(argv[5:], ["--alt", "The MoonBoard at Gym 1", "--apply"])
+        copy = pathlib.Path(argv[4])
+        self.assertEqual(copy.read_bytes(), CLEAN)
+        self.assertEqual(copy.name, CLEAN_NAME)
+        self.assertNotIn(pathlib.Path(lib.REPO_ROOT).resolve(), copy.resolve().parents)
+        self.assertIn(str(copy), out)
+        # and that command, run as printed, adds the photo
+        out, code = self.run_cli(argv[2:], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(server), [("gym-0001", self.PATH, "The MoonBoard at Gym 1", None, 0)])
+        self.assertEqual(self.files(server), {self.PATH: CLEAN})
+
+    def test_a_dry_run_repeats_the_credit_and_the_lead_in_its_command(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1, OTHER_NAME, position=3)])
+        out, code = self.add(server, CLEAN, extra=("--alt", "It's the board", "--credit", "Photo: Gym 1", "--lead"),
+                             apply=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("credit: Photo: Gym 1", out)
+        self.assertNotIn("no credit", out)
+        self.assertIn("before its first", out)
+        command = next(line.strip() for line in out.splitlines() if line.strip().startswith("python3 "))
+        self.assertEqual(shlex.split(command)[5:],
+                         ["--alt", "It's the board", "--credit", "Photo: Gym 1", "--lead", "--apply"])
+
+    def test_a_dry_run_refuses_a_folder_inside_the_repo(self):
+        inside = tempfile.mkdtemp(dir=_SCRIPTS / "tests")
+        self.addCleanup(shutil.rmtree, inside)
+        self.copy_folder = lambda: inside
+        server = self.server(gyms=[gym(1)])
+        out, code = self.add(server, CLEAN, apply=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("inside the repository", out)
+        self.assertEqual(os.listdir(inside), [])
+
+    # -- add-photo: the write ------------------------------------------------------------
+    def test_apply_uploads_once_then_inserts_after_the_gyms_last_photo(self):
+        server = self.server(gyms=[gym(1, C)], photos=[photo_row(1, 1, OTHER_NAME, position=4),
+                                                       photo_row(2, 1, THIRD_NAME, position=-2),
+                                                       photo_row(3, 2, OTHER_NAME, position=90)])
+        out, code = self.add(server, extra=("--alt", "  The MoonBoard  ", "--credit", " Photo: Gym 1 "))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DRY RUN", out)
+        self.assertEqual(self.rows(server)[-1], ("gym-0001", self.PATH, "The MoonBoard", "Photo: Gym 1", 5))
+        self.assertEqual(self.files(server), {self.PATH: CLEAN})
+        uploads = self.storage_requests(server, "POST")
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0].get_header("Content-type"), "image/jpeg")
+        self.assertEqual(uploads[0].get_header("Cache-control"), "max-age=3600")
+        # the file first, the row second
+        self.assertEqual([("storage" if "/storage/" in url else "table") for _, url, _ in server.writes],
+                         ["storage", "table"])
+        self.assertIn("Done", out)
+
+    def test_the_first_photo_of_a_gym_gets_position_zero(self):
+        for extra in (("--alt", "A"), ("--alt", "A", "--lead")):
+            server = self.server(gyms=[gym(1)])
+            out, code = self.add(server, extra=extra)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rows(server), [("gym-0001", self.PATH, "A", None, 0)])
+
+    def test_lead_puts_the_photo_before_the_gyms_first(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1, OTHER_NAME, position=4),
+                                                    photo_row(2, 1, THIRD_NAME, position=-2)])
+        out, code = self.add(server, extra=("--alt", "A", "--lead"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(server)[-1][4], -3)
+
+    def test_apply_refuses_a_file_that_still_needs_preparing(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.add(server, DIRTY)
+        self.assertEqual(code, 1, out)
+        self.assertIn("REFUSING", out)
+        self.assertIn("it carries a comment", out)
+        self.assertIn("without --apply", out)
+        self.assertEqual(server.writes, [])
+        self.assertEqual(self.files(server), {})
+
+    def test_what_is_refused_before_anything_is_written(self):
+        server = self.server(gyms=[gym(1), gym(3, lib.CLOSED)])
+        missing = os.path.join(self.scratch(), "no-such-file.jpg")
+        clean = self.file(CLEAN)
+        cases = {
+            "an unknown gym": (["add-photo", "gym-0700", clean, "--alt", "A"], "No gym gym-0700"),
+            "a closed gym": (["add-photo", "gym-0003", clean, "--alt", "A"], "is closed"),
+            "a blank description": (["add-photo", "gym-0001", clean, "--alt", " \t"], "--alt"),
+            "a blank credit": (["add-photo", "gym-0001", clean, "--alt", "A", "--credit", " "], "--credit"),
+            "a broken file": (["add-photo", "gym-0001", self.file(BROKEN, "broken.jpg"), "--alt", "A"], "cut short"),
+            "an empty file": (["add-photo", "gym-0001", self.file(b"", "empty.jpg"), "--alt", "A"], "empty"),
+            "a missing file": (["add-photo", "gym-0001", missing, "--alt", "A"], "cannot be read"),
+            "a folder": (["add-photo", "gym-0001", self.scratch(), "--alt", "A"], "cannot be read"),
+            "not a gym id": (["add-photo", "gym-1", clean, "--alt", "A"], "gym-1"),
+        }
+        for why, (argv, word) in cases.items():
+            for apply in ([], ["--apply"]):
+                with self.subTest(why, apply=apply):
+                    out, code = self.run_cli([*argv, *apply], server)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(word, out)
+                    self.assertEqual(server.writes, [])
+                    self.assertEqual(self.rows(server), [])
+                    self.assertEqual(self.files(server), {})
+
+    def test_a_photo_the_gym_already_has_is_reported_and_nothing_is_written(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        for apply in (False, True):
+            out, code = self.add(server, apply=apply)
+            self.assertEqual(code, 0, out)
+            self.assertIn("already has this photo", out)
+            self.assertEqual(server.writes, [])
+        self.assertEqual(len(self.rows(server)), 1)
+
+    def test_a_listed_photo_whose_file_the_bucket_lost_gets_its_file_back_and_keeps_its_row(self):
+        """The restore case: the row is there and the file is not. Only the file is stored."""
+        for state in (C, lib.CLOSED):
+            with self.subTest(state):
+                listed = photo_row(1, 1, position=4, alt="As it was", credit="Kim")
+                server = self.server(gyms=[gym(1, state)], photos=[listed])
+                extra = ("--alt", "Another description", "--lead")
+                out, code = self.add(server, apply=False, extra=extra)
+                self.assertEqual(code, 0, out)
+                self.assertIn("has lost its file", out)
+                self.assertIn("1 file would be stored again", out)
+                self.assertEqual((server.writes, self.files(server)), ([], {}))
+
+                out, code = self.add(server, extra=extra)
+                self.assertEqual(code, 0, out)
+                self.assertIn("stored again", out)
+                self.assertEqual(self.files(server), {self.PATH: CLEAN})
+                self.assertEqual(self.rows(server), [("gym-0001", self.PATH, "As it was", "Kim", 4)])
+                self.assertEqual([(method, "/storage/v1/" in url) for method, url, _ in server.writes],
+                                 [("POST", True)], "the upload and no row write")
+
+                out, code = self.add(server, extra=extra)
+                self.assertIn("already has this photo", out)
+
+    def test_a_listed_photo_whose_stored_file_is_another_files_is_refused(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: OTHER})
+        for apply in (False, True):
+            out, code = self.add(server, apply=apply)
+            self.assertEqual(code, 1, out)
+            self.assertIn("does not match its name", out)
+            self.assertEqual(server.writes, [])
+        self.assertEqual(self.files(server), {self.PATH: OTHER})
+
+    def test_a_file_the_bucket_says_it_holds_and_cannot_give_back_adds_no_row(self):
+        """The upload answers "exists" and the read-back answers "no such file": the first
+        upload may still be on its way in. No row is added, and a rerun finishes it."""
+        server = self.server(gyms=[gym(1)], objects={self.PATH: CLEAN})
+        server.fail_once("GET", "/" + self.PATH, http_error(400, json.dumps(
+            {"statusCode": "404", "error": "not_found", "message": "Object not found"}).encode()))
+        out, code = self.add(server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not be read back", out)
+        self.assertEqual(self.rows(server), [])
+        out, code = self.add(server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.rows(server)), 1)
+
+    def test_the_stand_in_tables_columns_are_the_migrations(self):
+        sql = (_SCRIPTS.parent / "supabase" / "migrations" / "0021_gym_photos.sql").read_text(encoding="utf-8")
+        table = re.search(r"create table if not exists public\.gym_photos \((.+?)\n\n", sql, re.S).group(1)
+        self.assertEqual(tuple(line.split()[0] for line in table.strip().splitlines()), GYM_PHOTOS_COLUMNS)
+
+    def test_the_same_file_may_be_added_to_another_gym(self):
+        server = self.server(gyms=[gym(1), gym(2)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        out, code = self.add(server, gym_id="gym-0002")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(self.files(server)), [self.PATH, f"gym-0002/{CLEAN_NAME}"])
+        self.assertEqual(len(self.rows(server)), 2)
+
+    def test_a_run_that_stops_after_the_upload_is_finished_by_running_it_again(self):
+        server = self.server(gyms=[gym(1)])
+        server.fail_once("POST", "/rest/v1/gym_photos", http_error(400, b'{"message":"boom"}'))
+        out, code = self.add(server)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.files(server), {self.PATH: CLEAN}, "the file is stored")
+        self.assertEqual(self.rows(server), [], "and no row lists it")
+
+        out, code = self.add(server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(server), [("gym-0001", self.PATH, "The MoonBoard", None, 0)])
+        self.assertEqual(self.files(server), {self.PATH: CLEAN})
+        stored = [url for method, url, _ in server.writes if "/storage/" in url]
+        self.assertEqual(len(stored), 2, "the second run asked to store it again and was told it is there")
+        self.assertIn("already in the bucket", out)
+
+    def test_a_stored_file_that_does_not_match_its_name_stops_the_command(self):
+        server = self.server(gyms=[gym(1)], objects={self.PATH: OTHER})
+        out, code = self.add(server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not match its name", out)
+        self.assertEqual(self.rows(server), [])
+        self.assertEqual(self.files(server), {self.PATH: OTHER}, "nothing is overwritten or deleted")
+
+    def test_a_file_over_the_bucket_limit_is_refused_by_the_check_and_never_sent(self):
+        # the check runs on this computer; the bucket's own limit is only the backstop
+        server = self.server(gyms=[gym(1)])
+        with mock.patch.object(photo, "MAX_BYTES", len(CLEAN) - 1):
+            out, code = self.add(server)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(server.writes, [])
+
+    # -- remove-photo --------------------------------------------------------------------
+    def test_remove_deletes_the_row_then_the_file(self):
+        server = self.server(gyms=[gym(1, C)], photos=[photo_row(1, 1), photo_row(2, 1, OTHER_NAME, 1)],
+                             objects={self.PATH: CLEAN, f"gym-0001/{OTHER_NAME}": OTHER})
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRY RUN", out)
+        self.assertEqual(server.writes, [])
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(server), [("gym-0001", f"gym-0001/{OTHER_NAME}", "A board", None, 1)])
+        self.assertEqual(self.files(server), {f"gym-0001/{OTHER_NAME}": OTHER})
+        self.assertEqual([(method, "storage" if "/storage/" in url else "table") for method, url, _ in server.writes],
+                         [("DELETE", "table"), ("DELETE", "storage")])
+        self.assertIn("Done", out)
+
+    def test_a_remove_that_stops_after_the_row_is_finished_by_running_it_again(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        server.fail_once("DELETE", f"/storage/v1/object/{BUCKET}/{self.PATH}", http_error(400, b'{"statusCode":"500"}'))
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.rows(server), [], "the row is gone")
+        self.assertEqual(self.files(server), {self.PATH: CLEAN}, "and the file is still there")
+
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.files(server), {})
+        self.assertIn("Done", out)
+
+    def test_remove_of_a_row_whose_file_is_already_gone(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)])
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(server), [])
+        self.assertIn("Done", out)
+
+    def test_remove_of_a_name_with_neither_row_nor_file_says_there_is_nothing_to_remove(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 2)], objects={f"gym-0002/{CLEAN_NAME}": CLEAN})
+        for apply in ([], ["--apply"]):
+            out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, *apply], server)
+            self.assertEqual(code, 0, out)
+            self.assertIn("nothing to remove", out.lower())
+        self.assertEqual(len(self.rows(server)), 1, "another gym's photo of the same file is not touched")
+        self.assertEqual(len(self.files(server)), 1)
+
+    def test_remove_works_for_a_closed_gym(self):
+        server = self.server(gyms=[gym(1, lib.CLOSED)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.rows(server), self.files(server)), ([], {}))
+
+    def test_remove_of_a_file_under_a_gym_the_table_lacks(self):
+        """A file put into the bucket by hand, under a folder that is no gym: `photos --orphans`
+        shows it and this removes it."""
+        server = self.server(gyms=[gym(1)], objects={f"gym-0700/{CLEAN_NAME}": CLEAN})
+        out, code = self.run_cli(["remove-photo", "gym-0700", CLEAN_NAME, "--apply"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.files(server), {})
+
+    def test_remove_refuses_a_gym_id_of_another_shape_before_any_request(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        for gym_id in ("gym-1", "gym-0001/..", "gym-" + chr(0x661) * 4, "gym-0001\n", ".."):
+            with self.subTest(gym_id):
+                out, code = self.run_cli(["remove-photo", gym_id, CLEAN_NAME, "--apply"], server)
+                self.assertEqual(code, 1, out)
+                self.assertIn("is not a gym id", out)
+                self.assertEqual(server.requests, [])
+
+    def test_remove_refuses_a_name_of_another_shape_before_any_request(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        for name in (f"gym-0001/{CLEAN_NAME}", "board.jpg", CLEAN_NAME.upper(), CLEAN_NAME[:-4], "../" + CLEAN_NAME,
+                     CLEAN_NAME + "\n", ""):
+            with self.subTest(name):
+                out, code = self.run_cli(["remove-photo", "gym-0001", name, "--apply"], server)
+                self.assertEqual(code, 1, out)
+                self.assertIn("not a stored photo name", out)
+                self.assertEqual(server.requests, [])
+
+    # -- photos --------------------------------------------------------------------------
+    def test_photos_lists_a_gym_in_position_order_with_ties_by_id(self):
+        server = self.server(gyms=[gym(1, C), gym(2)],
+                             photos=[photo_row(7, 1, "b" * 16 + ".jpg", position=1, alt="Second by id"),
+                                     photo_row(3, 1, "a" * 16 + ".jpg", position=1, alt="First by id"),
+                                     photo_row(9, 1, "c" * 16 + ".jpg", position=-1, alt="Lead", credit="Photo: X"),
+                                     photo_row(4, 2, "d" * 16 + ".jpg", alt="Another gym")])
+        out, code = self.run_cli(["photos", "gym-0001"], server)
+        self.assertEqual(code, 0, out)
+        self.assertLess(out.index("Lead"), out.index("First by id"))
+        self.assertLess(out.index("First by id"), out.index("Second by id"))
+        self.assertNotIn("Another gym", out)
+        self.assertIn("Photo: X", out)
+        self.assertIn("c" * 16 + ".jpg", out)
+        self.assertIn(f"{BASE}/storage/v1/object/public/{BUCKET}/gym-0001/{'c' * 16}.jpg", out)
+        self.assertIn("3 photos", out)
+        self.assertEqual(server.writes, [])
+
+    def test_photos_without_a_gym_lists_every_gyms(self):
+        server = self.server(gyms=[gym(1), gym(2)],
+                             photos=[photo_row(4, 2, alt="Of gym two"), photo_row(3, 1, alt="Of gym one")])
+        out, code = self.run_cli(["photos"], server)
+        self.assertEqual(code, 0, out)
+        self.assertLess(out.index("Of gym one"), out.index("Of gym two"))
+        self.assertIn("2 photos of 2 gyms", out)
+
+    def test_photos_of_a_gym_without_any(self):
+        out, code = self.run_cli(["photos", "gym-0001"], self.server(gyms=[gym(1)]))
+        self.assertEqual(code, 0, out)
+        self.assertIn("no photos", out)
+
+    def test_orphans_lists_a_file_without_a_row_and_a_row_without_a_file(self):
+        server = self.server(gyms=[gym(1), gym(2)],
+                             photos=[photo_row(1, 1), photo_row(2, 2, OTHER_NAME)],
+                             objects={self.PATH: CLEAN, f"gym-0001/{THIRD_NAME}": THIRD, "stray.txt": b"x"})
+        out, code = self.run_cli(["photos", "--orphans"], server)
+        self.assertEqual(code, 1, "orphans found: a script can tell by the exit status")
+        self.assertIn(f"gym-0001/{THIRD_NAME}", out)
+        self.assertIn("stray.txt", out)
+        self.assertIn(f"gym-0002/{OTHER_NAME}", out)
+        self.assertNotIn(self.PATH, out)
+        self.assertIn("2 files no row lists", out)
+        self.assertIn("1 row whose file is missing", out)
+        self.assertIn("remove-photo GYM NAME --apply` deletes it", out)
+        self.assertIn("1 file of them is not named as a stored photo is", out)
+        self.assertIn("stores the file again and keeps the row", out)
+        self.assertEqual(server.writes, [])
+
+    def test_orphans_says_which_files_remove_photo_cannot_take(self):
+        """A file put in by hand under an ordinary name: `remove-photo` takes stored names
+        only, so the report sends the owner to the dashboard for it and does not name the
+        command when no file is one the command takes."""
+        strays = {"gym-0001/board.jpg": b"x", "top.jpg": b"x", f"gym-0001/deeper/{CLEAN_NAME}": b"x"}
+        server = self.server(gyms=[gym(1)], objects=strays)
+        out, code = self.run_cli(["photos", "--orphans"], server)
+        self.assertEqual(code, 1, out)
+        for path in strays:
+            self.assertIn(path, out)
+        self.assertIn("3 files of them are not named as a stored photo is", out)
+        self.assertIn("Supabase dashboard", out)
+        self.assertNotIn("deletes it", out)
+        for path in strays:
+            gym_id, _, name = path.partition("/")
+            if name and "/" not in name:
+                refused, code = self.run_cli(["remove-photo", gym_id, name, "--apply"], server)
+                self.assertEqual(code, 1, refused)
+        self.assertEqual(self.files(server), strays)
+
+    def test_orphans_takes_no_gym(self):
+        server = self.server(gyms=[gym(1)])
+        out, code = self.run_cli(["photos", "--orphans", "gym-0001"], server)
+        self.assertEqual(code, 1, out)
+        self.assertIn("leave GYM out", out)
+
+    def test_photos_marks_a_closed_gyms_photos(self):
+        server = self.server(gyms=[gym(1, lib.CLOSED), gym(2)], photos=[photo_row(1, 1), photo_row(2, 2)],
+                             objects={self.PATH: CLEAN, f"gym-0002/{CLEAN_NAME}": CLEAN})
+        out, code = self.run_cli(["photos"], server)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("closed: its page shows none"), 1)
+
+    def test_the_remove_dry_run_says_which_half_is_missing(self):
+        row_only = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)])
+        file_only = self.server(gyms=[gym(1)], objects={self.PATH: CLEAN})
+        for server, word in ((row_only, "none: the bucket holds no such file"),
+                             (file_only, "none: no row lists this file")):
+            out, code = self.run_cli(["remove-photo", "gym-0001", CLEAN_NAME], server)
+            self.assertEqual(code, 0, out)
+            self.assertIn(word, out)
+            self.assertEqual(server.writes, [])
+
+    def test_orphans_reports_none_when_both_sides_agree(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1)], objects={self.PATH: CLEAN})
+        out, code = self.run_cli(["photos", "--orphans"], server)
+        self.assertEqual(code, 0, out)
+        self.assertIn("No orphans", out)
+
+    def test_a_listed_text_cannot_move_the_cursor(self):
+        server = self.server(gyms=[gym(1)], photos=[photo_row(1, 1, alt="A\x1b[2Jboard" + RLO, credit="B\nC")])
+        out, code = self.run_cli(["photos", "gym-0001"], server)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn(RLO, out)
+        self.assertNotIn("B\nC", out)
+
+
 class CommandListTests(unittest.TestCase):
     """The runbook in docs/gym-directory.md and the tool list the same commands."""
 
@@ -1531,7 +2058,8 @@ class CommandListTests(unittest.TestCase):
         text = mod.build_parser().format_help()
         self.assertIn("retired: use add-board and remove-board", text)
         self.assertEqual(self.commands(), {"flags", "reports", "add-gym", "add-board", "remove-board", "promote",
-                                           "undo", "set", "close", "reopen", "resolve", "pause", "resume"})
+                                           "undo", "set", "close", "reopen", "resolve", "pause", "resume",
+                                           "add-photo", "remove-photo", "photos"})
 
     def test_the_file_header_names_every_command(self):
         for name in self.commands():

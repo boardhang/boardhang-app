@@ -295,6 +295,37 @@ super grover, Tension #2, Tiger Style, Timeless Witness, vase of glass, Vegetati
 vibe set, Way to sweaty, Wisdom Teeth and Zwischenzug (hand ids). Flag, grade, repeats and stars
 pinned on all thirty-six (counts from the official app).
 
+Entered this way on 2026-12-21, at 40°, each checked against the official app's whole benchmark
+list. MoonBoard 2016 (571, which the snapshot now matches): OH! Titis (existing row, unflagged, 6B+
+→ 6C). Tess and jloop each had a second flagged row with the same holds, name and setter, which the
+app does not have: the second rows are retired (see Gotchas). Blackfish listed its start hold J5
+twice where the app lists it once: the row's holds were corrected by hand, so a later refresh that
+reports *holds differ* on Blackfish is the feed still listing the hold twice. MoonBoard Masters 2017
+(364, which the snapshot now matches): Back Muscle Orgazm, Good big moves, Hybris, Missing bits and
+Space slam (existing rows, unflagged); Taboo down (hand id). MoonBoard Masters 2019 (440, which the
+snapshot now matches): ABOVE THE FOG, Crunch Deflection, DELICATE CAMPUS, Dream Rider, fallen skies,
+Featherlite, IMMORTAL, Infestation, Last journey, New things get old, PAS DE DEUX, Power to the
+pinch, SKIMASK ON MY FACE, SKULL STEP and SOULS (existing rows, unflagged; Featherlite 7C → 7B+, PAS
+DE DEUX 7C+ → 7C, SKULL STEP 7A → 6C+); Apocalypse, wow!, community matters, shoulder shredder,
+smart soul, Vampire Dates, Vengafest Q4 and Y AGAIN (hand ids). Flag, grade, repeats and stars
+pinned on all twenty-nine and on Blackfish, Tess and jloop (counts from the official app).
+
+Entered this way on 2026-12-21, MoonBoard Masters 2017 at 25°: Curious Yellow 1.0 (existing row,
+unflagged; the official app lists it as a benchmark at 25°). Flag, grade, repeats and stars pinned
+(counts from the official app).
+
+Entered this way on 2026-12-21, at 25°, each checked against the official app's whole benchmark
+list and against the totals on the app's own screen. MoonBoard 2016 (57, where the snapshot had
+none flagged): 52 existing rows flagged, 24 of them taking the app's grade; ANIBAL EL CLEKAS IV,
+Eric’s Humblepie, Razooor, Revolution Deivis and Rock tumbler (hand ids). MoonBoard Masters 2017
+(213): AL FIN CUAL, Don’t know a name/grade, ROCKY TOP, SHIBA INU, Shoulder Man 25° Hard, Since 1885, Wood Be Nice RH, Zaz, onetowone (existing rows, unflagged). MoonBoard Masters 2019 (132): BRAIN FUDGE, Bruno der Bär, CANADIAN BACON 25°, Moon landings, SAINT PATOCH, SPANNER, Smells like team spirit, WOODIE, explore (existing rows,
+unflagged); BIG SALE (hand id), which the app has at 25° as its own benchmark on the holds our
+"Big sale 25°" also uses, so the slab now has both, as the app does. MoonBoard 2024 (44): And The Crowd Goes Wild… and ¿
+(existing rows, unflagged). Two of the flagged rows keep a setter the app has since replaced with
+its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, repeats and stars
+pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
+ten slabs match the official app.
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
@@ -434,12 +465,79 @@ the confirm dialog.
 - **The benchmark banner trigger (0018) fires on rising edges only:** an inserted benchmark, or a
   row whose `is_benchmark` goes false→true. The import's predicted event count is the operator's
   check before an apply; there is no drain, so a spurious event is retracted by hand.
-- **The three legacy tombstones stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing
-  is 5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
-  "Everything is 6b+"), so un-deleting them would show duplicates. They are absent from the
-  snapshots and listed as `retired_ids` in `overrides.json`; the merge quarantines an incoming uuid
-  equal to a retired id, and the import's orphan check ignores tombstoned rows. Re-pointing user data
-  from KRUSE to Kruse is a separate job.
+- **A row can carry a namesake's name and setter.** Fifty-one rows of 2024 @ 40° were each one
+  problem on its own holds, with the grade and counts of those holds, under the name and setter of
+  a *different* problem: one whose name is the same letters and digits once case and punctuation
+  are dropped (`B.I.G` by Eevert sat on the holds of `Big` by dojustinn; the official app has both,
+  on different holds). Forty-nine had the wrong name and setter, two only the wrong setter (EASY
+  PEASY LEMON SQUEEZY and TREIBHOLZ, where the two problems share their exact name). On 2026-12-21
+  each row kept its id and holds and took the official app's name, setter, repeats and stars for
+  those holds, and its name and setter are pinned so the feed cannot put the namesake's back. No
+  other slab showed the pattern. The sign to look for: the official app has a row's holds only
+  under another name, and has the row's name on other holds. A relative of it, fixed the same day:
+  MONSTER FAMILY on Masters 2017 @ 25° was credited to Adamrv10, whose 40° benchmark of that name
+  is 6A+ with 2 repeats at 25°, but carried the grade (6C+) and count of a second problem with the
+  same name and holds by climbnewcastle. The row's setter is now climbnewcastle, pinned.
+- **Eleven rows carry a name the official app changed.** On 2026-12-21 each took the app's current
+  name, repeats and stars, with the name pinned: same holds, same setter, one problem on the holds
+  in the app, and no problem anywhere in the app under the old name. 2016 @ 40°: pockets (was
+  "pocket pussy jr.") and S** ON THE BEACH; 2024 @ 40°: Drink & drive and Wahre Jungs (was "WARME
+  JUNGS"); Masters 2017 @ 40°: #390 good morning, #416 endurance and #476 little fingers (each lost
+  a "(V…)" suffix); Masters 2017 @ 25°: Curious Yellow 1.0 (one space, not two); Masters 2019 @
+  40°: EASY ACG35 and PURE ACG35 (were ACG32); Masters 2019 @ 25°: STARK (was "Stark by
+  Jessica_climbs").
+- **Every benchmark carries the official app's user grade, as of 2026-12-21.** The feed carries
+  the setter's grade, so the benchmarks that came from the feed showed that while the hand-entered
+  ones showed the user grade. One pass gave the 112 feed-sourced benchmarks whose two grades
+  differ in the app its user grade (80 one step down, 30 one step up, 2 two steps down) and pinned
+  `grade` on each: 2024 @ 40° 37, Mini 2025 @ 40° 31, 2016 @ 40° 13, Mini 2020 @ 40° 12, 2024 @
+  25° 7, Masters 2019 @ 25° 6, Masters 2019 @ 40° 5, Masters 2017 @ 40° 1. Three of them had
+  drifted rather than differed in kind: on BOLDER and SHANTARAM (2024 @ 40°) and Duque de Ahumada
+  (2024 @ 25°, pinned 6C+ in November) the app's two grades agree and ours was neither. Rows that
+  are not benchmarks keep the setter's grade, which the snapshots match on all but eleven rows
+  corrected and pinned the same day. On nine the app's two grades agree and ours was another:
+  Sorry Sam 25° and DARK MATTER 25° (Masters 2019 @ 25°), Hammer and Naylor and foot less (Masters
+  2019 @ 40°), plaktipus, SILVER MEDAL and OBIEKTO NO 2 (2024 @ 40°), and KoeMauZach by Goldi02
+  and Better Pig by Crystal (Masters 2017 @ 40°), which each carried the grade of a same-named
+  problem by another setter on the same holds. On two the app's setter grade looks like a slip and
+  the row took the user grade: incredible movemenT (2016 @ 40°, 8A+) and AIN'T FREE, WE LOOSE
+  (Masters 2017 @ 25°, 7C+).
+- **The official app lists a problem at both angles of its board.** Each problem has the angle it
+  was set at and a second entry at the board's other angle, with its own repeats, grade and
+  benchmark flag; the app's list at one angle shows it labelled with the angle it was set at.
+  About 1,530 snapshot rows are such second entries (71 of them benchmarks at that angle), so a
+  row at 40° for a problem set at 25° is not a mix-up of angles. plaktipus (2024 @ 40°, set at
+  25°, one repeat at 40°) is kept on those grounds.
+- **Repeats and stars are the official app's, as of 2026-12-21.** One pass set both fields on every
+  row from the official app: each row took the numbers of the app's problem with the same holds
+  and name (same setter first), at the row's own angle only, since a problem set at 40° and 25°
+  has a separate count for each. 27,641 rows changed; where it differed, the feed's count was
+  mostly an older one, and on some rows another angle's. The pass added no pins, so the feed still
+  owns both fields: a merge puts the feed's counts back on every row it returns that has no pin.
+  After a refresh, run the pass again before deploying. One row had no problem in the app to take
+  numbers from and kept its own: Blade Runner (2016 @ 40°), which the app has without our A6 start
+  hold. Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
+- **Seventy-six rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
+  5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
+  "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
+  jloop of 2016 @ 40°, retired on 2026-12-21: each had the holds, name and setter of the live row,
+  the official app has one of each, and no ascent, list or session row pointed at either. Thirteen
+  more second rows of 2016 @ 40° were retired the same day on the same grounds, each a copy of a
+  live row with the same holds and name and an older, lower repeat count, where the official app
+  has one problem: 12 Monkeys, Back Three-some: 3ea hand, brd rpts, Do what feels good, gay alberto
+  (the copy credited to simone antuzzi), hahaaa, Nut, P.E.Training, Salad Days, Shoulder Monkey,
+  Wander, When Nietzsche Wept and Yellow Snake. Fifty-eight more were retired the same day because
+  the official app no longer has them and no ascent, list, queue, session or beta video row
+  pointed at any: 2016 @ 40° (22, among them SUNNY SIDE and Dead Line, whose setter has no problem
+  left in the app), Masters 2017 @ 40° (26), Masters 2017 @ 25° (3), Masters 2019 @ 40° (6) and
+  2024 @ 40° (1). For 48 the app has nothing on the holds; for 10 it has only another setter's
+  problem under another name. None was a benchmark. All seventy-six
+  are absent from the snapshots and listed as `retired_ids` in `overrides.json`; the merge
+  quarantines an incoming uuid equal to a retired id, and the import's orphan check ignores
+  tombstoned rows. Retiring a row is by hand, since nothing in the pipeline writes a tombstone:
+  check that no user data points at the id, take the row out of the snapshot, add the id to
+  `retired_ids`, back up, and set `deleted = true` on that one prod row. Re-pointing user data from
+  KRUSE to Kruse is a separate job.
 - **boardsesh uuids change when a problem is renamed or re-attributed** — they're derived from the
   name *and* the setter (a trailing space added to a setter re-keyed `'FM 1'` with its name
   untouched). **Hold geometry is the only reliable key**, and identical holds alone aren't proof (a
