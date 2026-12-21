@@ -1,7 +1,7 @@
 // Sheet for logging a new ascent or editing an existing one — the web mirror of iOS
-// `LogAscentSheet`. Opened from the logbook (edit) and from problem detail (new send /
-// new attempt). Sends get a random id; unsent same-day attempts get the deterministic
-// attempt id so they merge with any existing attempt row (iOS or web).
+// `LogAscentSheet`. Opened from the logbook (edit) and from problem detail (new send).
+// A new row takes a random id. The day's unsent tries are not saved here: the inline
+// stepper's flush owns that row (`addAttemptTries`).
 //
 // A send ABSORBS the day's unsent attempt row (target.absorb): the caller folds its
 // tries into the seeded count and the sheet soft-deletes the row after saving, so a
@@ -26,7 +26,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { attemptId } from './attemptId'
 import {
   absorbAttemptRow,
   createAscent,
@@ -174,11 +173,8 @@ export function LogAscentSheet({ open, onOpenChange, target, onSaved }: LogAscen
         // A send re-dated off today doesn't own the day's earlier tries — they stay on
         // today (kept in the caller's pending stepper), so the send carries only its own.
         const sendTries = sent && !sendOnToday ? Math.max(1, tries - earlierTriesToday) : tries
-        const id = sent
-          ? crypto.randomUUID()
-          : await attemptId(ascentIdentity(target), new Date(dateIso))
         await createAscent({
-          id,
+          id: crypto.randomUUID(),
           date: dateIso,
           sourceCatalogId: target.sourceCatalogId,
           userProblemId: target.userProblemId ?? null,

@@ -51,11 +51,12 @@ push-on-write + pull-on-foreground — no background daemon, no realtime.
    server, not last human action; for a personal dataset where the same row is virtually
    never edited on two devices at once, that anomaly is acceptable and vastly simpler than
    CRDTs or vector clocks.
-2. **Deterministic ids for mergeable aggregate rows.** A same-day "attempt counter" row is a
-   mutable aggregate, not an immutable event — two devices would each create one. Deriving its
-   primary key deterministically (UUIDv5 over a natural key) makes both devices name the row
-   identically, so it structurally converges to one row with no post-hoc reconciliation.
-   Immutable events (individual sends) keep random UUIDs.
+2. **A mergeable aggregate row is found by its natural key, not named by it.** A same-day
+   "attempt counter" row is a mutable aggregate, not an immutable event — two devices would
+   each create one. A partial unique index on the natural key (person, problem, UTC day) lets
+   one live row exist; the client looks the row up by that key, adds to it when found, and
+   inserts under a random id otherwise. Do not derive the primary key from the natural key
+   (Trap 2). Immutable events (individual sends) keep random UUIDs too.
 3. **Sign-in collision → binary "which side wins" modal, no merge.** Fires only when both the
    device and the cloud already hold data; otherwise seed silently. Trades the ability to union
    two partial histories for a hard guarantee of no duplicates — the right trade when the merge
@@ -76,8 +77,8 @@ for that testing explicitly; "it builds and launches" is not evidence a sync eng
 
 Any offline-first sync between a local object store and a PostgREST/Supabase backend,
 especially with multi-device convergence and mergeable counter-like rows. The specific
-gotchas apply to **any Swift code decoding Postgres timestamps** and **any deterministic-key
-scheme layered over a partial unique index**.
+gotchas apply to **any Swift code decoding Postgres timestamps** and **any row id derived from
+a natural key**.
 
 ## Examples — the traps (each is the reusable payload)
 
@@ -101,20 +102,41 @@ return f.date(from: serverString)   // nil for "2026-07-03T10:20:30.123456+00:00
 
 Test with a real 6-digit `+00:00` PostgREST value, not a hand-written 3-digit one.
 
-### Trap 2: folding user-id into a natural-key-derived deterministic id wedges the upsert batch
+### Trap 2: an id derived from a natural key collides on a shared primary key
 
-The deterministic attempt id (Trap-2 sibling of decision #2) originally folded the user-id
-into the hash, with a `"local"` sentinel when signed out. So the *same* problem/day produced a
-**different** id across the signed-out→signed-in boundary — two ids competing for one slot in
-the server's partial unique index `(user_id, problem, utc_day) WHERE sent = false`. The upsert
-conflict target is the primary key, which doesn't cover that constraint, so the whole INSERT
-aborted with `23505`, the error was swallowed, rows stayed dirty, and **all ascent sync got
-permanently stuck**.
+A same-day attempt row is a mergeable counter, so it is tempting to derive its primary key from
+its natural key (a UUIDv5 over problem and UTC day) and upsert on it: every device names the
+row identically and it converges with no reconciliation. The scheme fails with the person in
+the id and without:
 
-Fix: make the deterministic key **user-independent** — the row is already user-scoped by the
-`user_id` column, RLS, and the index, so the id only needs to be stable per (problem, day).
-General rule: **a client-computed key must agree with the server's uniqueness constraint on
-every field, or an upsert on a different key silently dead-letters the batch.**
+- **Without the person in the id**, two people who try the same problem the same day compute
+  the same id. `ascents.id` is one primary key across everyone, and row security hides the
+  first person's row from the second. The second person's read by id finds nothing, and their
+  upsert on `id` becomes an update of a row they do not own, which the owner-only policy
+  refuses (`42501`). Their tries are lost. A tombstone holding the id blocks the same way.
+- **With the person in the id**, the same problem and day gets a different id across the
+  signed-out→signed-in boundary (a `"local"` sentinel stands in for the person). Two ids then
+  compete for one slot in the partial unique index `(user_id, problem, utc_day) WHERE sent =
+  false`. The upsert's conflict target is the primary key, which does not cover that index, so
+  the whole INSERT aborts with `23505`; with the error swallowed, rows stay dirty and all sync
+  is stuck. The id is also guessable: anyone who knows an account id can compute the id of that
+  person's row for a problem and day, try to insert under it, and learn from the refusal that
+  the person logged tries there.
+- **Either way, an upsert on the id writes over whatever holds it.** A tries row the person
+  edited into a send is turned back into an attempt, with its stars and comment blanked.
+
+Fix: **find the row by its natural key and let the id be random.** Read the person's live
+unsent row by person, problem and UTC day, mirroring the unique index field for field. Update
+`tries` and `date` on it when found, and only while it is still live and unsent; insert under a
+random id otherwise. When the insert is refused with `23505` (another tab or device created the
+row first), look once more and add to the row that won. The unique index is what keeps it to
+one row; the id carries no meaning. The web does this in `addAttemptTries`
+(`web/src/logbook/ascents.ts`), and `supabase/migrations/tests/0002_logbook_sync_rls.sql` acts
+as two people to pin the policies and the index it rests on. The iOS app is on hold and still
+computes the id (`AscentSyncID.swift`); it must adopt the lookup before anyone signs in on it.
+
+General rule: **a primary key shared by every user must not be derived from data two users can
+have in common. Put the natural key in a unique index and find the row through it.**
 
 ### Trap 3 (design risk, not a bug): cross-account cache leak on implicit sign-out
 
@@ -129,8 +151,9 @@ the wrong user's data.
 
 - Decode DB timestamps with a parser tolerant of 0–6 fractional digits; unit-test with a real
   server value.
-- Any client-computed deterministic/natural key must match the server's unique constraint on
-  **every** field; test the signed-out→signed-in and two-device paths, not just one device.
+- Do not derive a primary key from a natural key. Enforce the natural key with a unique index
+  and find the row through it; test the signed-out→signed-in and two-device paths, and act as
+  **two accounts** against the real policies, not just one.
 - Bind cache-clear to the auth-state *transition*, not a UI button; tag cached data with its
   owner so it can never be attributed to a different account.
 - Adding a non-optional stored property (e.g. `Problem.id: UUID`) to an existing SwiftData

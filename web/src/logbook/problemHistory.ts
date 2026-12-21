@@ -20,9 +20,9 @@ export function ascentIdentity(a: {
 export interface ProblemLogContext {
   /** Today's unsent attempt row — LOCAL calendar day, the user's "today", matching the
    *  logbook's grouping, the confirm gate, and iOS's same-calendar-day merge. (The
-   *  deterministic attempt id buckets by UTC day, but the absorb deletes by row id, so
-   *  the merge bucket doesn't constrain this lookup — matching by UTC day instead
-   *  would let a post-midnight send absorb a row the logbook shows under yesterday.) */
+   *  tries row is bucketed by UTC day, but the absorb deletes by row id, so the merge
+   *  bucket doesn't constrain this lookup — matching by UTC day instead would let a
+   *  post-midnight send absorb a row the logbook shows under yesterday.) */
   todayAttempt: Ascent | null
   /** The most recent send already logged today (LOCAL day), or null. A second
    *  same-day send asks first. */

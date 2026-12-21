@@ -84,6 +84,12 @@ begin
   if to_regclass('public.problem_beta_videos') is not null then
     execute 'grant select, insert, update, delete on public.problem_beta_videos to anon, authenticated';
   end if;
+  -- 0002 case: the two-person assertions read and write ascents and user_problems as
+  -- `authenticated`, as real Supabase lets them. Row security, not a missing grant, is then
+  -- what refuses a write to another person's row.
+  if to_regclass('public.ascents') is not null then
+    execute 'grant select, insert, update, delete on public.ascents, public.user_problems to authenticated';
+  end if;
   -- 0012 chain (0002 → 0007): the receive-auth assertions query realtime.messages as
   -- `authenticated`, and is_session_member reads session_members. RLS still gates rows.
   if to_regclass('public.session_members') is not null then
@@ -143,6 +149,17 @@ run_case "$HERE/0010_problem_beta_videos_rls.sql" "$HERE/../0010_problem_beta_vi
 # 0010 → 0011 chain.
 run_case "$HERE/0011_beta_user_submissions_rls.sql" \
   "$HERE/../0010_problem_beta_videos.sql" "$HERE/../0011_beta_user_submissions.sql"
+
+# 0002: the logbook's `ascents` rules, as two people — owner-only policies, the clash when two
+# people write under one id (issue #231), and the one-live-unsent-row-per-problem-and-UTC-day
+# index. The file has no migration of its own: it covers 0002, which had no test. It runs on the
+# 0012 chain below, so the one trigger a later migration puts on ascents (0012's
+# ascents_emit_activity) is live for every write the assertions make.
+run_case "$HERE/0002_logbook_sync_rls.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql"
 
 # 0012: session realtime — the ascents→broadcast fan-out trigger + private-channel receive
 # authorization. Needs ascents (0002) + sessions/session_members/is_session_member (0007), and

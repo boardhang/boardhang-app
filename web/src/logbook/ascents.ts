@@ -7,14 +7,16 @@
 // newest first. Board filtering is applied by the screen, mirroring iOS.
 // Writes: optimistic local update + a Supabase upsert/update; on failure we roll the
 // optimistic change back and surface the error. Deletes are soft (deleted = true).
+// The day's tries row is the exception (`addAttemptTries`): it is found by person,
+// problem and UTC day, then updated or inserted, and the store changes once, from the
+// row the server returned.
 //
 // Reactive via useSyncExternalStore, same shape as boardStore / recentsStore.
 
 import { useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase/client'
 import { useAuth } from '../auth/AuthProvider'
-import { attemptId } from './attemptId'
-import { ascentIdentity } from './problemHistory'
+import { utcDay } from './sessions'
 
 export interface Ascent {
   id: string
@@ -32,8 +34,7 @@ export interface Ascent {
   boardLayoutId: number
 }
 
-/** Fields needed to create a new ascent. `id` is supplied by the caller — a random
- *  UUID for a send, or the deterministic attempt id for an unsent same-day attempt. */
+/** Fields needed to create a new ascent. `id` is supplied by the caller: a random UUID. */
 export interface NewAscent {
   id: string
   date: string
@@ -188,9 +189,7 @@ export async function settleAscents(capMs = 5000): Promise<void> {
 }
 
 /**
- * Create (or upsert) an ascent. Sends use a random id (upsert is a plain insert);
- * unsent attempts pass the deterministic attempt id so re-logging the same problem/day
- * merges onto one row (last-write-wins), matching the server's partial unique index.
+ * Create an ascent under the caller's random id (the upsert is a plain insert).
  * Optimistic: the row appears immediately and is reconciled with the server copy.
  */
 export async function createAscent(input: NewAscent): Promise<void> {
@@ -253,11 +252,87 @@ export async function createAscent(input: NewAscent): Promise<void> {
   })
 }
 
+/** The problem a day's tries row belongs to, as the unique index
+ *  `ascents_unsent_attempt_key` keys it: the catalog id when the row has one, otherwise
+ *  the user-problem id. */
+type AttemptProblem = { catalogId: string } | { catalogId: null; userProblemId: string }
+
+/** Whether a store row is the unsent row of `problem` on UTC day `day` (yyyy-MM-dd).
+ *  The store holds live rows only. */
+function isAttemptRowFor(a: Ascent, problem: AttemptProblem, day: string): boolean {
+  if (a.sent || utcDay(new Date(a.date)) !== day) return false
+  return problem.catalogId !== null
+    ? a.sourceCatalogId === problem.catalogId
+    : a.sourceCatalogId === null && a.userProblemId === problem.userProblemId
+}
+
 /**
- * Add unsent tries to today's attempt row for a problem — the deferred flush of the
- * inline "Log try" stepper. Mirrors iOS `flushPending` + `revive`: same-day attempts
- * converge on one row via the deterministic attempt id, and the tries ACCUMULATE
- * (existing + added) rather than overwrite, so multiple sessions the same day sum up.
+ * Read the person's live unsent row for `problem` on UTC day `day`. The filters mirror
+ * `ascents_unsent_attempt_key` field for field, so at most one row matches, whatever
+ * id it was saved under. `failed` is set when the read did not answer.
+ */
+async function findAttemptRow(
+  client: NonNullable<typeof supabase>,
+  userId: string,
+  problem: AttemptProblem,
+  day: string,
+): Promise<{ row: AscentRow | null; failed: boolean }> {
+  const dayStart = `${day}T00:00:00.000Z`
+  const nextDayStart = new Date(Date.parse(dayStart) + 24 * 60 * 60 * 1000).toISOString()
+  const query = client
+    .from('ascents')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('sent', false)
+    .eq('deleted', false)
+    .gte('date', dayStart)
+    .lt('date', nextDayStart)
+  const { data, error } = await (
+    problem.catalogId !== null
+      ? query.eq('source_catalog_id', problem.catalogId)
+      : query.eq('user_problem_id', problem.userProblemId).is('source_catalog_id', null)
+  ).maybeSingle()
+  if (error) return { row: null, failed: true }
+  return { row: (data as AscentRow | null) ?? null, failed: false }
+}
+
+/**
+ * Set `tries` and `date` on a row, and nothing else, while it is still live and unsent.
+ * Returns the changed row, or null when no row changed (it was sent or tombstoned in
+ * the meantime, or is not there).
+ */
+async function setAttemptTries(
+  client: NonNullable<typeof supabase>,
+  id: string,
+  tries: number,
+  date: string,
+): Promise<AscentRow | null> {
+  const { data, error } = await client
+    .from('ascents')
+    .update({ tries, date })
+    .eq('id', id)
+    .eq('sent', false)
+    .eq('deleted', false)
+    .select()
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as AscentRow[])[0] ?? null
+}
+
+/**
+ * Add unsent tries to the day's tries row for a problem — the deferred flush of the
+ * inline "Log try" stepper. The tries ACCUMULATE (existing + added), so several
+ * sessions the same day sum up on one row.
+ *
+ * The row is found by person, problem and UTC day, never by its id: `ascents.id` is one
+ * primary key across everyone, so an id computed from problem and day clashes between
+ * two people on the same board. A found row gets `tries` and `date` updated; a miss
+ * inserts a row under a random id. Nothing is upserted, so a send or a tombstone that
+ * holds an older id is never written over.
+ *
+ * The unique index allows one live unsent row per person, problem and UTC day. An
+ * insert that loses to another tab or device is refused (23505), and one more round
+ * adds to the row that won. The store changes once, from the row the server returned;
+ * a failed save leaves it as it was.
  */
 export async function addAttemptTries(input: {
   sourceCatalogId: string | null
@@ -265,50 +340,94 @@ export async function addAttemptTries(input: {
   problemName: string
   problemGrade: string
   boardLayoutId: number
-  /** ISO timestamp; the UTC calendar day buckets the attempt id. */
+  /** ISO timestamp; its UTC calendar day is the day the tries belong to. */
   date: string
   addTries: number
 }): Promise<void> {
   if (input.addTries <= 0) return
-  const id = await attemptId(ascentIdentity(input), new Date(input.date))
+  const userId = await currentUserId()
+  if (!supabase || !userId) throw new Error('You need to be signed in to log an ascent.')
+  const client = supabase
 
-  // Accumulate onto any existing attempt row for today (iOS revive semantics). The
-  // SERVER copy is authoritative when reachable: the local store can hold a stale
-  // pre-absorb row from another tab or device, and trusting it would resurrect tries
-  // a send already folded in (double-counting the day). Fall back to the local copy
-  // only when the read fails or Supabase isn't configured.
-  let existingTries = 0
-  let serverAnswered = false
-  if (supabase) {
-    const { data, error } = await supabase
+  let problem: AttemptProblem
+  if (input.sourceCatalogId !== null) problem = { catalogId: input.sourceCatalogId }
+  else if (input.userProblemId) problem = { catalogId: null, userProblemId: input.userProblemId }
+  else throw new Error('Tries need a problem to be logged on.')
+  const day = utcDay(new Date(input.date))
+
+  const insert = () =>
+    client
       .from('ascents')
-      .select('tries, deleted')
-      .eq('id', id)
-      .maybeSingle()
-    if (!error) {
-      serverAnswered = true
-      const row = data as { tries: number; deleted: boolean } | null
-      if (row && !row.deleted) existingTries = row.tries
+      .insert({
+        id: crypto.randomUUID(),
+        user_id: userId,
+        date: input.date,
+        source_catalog_id: input.sourceCatalogId,
+        user_problem_id: input.userProblemId ?? null,
+        problem_name: input.problemName,
+        problem_grade: input.problemGrade,
+        // An attempt has no meaningful voted grade: keep it equal to the problem grade.
+        voted_grade: input.problemGrade,
+        tries: input.addTries,
+        stars: 0,
+        comment: '',
+        sent: false,
+        board_layout_id: input.boardLayoutId,
+        deleted: false,
+      })
+      .select()
+      .single()
+
+  // The SERVER copy is authoritative when it answers: the store can hold a stale
+  // pre-absorb row from another tab or device, and trusting it would resurrect tries a
+  // send already folded in (double-counting the day). When the read fails, the store's
+  // row for the key stands in. The store is newest first, so should it hold several,
+  // the first match is the newest.
+  const lookup = await findAttemptRow(client, userId, problem, day)
+  const found: { id: string; tries: number } | null = lookup.failed
+    ? (state.ascents.find((a) => isAttemptRowFor(a, problem, day)) ?? null)
+    : lookup.row
+
+  // An update that changes no row (the row was sent or tombstoned since) goes on as a miss.
+  let saved = found
+    ? await setAttemptTries(client, found.id, found.tries + input.addTries, input.date)
+    : null
+  if (!saved) {
+    const first = await insert()
+    if (!first.error) {
+      saved = first.data as AscentRow
+    } else if ((first.error as { code?: string }).code !== '23505') {
+      throw new Error(first.error.message)
+    } else {
+      // A live row for the key appeared after the lookup (another tab or device won).
+      // One more round: add to that row. Whatever goes wrong now fails the save.
+      const lost = 'Could not save your tries. Try again.'
+      const again = await findAttemptRow(client, userId, problem, day)
+      if (again.failed) throw new Error(lost)
+      if (again.row) {
+        saved = await setAttemptTries(
+          client,
+          again.row.id,
+          again.row.tries + input.addTries,
+          input.date,
+        )
+        if (!saved) throw new Error(lost)
+      } else {
+        const second = await insert()
+        if (second.error) throw new Error(second.error.message)
+        saved = second.data as AscentRow
+      }
     }
   }
-  if (!serverAnswered) {
-    const local = state.ascents.find((a) => a.id === id)
-    if (local) existingTries = local.tries
-  }
 
-  await createAscent({
-    id,
-    date: input.date,
-    sourceCatalogId: input.sourceCatalogId,
-    userProblemId: input.userProblemId ?? null,
-    problemName: input.problemName,
-    problemGrade: input.problemGrade,
-    votedGrade: input.problemGrade,
-    tries: existingTries + input.addTries,
-    stars: 0,
-    comment: '',
-    sent: false,
-    boardLayoutId: input.boardLayoutId,
+  // One store change, from the server's row: it replaces every unsent store row for the
+  // key (a stale row can sit under another id) and any store row under its own id.
+  const row = fromRow(saved)
+  setState({
+    ascents: sortNewestFirst([
+      row,
+      ...state.ascents.filter((a) => a.id !== row.id && !isAttemptRowFor(a, problem, day)),
+    ]),
   })
 }
 
