@@ -351,6 +351,12 @@ comment on view public.logbook_import_most_waited is
 --           where public.catalog_hold_key(holds) is null;
 --   3. In the app, signed in: log a climb by hand, change it and delete it. Each must go
 --      through as it did before.
+--   4. Before the import is switched on for the first time, check that no climb carries the
+--      mark yet. Between the two files a signed-in person could set it on their own climbs,
+--      and the pin leaves a mark that is already there alone. This should answer 0:
+--          select count(*) from public.ascents where imported;
+--      If it does not, nothing has been imported yet, so every mark is one a person set:
+--          update public.ascents set imported = false where imported;
 --
 -- BACK-OUT. If a logbook write misbehaves after this file is applied, run the two statements
 -- between the rules below in the SQL Editor, without the "-- " that starts each line. The
@@ -358,7 +364,7 @@ comment on view public.logbook_import_most_waited is
 -- made it.
 -- What that gives up: a signed-in person can again set the mark on their own climbs through
 -- the API, as between the two files, and the quiet flag quiets nothing. So keep the import
--- switched off meanwhile (0021: update public.logbook_import_config set enabled = false;),
+-- switched off meanwhile (0021: update public.logbook_import_config set enabled = false where id;),
 -- and apply this file again to put both back.
 -- The fingerprint, its index and the view take no part in a logbook write, and stay. If it is
 -- a write to the CATALOG that misbehaves, drop the index instead, and apply this file again

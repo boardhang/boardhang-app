@@ -13,7 +13,9 @@
 --        that was in use (the switch on, a waiting request with its sealed login, a finished
 --        import, a waiting climb, climbs in the logbook). The two triggers and the policy for
 --        listening are there once each, the second application posted nothing and nudged
---        nobody, and the sweep is scheduled once, every 5 minutes.
+--        nobody, and the sweep is scheduled once, every 5 minutes. (That the first application
+--        added the column on ascents LAST is checked between the two, in the between-runs
+--        file.)
 --   (S)  Table shape, defaults, checks and foreign keys are the fixed contract. Every table
 --        goes when its account goes; the service's account is a plain id.
 --   (P)  Privileges. anon reads and writes nothing. A signed-in person reads their own request
@@ -22,7 +24,8 @@
 --        signed-in caller executes the four functions for a person and the seven for the
 --        import service, and none of the private helpers. Row level security is a second
 --        layer, the helpers have no rights of their own, and the seven refuse a caller with no
---        user id by themselves.
+--        user id by themselves. No function of the file has a DELETE or an UPDATE without a
+--        WHERE clause, which a hosted project refuses on the connections the API uses (P7).
 --   (N)  The named safety properties:
 --          (N1) no API role can read a sealed login;
 --          (N2) no account can read or change another's request, invite or climbs through any
@@ -37,20 +40,26 @@
 --        a waiting request, a running request that went silent. Never waiting on another caller.
 --   (V)  The import service's seven functions: only the account the config row names may call
 --        them (V0); the peek (V1); the pickup, what it hands over and when it hands over
---        nothing (V2 to V2f); the stage and the sign of life (V3); a failure and what it does
---        to the line (V4); stopping and opening the line (V5); the emergency stop (V6).
+--        nothing (V2 to V2f), and what follows when a running request goes with its account
+--        (V2g); the stage and the sign of life (V3); a failure and what it does to the line
+--        (V4); stopping and opening the line (V5); the emergency stop (V6).
 --   (W)  The sweep: the tidy and the stamp, together or not at all.
 --   (O)  The overview: the whole answer, the seen mark, counts that are the caller's own.
 --   (G)  The owner ping: a stale sweep once per stale spell (G1, G2); a new request, a failure
 --        on our side, an expiry, a silent request and a stop by the import service, one post
---        each (G3 to G6); fixed sentences with no id and no name; nothing for a rejected login
---        or a cancel; and a post that fails undoes nothing (G7, G8).
+--        each (G3 to G6); the mark that tells a silent request from a reported failure names
+--        its transaction, so nothing left in the setting is taken for it (G5b); fixed
+--        sentences with no id and no name; nothing for a rejected login or a cancel; and a
+--        post that fails undoes nothing (G7, G8).
 --   (B)  The live nudge: one private, empty broadcast on the person's own topic for every new
 --        request row and every change of status or stage; who may listen, and that a topic
 --        that is not well formed is closed without raising; a nudge that fails undoes nothing.
 --   (I)  Only at READ COMMITTED: under a frozen snapshot the functions raise.
 --   (L)  Races, over two and three real connections: two requests, two tidies, two pickups, a
 --        pickup beside a cancel, the emergency stop beside a request, a cancel and a pickup.
+--        An overview that a request's ending falls into the middle of: the answer is one
+--        moment, whole (L26). And a report by the import service that arrives while a tidy is
+--        failing the same silent request (L27).
 --   (D)  Deleting an account removes everything of it; deleting the service's account does not
 --        touch the config row.
 --
@@ -1264,6 +1273,180 @@ begin
     raise notice 'PASS: (P6) with EXECUTE handed to anon and to the service role, a caller with no user id is refused by each of the seven service functions itself, and nothing changes';
 end $$;
 rollback;
+
+-- (P7) NO DELETE AND NO UPDATE WITHOUT A WHERE, in any function of this file. A hosted project
+-- refuses a DELETE or an UPDATE that has no WHERE clause on the connections the API uses, and
+-- that reaches the statements inside a function called over the API. This image has no such
+-- rule: a statement like that would pass every other assertion here and then raise where it
+-- matters. So the source of every function of the file is read, as the database stores it.
+--
+-- _t_code_only(source): the source in lower case with its comments taken out and every string
+-- literal emptied, so that only statements are left.
+create function public._t_code_only(p_src text) returns text
+    language plpgsql immutable
+as $f$
+declare
+    v_out text := '';
+    v_len constant int := length(p_src);
+    i int := 1;
+    v_end int;
+    v_tag text;
+begin
+    while i <= v_len loop
+        if substr(p_src, i, 2) = '--' then                      -- a comment, to the end of its line
+            v_end := position(E'\n' in substr(p_src, i));
+            exit when v_end = 0;
+            i := i + v_end - 1;
+        elsif substr(p_src, i, 2) = '/*' then                   -- a comment between marks
+            v_end := position('*/' in substr(p_src, i + 2));
+            exit when v_end = 0;
+            i := i + 2 + v_end + 1;
+            v_out := v_out || ' ';
+        elsif substr(p_src, i, 1) = '''' then                   -- a string; two quotes inside it are one
+            i := i + 1;
+            while i <= v_len loop
+                if substr(p_src, i, 2) = '''''' then
+                    i := i + 2;
+                elsif substr(p_src, i, 1) = '''' then
+                    i := i + 1;
+                    exit;
+                else
+                    i := i + 1;
+                end if;
+            end loop;
+            v_out := v_out || '''''';
+        elsif substr(p_src, i, 1) = '$' and substr(p_src, i, 64) ~ '^\$[A-Za-z_]*\$' then   -- a dollar-quoted string
+            v_tag := substring(substr(p_src, i, 64) from '^\$[A-Za-z_]*\$');
+            v_end := position(v_tag in substr(p_src, i + length(v_tag)));
+            exit when v_end = 0;
+            i := i + length(v_tag) + v_end - 1 + length(v_tag);
+            v_out := v_out || '''''';
+        else
+            v_out := v_out || substr(p_src, i, 1);
+            i := i + 1;
+        end if;
+    end loop;
+    return lower(v_out);
+end $f$;
+
+-- _t_dml(source): how many DELETE and UPDATE statements the source has, and those among them
+-- that have no WHERE of their own. A statement runs from its DELETE FROM or its UPDATE to the
+-- semicolon that ends it, or to the bracket that closes the WITH part it sits in. Only a WHERE
+-- at that statement's own level counts: one inside a subquery, or one that belongs to another
+-- part of a WITH statement, does not. FOR UPDATE and ON CONFLICT DO UPDATE are not statements.
+create function public._t_dml(p_src text, out statements int, out without_where text[])
+    language plpgsql immutable
+as $f$
+declare
+    v_tok text[];
+    v_n int;
+    i int; j int;
+    v_depth int;
+    v_where boolean;
+begin
+    statements := 0;
+    without_where := '{}';
+    select array_agg(m.tok[1] order by m.ord) into v_tok
+    from regexp_matches(public._t_code_only(p_src), '([a-z_][a-z0-9_$.]*|[();])', 'g') with ordinality as m(tok, ord);
+    v_n := coalesce(array_length(v_tok, 1), 0);
+    for i in 1 .. v_n loop
+        if (v_tok[i] = 'delete' and v_tok[i + 1] is not distinct from 'from')
+           or (v_tok[i] = 'update' and (i = 1 or v_tok[i - 1] not in ('for', 'key', 'do'))) then
+            statements := statements + 1;
+            v_depth := 0;
+            v_where := false;
+            j := i + 1;
+            while j <= v_n loop
+                if v_tok[j] = '(' then
+                    v_depth := v_depth + 1;
+                elsif v_tok[j] = ')' then
+                    v_depth := v_depth - 1;
+                    exit when v_depth < 0;
+                elsif v_tok[j] = ';' and v_depth = 0 then
+                    exit;
+                elsif v_tok[j] = 'where' and v_depth = 0 then
+                    v_where := true;
+                end if;
+                j := j + 1;
+            end loop;
+            if not v_where then
+                without_where := without_where || array_to_string(v_tok[i : least(j, v_n)], ' ');
+            end if;
+        end if;
+    end loop;
+end $f$;
+
+-- The reader, tried on statements whose answer is known.
+do $$
+declare v_case text; v_expected int; r record;
+begin
+    for v_case, v_expected in
+        select * from (values
+            ('delete from t;', 1),
+            ('delete from t where true;', 0),
+            ('DELETE FROM public.t s WHERE true;', 0),
+            ('update t set a = 1;', 1),
+            ('update t set a = 1 where t.id;', 0),
+            ('delete from t using u;', 1),
+            ('delete from t using u join v on u.a = v.a;', 1),
+            -- a WHERE in the WITH part is not the UPDATE's own
+            ('with due as (select 1 from t where a for update skip locked) update t set a = 1 from due;', 1),
+            ('with due as (select 1 from t where a for update skip locked) update t set a = 1 from due where t.id = due.id;', 0),
+            -- nor is one inside a subquery
+            ('update t set a = (select max(b) from u where u.x = 1);', 1),
+            -- nor one that belongs to the statement around a DELETE in a WITH part
+            ('with gone as (delete from t returning *) select * from gone where true;', 1),
+            ('with gone as (delete from t where t.old returning *) select * from gone;', 0),
+            -- what is not a statement
+            ('perform 1 from t for update; perform 1 from t for no key update skip locked;', 0),
+            ('insert into t values (1) on conflict (id) do update set a = 2;', 0),
+            ('if tg_op = ''UPDATE'' then return null; end if;', 0),
+            (E'-- delete from t;\n/* update t set a = 1; */ perform ''delete from t; update t set a = 1;'';', 0),
+            ('perform $q$delete from t;$q$; perform ''it''''s; delete from t;'';', 0),
+            -- two statements, one of them bare
+            ('update t set a = 1 where true; delete from t; update t set b = 2 where b is null;', 1)
+        ) as c(src, n)
+    loop
+        select * into r from public._t_dml(v_case);
+        assert coalesce(array_length(r.without_where, 1), 0) = v_expected,
+            format('FAIL: (P7) the reader found %s statement(s) without a WHERE in "%s", not %s: %s',
+                   coalesce(array_length(r.without_where, 1), 0), v_case, v_expected, r.without_where);
+    end loop;
+    select * into r from public._t_dml('update t set a = 1 where true; delete from t; update t set b = 2 where b is null;');
+    assert r.statements = 3 and r.without_where = array['delete from t ;'],
+        'FAIL: (P7) the reader did not count three statements and name the bare one: ' || r.statements || ' ' || r.without_where::text;
+end $$;
+
+-- Every function of the file.
+do $$
+declare f record; r record; v_functions int := 0; v_statements int := 0; v_bare text[] := '{}';
+begin
+    for f in
+        select p.proname::text as name, p.prosrc as src
+        from pg_proc p
+        where p.pronamespace = 'public'::regnamespace
+          and p.proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)'
+        order by p.proname
+    loop
+        -- The reader does not know backslash escapes or dynamic SQL; the file uses neither.
+        assert f.src !~* '\me''' and f.src !~* '\mexecute\M',
+            'FAIL: (P7) ' || f.name || ' has an escape string or dynamic SQL, which the reader cannot follow';
+        select * into r from public._t_dml(f.src);
+        v_functions := v_functions + 1;
+        v_statements := v_statements + r.statements;
+        if coalesce(array_length(r.without_where, 1), 0) > 0 then
+            v_bare := v_bare || (select array_agg(f.name || ': ' || s) from unnest(r.without_where) s);
+        end if;
+    end loop;
+    assert v_functions = 23, 'FAIL: (P7) the source of ' || v_functions || ' functions was read, not of the 23 of the file';
+    -- There are about twenty. Far fewer means the reader is not reading them. (The number is
+    -- not pinned: what each statement must do is for the assertions about that function.)
+    assert v_statements >= 15,
+        'FAIL: (P7) the reader found only ' || v_statements || ' DELETE and UPDATE statements in the file''s functions: it is not reading them';
+    assert v_bare = '{}',
+        'FAIL: (P7) a DELETE or an UPDATE has no WHERE, which a hosted project refuses on the API''s connections: ' || v_bare::text;
+    raise notice 'PASS: (P7) none of the % DELETE and UPDATE statements in the file''s % functions is without a WHERE', v_statements, v_functions;
+end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (N) The named safety properties
@@ -2867,6 +3050,58 @@ begin
 end $$;
 rollback;
 
+-- (V2g) A RUNNING REQUEST WHOSE ROW WENT WITH ITS ACCOUNT. The person deleted their account
+-- while their import ran. The row is gone, so nothing is running any more: the peek names no
+-- running request, and the next pickup hands over the next request in the line. Nothing
+-- failed, so the line is not stopped. What the import service then reports about the request
+-- that is gone is answered with `gone` ((V4) has that), and changes nothing of the request
+-- that is running now.
+do $$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_job_a uuid := gen_random_uuid();   v_job_b uuid := gen_random_uuid();
+    v_sealed_b constant text := rpad('', 683, 'TG9naW5PZkI') || '=';
+    v jsonb; v_before jsonb;
+begin
+    perform public._t_switch_on();
+    assert public._t_request(a, v_job_a) = '{"result": "ok"}'::jsonb
+       and public._t_request(b, v_job_b, 'key-1', v_sealed_b) = '{"result": "ok"}'::jsonb, 'FAIL: (V2g) setup';
+    update public.logbook_import_jobs set created_at = now() - interval '2 hours' where id = v_job_a;
+    update public.logbook_import_jobs set created_at = now() - interval '1 hour' where id = v_job_b;
+    v := public._t_claim(svc);
+    assert v #>> '{0,job_id}' = v_job_a::text, 'FAIL: (V2g) setup: the pickup should have handed over the older request: ' || v::text;
+    v := public._t_claim(svc);
+    assert v = '[]'::jsonb and public._t_peek(svc) -> 'running_job' = to_jsonb(v_job_a),
+        'FAIL: (V2g) setup: while a request runs nothing else is handed over: ' || v::text;
+
+    delete from auth.users where id = a;      -- what delete_user() does for its caller
+    assert not exists (select 1 from public.logbook_import_jobs where id = v_job_a),
+        'FAIL: (V2g) setup: the running request should have gone with its account';
+
+    v := public._t_peek(svc);
+    assert v = jsonb_build_object('enabled', true, 'line_stopped', false, 'stop_reason', null,
+                                  'waiting', 1, 'running_job', null, 'key_id', 'key-1'),
+        'FAIL: (V2g) the peek after the running request went with its account: ' || v::text;
+    v := public._t_claim(svc);
+    assert v = jsonb_build_array(jsonb_build_object('job_id', v_job_b, 'user_id', b, 'key_id', 'key-1', 'sealed', v_sealed_b)),
+        'FAIL: (V2g) the pickup after the running request went with its account did not hand over the next request: ' || v::text;
+    assert (select status = 'running' and stage = 'signing_in' from public.logbook_import_jobs where id = v_job_b)
+       and (select count(*) from public.logbook_import_secrets) = 0
+       and (select enabled and not line_stopped and stop_reason is null from public.logbook_import_config),
+        'FAIL: (V2g) the next request is not running, a login is left or the line was stopped';
+
+    -- The late reports about the request that is gone.
+    v_before := public._t_state();
+    assert public._t_stage(svc, v_job_a, 'saving') = '{"result": "gone"}'::jsonb
+       and public._t_fail(svc, v_job_a, 'service_error') = '{"result": "gone"}'::jsonb,
+        'FAIL: (V2g) a report about the request that went with its account did not answer gone';
+    assert public._t_state() = v_before,
+        'FAIL: (V2g) a report about the request that went with its account changed the request that runs now, or stopped the line';
+    raise notice 'PASS: (V2g) when a running request goes with its account nothing is running any more: the peek names none, the next pickup hands over the next request, the line stays open, and a late report about the one that is gone changes nothing';
+    perform public._t_end('V2g');
+end $$;
+
 -- (V3) The stage of a running request, which is also its sign of life. Each of the three stages
 -- is accepted, in any order; sending the current stage again refreshes the sign of life and
 -- changes nothing else. A stage outside the three raises. For a request that is not running
@@ -3861,18 +4096,103 @@ begin
         'FAIL: (G5) a silent request did not post exactly one sentence, its own: ' || public._t_pings()::text;
 
     -- The mark that told the two apart is gone again: a service_error reported by the import
-    -- service right after it, in the same transaction, gets the service_error sentence.
-    assert current_setting('logbook_import.silent_job', true) is distinct from 'on',
-        'FAIL: (G5) the tidy left its mark for a silent request behind';
+    -- service right after it, in the same transaction, gets the service_error sentence, and
+    -- the setting no longer names this transaction.
     delete from net._test_calls;
     v_job := public._t_job(f, 'running', '10 minutes', p_beat_ago => '1 minute');
     v := public._t_fail(svc, v_job, 'service_error');
     assert public._t_pings() = jsonb_build_array(public._t_ping_body('service_error')),
-        'FAIL: (G5) a service_error after a silent request was posted as something else: ' || public._t_pings()::text;
+        'FAIL: (G5) a service_error after a silent request, in the same transaction, was posted as something else: ' || public._t_pings()::text;
+    assert current_setting('logbook_import.silent_job', true) is distinct from pg_current_xact_id()::text,
+        'FAIL: (G5) the tidy left its mark for a silent request behind';
     assert public._t_pings()::text !~* '[0-9a-f]{8}-[0-9a-f]{4}' and position('Person' in public._t_pings()::text) = 0,
         'FAIL: (G5) a post carries an id or a name: ' || public._t_pings()::text;
     raise notice 'PASS: (G5) the tidy posts one sentence per expired request and one of its own for a silent request; a request canceled because its invite is gone posts nothing';
     perform public._t_end('G5');
+end $$;
+
+-- (G5b) THE MARK NAMES ITS TRANSACTION. What tells a silent request's failure from a failure
+-- the import service reports is a custom setting, and a setting is something a connection can
+-- carry from one call to the next: the API serves one caller after another on the same
+-- connections, and a signed-in caller can set a custom setting for themselves (0011 records
+-- that). So the mark is the id of the transaction that is failing a silent request, and the
+-- setting counts only while it names the transaction at hand. Anything else in it is not the
+-- mark: `on` left on the whole connection, or the id of a transaction that is over.
+--
+-- _t_mark_holds(what is left in the setting): three failures in ONE transaction, each posted
+-- as what it is. The import service reports a service_error; then a tidy finds a silent
+-- request; then the import service reports a service_error again, with the tidy's work behind
+-- it in the same transaction.
+create function public._t_mark_holds(p_left text) returns void
+    language plpgsql
+as $f$
+declare
+    svc uuid := public._t_service();
+    a uuid := public._t_person();   b uuid := public._t_person();
+    v_job uuid; v jsonb;
+begin
+    perform public._t_switch_on();
+    update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+
+    v_job := public._t_job(a, 'running', '10 minutes', p_beat_ago => '1 minute');
+    delete from net._test_calls;
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and public._t_pings() = jsonb_build_array(public._t_ping_body('service_error')),
+        format('FAIL: (G5b) with %s left in the setting, a failure the import service reported was not posted as service_error: %s',
+               p_left, public._t_pings());
+
+    v_job := public._t_job(b, 'running', '1 hour', p_beat_ago => '11 minutes');
+    delete from net._test_calls;
+    v := public.logbook_import_tidy();
+    assert v ->> 'silent' = '1'
+       and (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config)
+       and public._t_pings() = jsonb_build_array(public._t_ping_body('silent_job')),
+        format('FAIL: (G5b) with %s left in the setting, a silent request was not posted as silent_job: %s',
+               p_left, public._t_pings());
+
+    v_job := public._t_job(a, 'running', '10 minutes', p_beat_ago => '1 minute');
+    delete from net._test_calls;
+    v := public._t_fail(svc, v_job, 'service_error');
+    assert v = '{"result": "ok"}'::jsonb
+       and (select line_stopped and stop_reason = 'service_error' from public.logbook_import_config)
+       and public._t_pings() = jsonb_build_array(public._t_ping_body('service_error')),
+        format('FAIL: (G5b) with %s left in the setting, a failure the import service reported after a silent request, in the same transaction, was not posted as service_error: %s',
+               p_left, public._t_pings());
+    perform public._t_end('G5b');
+end $f$;
+
+-- `on`, on the whole connection.
+set logbook_import.silent_job = 'on';
+select public._t_mark_holds('"on"') is not null as mark_holds_with_on_left_behind;
+-- The tidy in there set the mark for its own transaction only: the connection has what it had.
+do $$
+begin
+    assert current_setting('logbook_import.silent_job', true) = 'on',
+        'FAIL: (G5b) a tidy that failed a silent request changed the setting beyond its own transaction: '
+        || coalesce(current_setting('logbook_import.silent_job', true), 'null');
+end $$;
+
+-- The id of a transaction that is over, on the whole connection: this block is that
+-- transaction.
+do $$ begin perform set_config('logbook_import.silent_job', pg_current_xact_id()::text, false); end $$;
+do $$
+declare v_left constant text := current_setting('logbook_import.silent_job', true);
+begin
+    assert v_left ~ '^[0-9]+$' and v_left <> pg_current_xact_id()::text,
+        'FAIL: (G5b) setup: the setting should hold the id of a transaction that is over: ' || coalesce(v_left, 'null');
+    perform public._t_mark_holds('the id of a transaction that is over');
+    assert current_setting('logbook_import.silent_job', true) is distinct from pg_current_xact_id()::text,
+        'FAIL: (G5b) the tidy left its mark behind';
+end $$;
+-- Nothing at all in it, as on a connection that never met the import.
+reset logbook_import.silent_job;
+do $$
+begin
+    assert coalesce(current_setting('logbook_import.silent_job', true), '') = '', 'FAIL: (G5b) setup: the setting should be empty';
+    perform public._t_mark_holds('nothing');
+    raise notice 'PASS: (G5b) the mark for a silent request is the id of the transaction failing it: with "on", or the id of a transaction that is over, left in the setting, a failure the import service reports is posted as service_error, before and after a silent request in the same transaction, and a silent request as silent_job';
 end $$;
 
 -- (G6) A stop by the import service that is not a request failing: one post, which names the
@@ -5286,6 +5606,259 @@ begin
     raise notice 'PASS: (L25) a request takes its person''s lock before the lock it shares with the emergency stop: while it waits for the person''s other call it does not hold the stop up';
 end $$;
 update public.logbook_import_config set enabled = true;
+
+-- (L26) ONE ANSWER IS ONE MOMENT. A request can end at any time while its person's overview is
+-- being put together: neither the import service's report nor somebody else's tidy waits for
+-- the person's lock. Read one after the other, two parts of the answer could fall on either
+-- side of such an ending, and one answer would show the same request as open and as ended. So
+-- the overview reads everything it says about the person's requests and climbs in ONE
+-- statement, and a statement sees one moment.
+--
+-- To show it, the overview is stopped in the middle of that statement. For the length of this
+-- case the helper that writes a request as JSON is swapped for one that, before it writes a
+-- RUNNING request, waits for a lock held here. While the overview waits, the request ends and
+-- the ending is committed; then the lock is let go. The answer must be the moment before the
+-- ending, whole: the request open, and nothing of what came with its ending. The next answer
+-- is the moment after, whole. It is done twice, for the two ways a running request ends:
+--   • the import service reports that the sign-in was refused, for the second time in a day:
+--     with the ending comes a pause;
+--   • the import is saved: with the ending come a past import, a climb and a waiting climb.
+--     (No function saves an import yet. The owner's write stands in for it here, everything
+--     in one transaction.)
+-- Afterwards the helper is put back exactly as the migration made it.
+create table public._t_kept_helper as
+select pg_get_functiondef(p.oid) as definition,
+       row(p.prosrc, p.prolang, p.provolatile, p.prosecdef, p.proconfig, p.proacl, p.proowner)::text as made_as
+from pg_proc p
+where p.oid = 'public.logbook_import_job_json(public.logbook_import_jobs)'::regprocedure;
+
+create or replace function public.logbook_import_job_json(p_job public.logbook_import_jobs)
+    returns jsonb
+    language plpgsql
+    stable
+    set search_path = ''
+as $f$
+begin
+    if (p_job).status = 'running' then
+        perform pg_advisory_xact_lock_shared(hashtextextended('test:overview_pause', 0));
+    end if;
+    return jsonb_build_object(
+        'id', (p_job).id, 'status', (p_job).status, 'stage', (p_job).stage, 'code', (p_job).code,
+        'counts', (p_job).counts, 'created_at', (p_job).created_at, 'finished_at', (p_job).finished_at,
+        'removed_at', (p_job).removed_at, 'seen', (p_job).seen);
+end $f$;
+
+-- _t_overview_meets(person, who makes the change, the change): the person's overview on TWO,
+-- stopped at its open request; the change on THREE, committed; then the lock is let go. Hands
+-- back that overview's answer, the change's, and the person's next overview.
+create function public._t_overview_meets(p_uid uuid, p_change_uid uuid, p_change text,
+                                         out answer jsonb, out change_answer text, out next_answer jsonb)
+    language plpgsql
+as $f$
+declare i int;
+begin
+    perform public._t_connect(null, p_uid);
+    -- The answers are compared whole, times included, with JSON built in this session: TWO
+    -- writes its times the way this session does.
+    perform dblink_exec('two', format('set timezone = %L', current_setting('TimeZone')));
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one',
+        $q$select to_jsonb(pg_advisory_xact_lock(hashtextextended('test:overview_pause', 0)) is not null)$q$) as t(v jsonb);
+    perform dblink_send_query('two', 'select public.logbook_import_overview()');
+    for i in 1 .. 400 loop
+        exit when exists (select 1 from pg_locks where not granted and locktype = 'advisory');
+        if i = 400 then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (L26) the overview never came to its open request: nothing stopped it';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    change_answer := public._t_third(p_change_uid, p_change);    -- committed while the overview is stopped
+    perform dblink_exec('one', 'commit');
+    select t.v into answer from dblink_get_result('two') as t(v jsonb);
+    perform * from dblink_get_result('two') as t(v jsonb);
+    select t.v into next_answer from dblink('two', 'select public.logbook_import_overview()') as t(v jsonb);
+end $f$;
+
+-- The sign-in is refused, for the second time in a day.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'failed', '2 hours', 'login_rejected', p_finished_ago => '1 hour')
+       is not null as earlier_refusal_made;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'running', '5 minutes', p_beat_ago => '1 minute')
+       is not null as running_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v_earlier uuid; v_job uuid; v_before jsonb; v_earlier_json jsonb; r record;
+begin
+    select id into v_earlier from public.logbook_import_jobs where user_id = a and status = 'failed';
+    select id into v_job from public.logbook_import_jobs where user_id = a and status = 'running';
+    v_before := public._t_job_json(v_job);
+    v_earlier_json := public._t_job_json(v_earlier);
+
+    select * into r from public._t_overview_meets(a, svc, public._t_sql_fail(v_job, 'login_rejected'));
+    assert r.change_answer = 'answered: {"result": "ok"}',
+        'FAIL: (L26) the import service''s report did not go through while the overview was stopped: ' || r.change_answer;
+    assert r.answer = jsonb_build_object(
+               'available', true,
+               'open_job', v_before,
+               'latest_ending', v_earlier_json,
+               'paused_until', null, 'too_many_until', null,
+               'imported_count', 0, 'waiting_count', 0,
+               'past_imports', jsonb_build_array(),
+               'unseen', v_earlier_json),
+        'FAIL: (L26) an overview that a refused sign-in fell into the middle of is not the moment before it, whole: ' || r.answer::text;
+    assert r.next_answer = jsonb_build_object(
+               'available', true,
+               'open_job', null,
+               'latest_ending', public._t_job_json(v_job),
+               'paused_until', (select finished_at + interval '24 hours' from public.logbook_import_jobs where id = v_job),
+               'too_many_until', null,
+               'imported_count', 0, 'waiting_count', 0,
+               'past_imports', jsonb_build_array(),
+               'unseen', public._t_job_json(v_job))
+       and (select status = 'failed' and code = 'login_rejected' from public.logbook_import_jobs where id = v_job),
+        'FAIL: (L26) the overview after the refused sign-in is not the moment after it, whole: ' || r.next_answer::text;
+end $$;
+
+-- The import is saved.
+delete from public.logbook_import_jobs;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'expired', '3 days', p_finished_ago => '2 days', p_seen => true)
+       is not null as earlier_ending_made;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'running', '5 minutes', p_beat_ago => '1 minute')
+       is not null as running_request_made;
+do $$
+declare
+    a constant uuid := '1a000000-0000-4000-8000-000000000001';
+    v_earlier uuid; v_job uuid; v_before jsonb; r record;
+begin
+    select id into v_earlier from public.logbook_import_jobs where user_id = a and status = 'expired';
+    select id into v_job from public.logbook_import_jobs where user_id = a and status = 'running';
+    v_before := public._t_job_json(v_job);
+
+    select * into r from public._t_overview_meets(a, null, format($q$
+        with saved as (
+            update public.logbook_import_jobs
+               set status = 'succeeded', stage = null, finished_at = now(),
+                   counts = '{"added": 1, "already_there": 0, "waiting": 1, "left_out": 0}'
+             where id = %L and status = 'running'
+            returning 1
+        ), climb as (
+            insert into public.ascents (id, user_id, date, source_catalog_id, sent, board_layout_id, imported)
+            values (gen_random_uuid(), %L, now(), 'prob-l26', true, 7, true)
+            returning 1
+        ), kept as (
+            insert into public.logbook_import_waiting (id, user_id, layout_id, angle, hold_key, climb)
+            values (gen_random_uuid(), %L, 7, 40, repeat('0', 64), '{"kind": "send"}')
+            returning 1
+        )
+        select to_jsonb((select count(*) from saved) + (select count(*) from climb) + (select count(*) from kept))
+        $q$, v_job, a, a));
+    assert r.change_answer = 'answered: 3',
+        'FAIL: (L26) the save did not go through while the overview was stopped: ' || r.change_answer;
+    assert r.answer = jsonb_build_object(
+               'available', true,
+               'open_job', v_before,
+               'latest_ending', public._t_job_json(v_earlier),
+               'paused_until', null, 'too_many_until', null,
+               'imported_count', 0, 'waiting_count', 0,
+               'past_imports', jsonb_build_array(),
+               'unseen', null),
+        'FAIL: (L26) an overview that a saved import fell into the middle of is not the moment before it, whole: ' || r.answer::text;
+    assert r.next_answer = jsonb_build_object(
+               'available', true,
+               'open_job', null,
+               'latest_ending', public._t_job_json(v_job),
+               'paused_until', null, 'too_many_until', null,
+               'imported_count', 1, 'waiting_count', 1,
+               'past_imports', jsonb_build_array(public._t_job_json(v_job)),
+               'unseen', public._t_job_json(v_job))
+       and (select status = 'succeeded' from public.logbook_import_jobs where id = v_job),
+        'FAIL: (L26) the overview after the saved import is not the moment after it, whole: ' || r.next_answer::text;
+end $$;
+
+-- The helper goes back, exactly as the migration made it, and no later case meets the swap.
+do $$
+begin
+    execute (select definition from public._t_kept_helper);
+    assert (select row(p.prosrc, p.prolang, p.provolatile, p.prosecdef, p.proconfig, p.proacl, p.proowner)::text
+            from pg_proc p
+            where p.oid = 'public.logbook_import_job_json(public.logbook_import_jobs)'::regprocedure)
+           = (select made_as from public._t_kept_helper),
+        'FAIL: (L26) the helper was not put back as the migration made it';
+    -- The limits are read inside that one statement too. They are read as of its moment only
+    -- because their function is STABLE: a function that is not would look again, later.
+    assert (select p.provolatile = 's' from pg_proc p
+            where p.oid = 'public.logbook_import_limits(uuid)'::regprocedure),
+        'FAIL: (L26) logbook_import_limits is not STABLE, so the overview''s limits are not read at the moment of its other parts';
+    raise notice 'PASS: (L26) an overview that a request''s ending falls into the middle of is one moment, whole: the request open and nothing that came with its ending (the pause, the past import, the climb, the waiting climb); the next overview has all of it';
+end $$;
+drop table public._t_kept_helper;
+delete from public.ascents;
+delete from public.logbook_import_waiting;
+
+-- (L27) A REPORT ARRIVES WHILE A TIDY IS FAILING THE SAME REQUEST. The request went silent. A
+-- tidy has failed it and stopped the line, and is not committed yet, when the import
+-- service's own report about that request comes in after all: a failure, or a stage. The
+-- report waits for the tidy, finds the request no longer running and answers `gone`. So the
+-- request is ended once and the line is stopped once, with the reason silent_job, and the
+-- owner is sent one sentence: the late report does not turn the reason into its own, does not
+-- bring the request back to life and does not post a second time.
+delete from public.logbook_import_jobs;
+delete from net._test_calls;
+update public.logbook_import_config set webhook_url = 'https://example.test/owner-hook';
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'running', '1 hour', p_beat_ago => '11 minutes')
+       is not null as silent_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v_job uuid; r record;
+begin
+    select id into v_job from public.logbook_import_jobs where user_id = a;
+    select * into r from public._t_race(
+        null, $q$select public.logbook_import_tidy()$q$,
+        svc,  public._t_sql_fail(v_job, 'service_error'));
+    assert r.first_answer ->> 'silent' = '1' and r.second_answer = '{"result": "gone"}'::jsonb,
+        'FAIL: (L27) a failure reported while a tidy was failing the same silent request: '
+        || r.first_answer::text || ' / ' || r.second_answer::text;
+    assert (select status = 'failed' and code = 'service_error' from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config),
+        'FAIL: (L27) after the tidy and the late failure the request is not failed once, or the line is not stopped with silent_job';
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('silent_job')),
+        'FAIL: (L27) the tidy and the late failure did not post exactly one sentence, the silent request''s: ' || public._t_pings()::text;
+end $$;
+-- The same with a stage for the late report.
+update public.logbook_import_config set line_stopped = false, stop_reason = null;
+delete from public.logbook_import_jobs;
+delete from net._test_calls;
+select public._t_job('1a000000-0000-4000-8000-000000000001', 'running', '1 hour', p_beat_ago => '11 minutes')
+       is not null as silent_request_made;
+do $$
+declare
+    a   constant uuid := '1a000000-0000-4000-8000-000000000001';
+    svc constant uuid := '1a000000-0000-4000-8000-00000000000f';
+    v_job uuid; r record;
+begin
+    select id into v_job from public.logbook_import_jobs where user_id = a;
+    select * into r from public._t_race(
+        null, $q$select public.logbook_import_tidy()$q$,
+        svc,  public._t_sql_stage(v_job, 'reading'));
+    assert r.first_answer ->> 'silent' = '1' and r.second_answer = '{"result": "gone"}'::jsonb,
+        'FAIL: (L27) a stage reported while a tidy was failing the same silent request: '
+        || r.first_answer::text || ' / ' || r.second_answer::text;
+    assert (select status = 'failed' and code = 'service_error' and stage is null
+                   and heartbeat_at < now() - interval '10 minutes'
+            from public.logbook_import_jobs where id = v_job)
+       and (select line_stopped and stop_reason = 'silent_job' from public.logbook_import_config),
+        'FAIL: (L27) after the tidy and the late stage the request is not failed, has a stage or a new sign of life, or the line is not stopped with silent_job';
+    assert public._t_pings() = jsonb_build_array(public._t_ping_body('silent_job')),
+        'FAIL: (L27) the tidy and the late stage did not post exactly one sentence, the silent request''s: ' || public._t_pings()::text;
+    raise notice 'PASS: (L27) a failure or a stage reported while a tidy is failing the same silent request waits for it and answers gone: the request is failed once, the line is stopped once with silent_job, and one sentence is posted';
+end $$;
+update public.logbook_import_config set line_stopped = false, stop_reason = null, webhook_url = '';
+delete from net._test_calls;
 do $$ begin perform dblink_disconnect('three'); end $$;
 
 do $$ begin perform dblink_disconnect('one'); perform dblink_disconnect('two'); end $$;

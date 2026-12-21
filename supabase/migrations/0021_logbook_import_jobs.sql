@@ -121,6 +121,8 @@
 --   `available` says, so an open request stays in sight when the switch goes off or the invite
 --   goes. A caller with no user id gets available false, both counts 0, an empty list and null
 --   for the rest. The function tidies before it answers, so it writes: call it with POST.
+--   Everything but `available` is read at one moment, so the parts of one answer never
+--   disagree about a request: it is not open in one key and ended in another.
 --
 --   request_logbook_import(p_job_id uuid, p_key_id text, p_sealed text) returns jsonb.
 --   The app makes up p_job_id (a random UUID) and sends the same one again when it does not
@@ -274,7 +276,9 @@
 --      `gone`.
 --  10. The form of 0019: SECURITY DEFINER with `search_path = ''`, every object
 --      schema-qualified, execute revoked from PUBLIC, anon and authenticated before the grant
---      to authenticated. A signed-out caller is refused at the grant.
+--      to authenticated. A signed-out caller is refused at the grant. And every DELETE and
+--      UPDATE inside a function has a WHERE clause, also where every row is meant: a hosted
+--      project refuses one without it on the connections the API uses, inside a function too.
 --  11. The owner ping posts to the address in the config row, which no client can read or
 --      write, so no caller can aim it. The messages are fixed sentences with no id and no name
 --      in them, one event sends one post, and a post that fails is swallowed: it never undoes
@@ -321,10 +325,15 @@
 --   • Realtime, with authorization for private topics (as for 0012). The policy below needs
 --     realtime.messages to exist.
 --
--- Statement order: tables, indexes and the column → row level security and privileges → six
--- helpers → the four functions for a signed-in person → the import service's seven functions,
--- behind their two helpers → the sweep and its schedule → the owner ping's trigger → the nudge:
--- its helper, its trigger and the policy for listening.
+-- Statement order: tables and indexes → row level security and privileges → six helpers → the
+-- four functions for a signed-in person → the import service's seven functions, behind their
+-- two helpers → the sweep and its schedule → the owner ping's trigger → the nudge: its helper,
+-- its trigger and the policy for listening → the column on ascents.
+-- The column comes LAST on purpose. Adding it locks ascents against every read and write
+-- until the transaction ends, and the file is one transaction when it is run whole (pasted
+-- into the SQL Editor, or by `supabase db push`). As the last statement it holds that lock
+-- for a moment. Placed with the tables, it would hold it through everything else, the
+-- schedule and the policy on realtime.messages included, and the logbook would wait.
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- logbook_import_config: one row, enforced by the primary key and its check. The switch is
@@ -408,9 +417,7 @@ create table if not exists public.logbook_import_waiting (
 create index if not exists logbook_import_waiting_user_idx
     on public.logbook_import_waiting (user_id);
 
--- ascents.imported: the hidden mark. A constant default, so adding it rewrites nothing and
--- every climb already logged reads false.
-alter table public.ascents add column if not exists imported boolean not null default false;
+-- (ascents.imported is added at the very end of the file: see the statement order above.)
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Row level security and privileges.
@@ -461,8 +468,6 @@ comment on table public.logbook_import_secrets is
     'Logbook import: the sealed login of a waiting request. Exists only while the request waits. No client access.';
 comment on table public.logbook_import_waiting is
     'Logbook import: imported climbs waiting for a problem the catalog does not have yet. No client access.';
-comment on column public.ascents.imported is
-    'True when the climb came from a logbook import.';
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- logbook_import_lock_person: ONE lock per person, and the first thing a function takes.
@@ -722,9 +727,12 @@ begin
         perform 1 from public.logbook_import_config c where c.id for update skip locked;
         if found then
             -- The mark tells the trigger on the request rows that this service_error is a
-            -- request gone silent, so the owner is sent that sentence. It lasts for this one
-            -- statement.
-            perform set_config('logbook_import.silent_job', 'on', true);
+            -- request gone silent, so the owner is sent that sentence. It is the id of this
+            -- transaction, in a setting that ends with the transaction, and it is taken out
+            -- again right after the one statement it is for: logbook_import_jobs_ping() says
+            -- why it has this form. (The transaction has an id by now: it has just taken the
+            -- config row.)
+            perform set_config('logbook_import.silent_job', pg_current_xact_id()::text, true);
             with due as (
                 select j.id
                 from public.logbook_import_jobs j
@@ -737,7 +745,7 @@ begin
             from due
             where j.id = due.id;
             get diagnostics v_silent = row_count;
-            perform set_config('logbook_import.silent_job', 'off', true);
+            perform set_config('logbook_import.silent_job', '', true);
             if v_silent > 0 then
                 update public.logbook_import_config c
                 set line_stopped = true, stop_reason = 'silent_job'
@@ -849,6 +857,19 @@ revoke all on function public.logbook_import_lock_person(uuid),
 -- open the screen tell the owner about a stale sweep.
 --
 -- Everything it returns is the caller's own: every read below is filtered on auth.uid().
+--
+-- ONE MOMENT. Everything the answer says about the caller's requests and climbs (the open
+-- request, the last ending, the unseen one, the past imports, the two limits and the two
+-- counts) is read in ONE statement. A request can end at any time while this function runs:
+-- the import service's report, and a tidy that somebody else's call runs, do not wait for
+-- this person's lock. Every statement here sees what is committed when it starts, so two
+-- statements can fall on either side of such an ending. Read one after the other, the parts
+-- would then disagree: the same request shown as open and as ended, or a pause shown beside
+-- the request that causes it while that request still reads as running. Read in one
+-- statement, the answer is one moment, whole. It can be a moment old, as any answer can; the
+-- live nudge that goes out with the ending brings the screen back for the next one.
+-- (`available` is worked out just before, apart: it is about the switch and the invite, not
+-- about a request, and logbook_import_is_on() may write.)
 create or replace function public.logbook_import_overview()
     returns jsonb
     language plpgsql
@@ -891,48 +912,47 @@ begin
         select 1 from public.logbook_import_access a where a.user_id = v_uid
     );
 
-    -- The open request: at most one, by the unique index.
-    select public.logbook_import_job_json(j) into v_open
-    from public.logbook_import_jobs j
-    where j.user_id = v_uid and j.status in ('queued', 'running');
-
-    -- The request that ended last, and the one that ended last among those not seen. "Last" is
-    -- by when it ended; logbook_import_mark_seen() uses the same order.
-    select public.logbook_import_job_json(j) into v_latest
-    from public.logbook_import_jobs j
-    where j.user_id = v_uid and j.status not in ('queued', 'running')
-    order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
-    limit 1;
-
-    select public.logbook_import_job_json(j) into v_unseen
-    from public.logbook_import_jobs j
-    where j.user_id = v_uid and j.status not in ('queued', 'running') and not j.seen
-    order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
-    limit 1;
-
-    -- The imports that succeeded, newest first. A removed one stays in the list, with its
-    -- removed_at.
-    select coalesce(jsonb_agg(p.job order by p.ended_at desc, p.created_at desc, p.id desc), '[]'::jsonb)
-    into v_past
-    from (
-        select public.logbook_import_job_json(j) as job,
-               coalesce(j.finished_at, j.created_at) as ended_at, j.created_at, j.id
-        from public.logbook_import_jobs j
-        where j.user_id = v_uid and j.status = 'succeeded'
-        order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
-        limit 50
-    ) p;
-
-    select l.paused_until, l.too_many_until into v_paused_until, v_too_many_until
+    -- ONE statement, down to the semicolon, on purpose (see ONE MOMENT above). Do not split it.
+    select
+        -- The open request: at most one, by the unique index.
+        (select public.logbook_import_job_json(j)
+         from public.logbook_import_jobs j
+         where j.user_id = v_uid and j.status in ('queued', 'running')),
+        -- The request that ended last, and the one that ended last among those not seen.
+        -- "Last" is by when it ended; logbook_import_mark_seen() uses the same order.
+        (select public.logbook_import_job_json(j)
+         from public.logbook_import_jobs j
+         where j.user_id = v_uid and j.status not in ('queued', 'running')
+         order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
+         limit 1),
+        (select public.logbook_import_job_json(j)
+         from public.logbook_import_jobs j
+         where j.user_id = v_uid and j.status not in ('queued', 'running') and not j.seen
+         order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
+         limit 1),
+        -- The imports that succeeded, newest first. A removed one stays in the list, with its
+        -- removed_at.
+        (select coalesce(jsonb_agg(p.job order by p.ended_at desc, p.created_at desc, p.id desc), '[]'::jsonb)
+         from (
+             select public.logbook_import_job_json(j) as job,
+                    coalesce(j.finished_at, j.created_at) as ended_at, j.created_at, j.id
+             from public.logbook_import_jobs j
+             where j.user_id = v_uid and j.status = 'succeeded'
+             order by coalesce(j.finished_at, j.created_at) desc, j.created_at desc, j.id desc
+             limit 50
+         ) p),
+        -- The two limits (their function is STABLE, so it reads as of this statement's moment).
+        l.paused_until,
+        l.too_many_until,
+        -- The caller's imported climbs that are not deleted, and their waiting climbs.
+        (select count(*)
+         from public.ascents a
+         where a.user_id = v_uid and a.imported and not a.deleted),
+        (select count(*)
+         from public.logbook_import_waiting w
+         where w.user_id = v_uid)
+    into v_open, v_latest, v_unseen, v_past, v_paused_until, v_too_many_until, v_imported, v_waiting
     from public.logbook_import_limits(v_uid) l;
-
-    select count(*) into v_imported
-    from public.ascents a
-    where a.user_id = v_uid and a.imported and not a.deleted;
-
-    select count(*) into v_waiting
-    from public.logbook_import_waiting w
-    where w.user_id = v_uid;
 
     return jsonb_build_object(
         'available',      v_available,
@@ -1596,8 +1616,11 @@ begin
     perform 1 from public.logbook_import_config c where c.id for update;
     perform 1 from public.logbook_import_jobs j where j.status = 'queued' for update;
 
-    -- 1.
-    delete from public.logbook_import_secrets;
+    -- 1. Every row is meant, and `where true` says so. The clause is not decoration: a hosted
+    -- project refuses a DELETE that has no WHERE clause on the connections the API uses, and
+    -- that reaches a statement inside a function called over the API, as this one is. Without
+    -- the clause the call would raise instead of stopping anything.
+    delete from public.logbook_import_secrets s where true;
     get diagnostics v_logins = row_count;
 
     -- 2.
@@ -1679,6 +1702,20 @@ end $$;
 -- An AFTER trigger: by then the row is written, and the post sits inside the helper's handler,
 -- so a post that cannot be sent never undoes the change that caused it.
 --
+-- A service_error has two sentences: the import service reported it, or the tidy failed a
+-- request that went silent. The tidy says which by a mark, the custom setting
+-- `logbook_import.silent_job`, and the mark has the form of the quiet flag in the second
+-- file: its value is the id of the transaction that is failing the silent request, set for
+-- that transaction only, and it counts only while it names the transaction this trigger runs
+-- in. A plain `on` would not do. A setting can outlive the call that made it (the API serves
+-- one caller after another on the same connections, and a signed-in caller can set a custom
+-- setting for themselves), and a failure reported later on such a connection would be sent to
+-- the owner as a request gone silent. An id left behind names a transaction that is over and
+-- marks nothing. The tidy also empties the setting right after its statement, so a failure
+-- reported later in the SAME transaction is sent as what it is. Unset, empty, or anything
+-- else: service_error. (A row change always has a transaction id by the time an AFTER trigger
+-- runs.)
+--
 -- Private, like the helper: it has no rights of its own and runs as whoever changed the row,
 -- which is always the owner of the tables (no client role can write a request row).
 create or replace function public.logbook_import_jobs_ping()
@@ -1698,7 +1735,7 @@ begin
             perform public.logbook_import_ping_owner('login_unclear');
         elsif new.status = 'failed' and new.code = 'service_error' then
             perform public.logbook_import_ping_owner(
-                case when current_setting('logbook_import.silent_job', true) = 'on'
+                case when current_setting('logbook_import.silent_job', true) = pg_current_xact_id_if_assigned()::text
                      then 'silent_job' else 'service_error' end
             );
         end if;
@@ -1803,6 +1840,22 @@ create policy "People receive their own logbook import nudges"
     );
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- ascents.imported: the hidden mark. It is added LAST in the file on purpose.
+--
+-- Adding a column takes the strongest lock there is on the logbook's table: while it is held
+-- nobody reads a climb and nobody writes one. A lock is kept until its transaction ends, and
+-- the file is one transaction when it is run whole. Added last, the lock is let go the moment
+-- it is taken. Anywhere earlier, every logbook read and write would wait for the rest of the
+-- file. (A second run takes the same lock, for as short a time, and adds nothing.)
+--
+-- The default is a constant, so adding the column rewrites nothing and every climb already
+-- logged reads false. Nothing above needs the column while the file runs: the overview reads
+-- it, and its body is looked at when it is called, not when it is created.
+alter table public.ascents add column if not exists imported boolean not null default false;
+comment on column public.ascents.imported is
+    'True when the climb came from a logbook import.';
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- Account deletion: no change needed. public.delete_user() deletes the caller's row in
 -- auth.users. Requests and waiting climbs cascade from it, a sealed login cascades from its
 -- request, and the invite cascades from the profile, which cascades from the account. The
@@ -1843,7 +1896,9 @@ create policy "People receive their own logbook import nudges"
 --      last_sweep_at is fresh.
 --
 -- To stop new requests and pickups at once, in the SQL Editor:
---     update public.logbook_import_config set enabled = false;
+--     update public.logbook_import_config set enabled = false where id;
+-- (The table has one row. `where id` names it, and keeps the statement one that is accepted
+-- wherever an UPDATE without a WHERE clause is refused.)
 -- Waiting requests stay as they are: their people still see them and can cancel them, and the
 -- tidy still expires them, and deletes their sealed logins, after 24 hours. (The import
 -- service's emergency stop does more in one step: it also deletes every sealed login and

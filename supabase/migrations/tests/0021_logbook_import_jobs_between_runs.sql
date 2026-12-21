@@ -12,7 +12,9 @@
 --   3. keeps a picture of all of it in public._t_rerun_before;
 --   4. hands the service role every privilege on the sealed logins and the right to run the
 --      sweep, as a hosted project's default privileges do for every new table and function,
---      so that the second application has something to take away.
+--      so that the second application has something to take away;
+--   5. checks that the first application added ascents.imported LAST, after everything else
+--      it made.
 -- The second application then runs on top, and 0021_logbook_import_jobs_rls.sql starts by
 -- comparing the database with that picture.
 --
@@ -145,4 +147,53 @@ begin
     assert has_function_privilege('service_role', 'public.logbook_import_sweep()', 'execute'),
         'FAIL: (between runs) the grant on the sweep that the second application must revoke is not in force';
     raise notice 'PASS: (between runs) the service role may run the sweep, as on a hosted project before the migration''s revoke';
+end $$;
+
+-- 5. Where the first application put ascents.imported: last. Adding a column takes the
+-- strongest lock there is on the logbook's table, and a file applied as one transaction keeps
+-- it until its last statement is done. While it is held nobody reads or writes a climb. So the
+-- column is the last thing the file does, and the lock is let go the moment it is taken.
+--
+-- "Last" can be read off. Everything a file creates is numbered from one counter that only
+-- goes up, and the column's default has such a number. It must be higher than that of every
+-- table, index, function, trigger and policy the file made. (Looked at here, between the runs:
+-- the second application drops the triggers and the policies and makes them again, with new
+-- numbers.)
+do $$
+declare v_column oid; v_latest oid; v_what text;
+begin
+    select d.oid into v_column
+    from pg_attrdef d
+    join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+    where d.adrelid = 'public.ascents'::regclass and a.attname = 'imported';
+    assert v_column is not null,
+        'FAIL: (between runs) ascents.imported has no default to tell its place in the file by';
+
+    select o.oid, o.what into v_latest, v_what
+    from (
+        select p.oid, 'the function ' || p.proname as what
+        from pg_proc p
+        where p.pronamespace = 'public'::regnamespace
+          and p.proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)'
+        union all
+        select c.oid, 'the table or index ' || c.relname
+        from pg_class c
+        where c.relnamespace = 'public'::regnamespace and c.relname like 'logbook\_import\_%'
+        union all
+        select t.oid, 'the trigger ' || t.tgname
+        from pg_trigger t
+        where t.tgrelid = 'public.logbook_import_jobs'::regclass and not t.tgisinternal
+        union all
+        select pol.oid, 'the policy "' || pol.polname || '"'
+        from pg_policy pol
+        where pol.polname in ('Users read their own import jobs', 'People receive their own logbook import nudges')
+    ) o
+    order by o.oid desc
+    limit 1;
+    -- (Whether the triggers and the policies are all there is not asked here: the assertions
+    -- about each of them say so. The column is compared with whatever the file did make.)
+    assert v_latest is not null, 'FAIL: (between runs) the first application made nothing to compare the column with';
+    assert v_column > v_latest,
+        format('FAIL: (between runs) ascents.imported was not added last: %s was made after it', v_what);
+    raise notice 'PASS: (between runs) the first application added ascents.imported last, after every table, index, function, trigger and policy it made';
 end $$;
