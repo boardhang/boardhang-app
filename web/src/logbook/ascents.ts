@@ -16,7 +16,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase/client'
 import { useAuth } from '../auth/AuthProvider'
-import { utcDay } from './attemptId'
+import { utcDay } from './sessions'
 
 export interface Ascent {
   id: string
