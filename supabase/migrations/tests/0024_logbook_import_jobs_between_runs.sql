@@ -1,4 +1,4 @@
--- Loaded BETWEEN the two applications of 0021_logbook_import_jobs.sql in the 0021 case (see
+-- Loaded BETWEEN the two applications of 0024_logbook_import_jobs.sql in the 0024 case (see
 -- run_rls_test.sh). Not an assertion file of its own: it has no case and no label.
 --
 -- "Safe to run twice" has to hold on a database that is in use, where the owner has turned the
@@ -15,7 +15,7 @@
 --      so that the second application has something to take away;
 --   5. checks that the first application added ascents.imported LAST, after everything else
 --      it made.
--- The second application then runs on top, and 0021_logbook_import_jobs_rls.sql starts by
+-- The second application then runs on top, and 0024_logbook_import_jobs_rls.sql starts by
 -- comparing the database with that picture.
 --
 -- public._t_state() is made here and used by the assertion file as well: everything the import

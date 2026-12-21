@@ -1,5 +1,5 @@
--- Assertions for 0021_logbook_import_jobs.sql and 0022_logbook_import_save.sql on a database
--- that has no pg_cron. Run after the same chain as 0022_logbook_import_save_rls.sql WITHOUT
+-- Assertions for 0024_logbook_import_jobs.sql and 0025_logbook_import_save.sql on a database
+-- that has no pg_cron. Run after the same chain as 0025_logbook_import_save_rls.sql WITHOUT
 -- stub_cron.sql (see run_rls_test.sh).
 --
 -- pg_cron is switched on by hand in the dashboard, and the migrations must apply on a project

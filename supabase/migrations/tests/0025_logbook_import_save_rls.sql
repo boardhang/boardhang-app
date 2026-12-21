@@ -1,9 +1,9 @@
--- Assertions for 0022_logbook_import_save.sql. Run after stub_supabase.sql +
+-- Assertions for 0025_logbook_import_save.sql. Run after stub_supabase.sql +
 -- stub_default_privileges.sql + 0002 + 0006 + 0007 + stub_realtime.sql + 0012 +
--- stub_extensions.sql + stub_cron.sql + 0021 + 0022 + 0021 + 0022 (see run_rls_test.sh): both
+-- stub_extensions.sql + stub_cron.sql + 0024 + 0025 + 0024 + 0025 (see run_rls_test.sh): both
 -- files say they are safe to run twice, and the assertions run on what two applications leave.
 -- The runner's post-migration grant block deliberately does not name the import's tables (see
--- 0021_logbook_import_jobs_rls.sql).
+-- 0024_logbook_import_jobs_rls.sql).
 --
 -- Behaviours under test:
 --   (0) the harness: Supabase's default privileges, the cron stub, uuid-ossp.
@@ -23,7 +23,7 @@
 --   (V) the owner's list of the most-waited problems: its counts, its order, and that no
 --       client role can read it.
 --   (B) the back-out statements of the migration's manual steps.
--- The save, the release and the removal are not in 0022 yet. Where a scenario needs "one of
+-- The save, the release and the removal are not in 0025 yet. Where a scenario needs "one of
 -- the import's functions", a test-only SECURITY DEFINER function stands in for it.
 --
 -- Every negative case RAISEs if the denied thing was allowed; psql runs with ON_ERROR_STOP,
@@ -66,7 +66,7 @@ drop table public._default_privilege_probe;
 
 -- (0b) The pg_cron stub is in this chain. A migration schedules inside a guard that does nothing
 -- when there is no `cron` schema, so a chain that forgot the stub would pass with nothing
--- scheduled. This fails instead. (0021_logbook_import_jobs_rls.sql checks how the stub behaves.)
+-- scheduled. This fails instead. (0024_logbook_import_jobs_rls.sql checks how the stub behaves.)
 do $$
 begin
     assert to_regnamespace('cron') is not null and to_regprocedure('cron.schedule(text, text, text)') is not null,
@@ -89,8 +89,8 @@ begin
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- (1) Both files applied twice, in the order 0021, 0022, 0021, 0022, and raised nothing (the
--- runner stops on the first error). What 0021 makes is there, once.
+-- (1) Both files applied twice, in the order 0024, 0025, 0024, 0025, and raised nothing (the
+-- runner stops on the first error). What 0024 makes is there, once.
 do $$
 begin
     assert to_regclass('public.logbook_import_config') is not null
@@ -98,10 +98,10 @@ begin
         'FAIL: the import''s tables are not there after both files ran twice';
     assert (select count(*) from public.logbook_import_config) = 1,
         'FAIL: applying the files twice did not leave exactly one config row';
-    raise notice 'PASS: (1) 0021 and 0022 apply twice in turn and leave one config row';
+    raise notice 'PASS: (1) 0024 and 0025 apply twice in turn and leave one config row';
 end $$;
 
--- (1b) What 0022 makes is there, once: its four functions (none of them a second time under
+-- (1b) What 0025 makes is there, once: its four functions (none of them a second time under
 -- another list of arguments), its trigger, its index and its view. The blocks below check each
 -- of them closely.
 do $$
@@ -114,14 +114,14 @@ begin
                                 'logbook_import_quiet_nudges', 'catalog_hold_key'))
            = array['ascents_emit_activity()', 'ascents_pin_imported()', 'catalog_hold_key(p_holds jsonb)',
                    'logbook_import_quiet_nudges()'],
-        'FAIL: (1b) the four functions of 0022 are not there exactly once each';
+        'FAIL: (1b) the four functions of 0025 are not there exactly once each';
     assert (select count(*) from pg_trigger t
             where t.tgrelid = 'public.ascents'::regclass and t.tgname = 'ascents_pin_imported') = 1,
         'FAIL: (1b) the pin trigger is not on ascents exactly once';
     assert (select c.relkind = 'i' from pg_class c where c.oid = to_regclass('public.catalog_problems_hold_key_idx'))
        and (select c.relkind = 'v' from pg_class c where c.oid = to_regclass('public.logbook_import_most_waited')),
         'FAIL: (1b) the fingerprint index or the most-waited view is missing';
-    raise notice 'PASS: (1b) 0022 applied twice leaves its four functions, its trigger, its index and its view, once each';
+    raise notice 'PASS: (1b) 0025 applied twice leaves its four functions, its trigger, its index and its view, once each';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1750,7 +1750,7 @@ drop database _t_other_collation;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (V) The owner's list of the most-waited problems: public.logbook_import_most_waited.
 --
--- A climb on a problem the catalog does not have waits in logbook_import_waiting (0021). The
+-- A climb on a problem the catalog does not have waits in logbook_import_waiting (0024). The
 -- view has one row for each problem climbs wait for (a board, an angle and a fingerprint), with
 -- the name most of them carry and how many people and how many climbs wait, most people
 -- first. It is for the owner, in the dashboard. No client role may read it, or the table under
@@ -1917,7 +1917,7 @@ begin
 end $$;
 
 -- (V4) The list follows the waiting table. One of the two people who wait for A deletes their
--- account, and their waiting climb goes with it (0021's foreign key): A is now waited for by
+-- account, and their waiting climb goes with it (0024's foreign key): A is now waited for by
 -- one person with one climb, and takes its place among the three such problems, which come in
 -- the order of board, angle and fingerprint.
 do $$
@@ -2114,4 +2114,4 @@ begin
     raise notice 'PASS: (B4) the back-out ran inside a transaction that was rolled back: the pin and the quiet flag are in place again';
 end $$;
 
-\echo 'ALL 0022 LOGBOOK IMPORT SAVE ASSERTIONS PASSED'
+\echo 'ALL 0025 LOGBOOK IMPORT SAVE ASSERTIONS PASSED'

@@ -1,9 +1,9 @@
--- 0022_logbook_import_save.sql
+-- 0025_logbook_import_save.sql
 -- Logbook import, the second of two files: the part that writes climbs into a logbook.
--- 0021_logbook_import_jobs.sql is the first. It holds every table and column of the import;
--- this file needs it, and nothing in 0021 needs this file.
+-- 0024_logbook_import_jobs.sql is the first. It holds every table and column of the import;
+-- this file needs it, and nothing in 0024 needs this file.
 --
--- What it is for. An imported climb carries a hidden mark, ascents.imported (0021). This file
+-- What it is for. An imported climb carries a hidden mark, ascents.imported (0024). This file
 -- decides who may write that mark, lets the import write many climbs without nudging a live
 -- session once for each, gives a problem's holds the fingerprint by which a waiting climb
 -- finds its problem in the catalog, and gives the owner a list of the problems most waited
@@ -117,7 +117,7 @@
 --   It is made with security_invoker: it reads the waiting table with the rights of whoever
 --   asks, never with its owner's. Every privilege on it is revoked from PUBLIC, anon and
 --   authenticated. Were SELECT on it granted back by mistake, the read would still be refused
---   at the waiting table, which has no client privilege and no policy (0021).
+--   at the waiting table, which has no client privilege and no policy (0024).
 --
 -- What makes it safe. It creates no table and changes no row. Two things in it run on every
 -- write to a logbook, and one on every write to the catalog:
@@ -128,7 +128,7 @@
 --   • the fingerprint function never raises, so it cannot refuse a catalog write.
 -- After the extension the file runs a guard, and stops there, before anything else is made,
 -- on a database older than Postgres 15 (the view's security_invoker needs it) and on one
--- where 0021 has not been applied (the pin would then fail every logbook write, for want of
+-- where 0024 has not been applied (the pin would then fail every logbook write, for want of
 -- the column).
 --
 -- Safe to run twice: the functions, the trigger and the view are replaced in place (the
@@ -150,7 +150,7 @@ create extension if not exists "uuid-ossp" with schema extensions;
 do $$
 begin
     if current_setting('server_version_num')::int < 150000 then
-        raise exception '0022_logbook_import_save.sql needs Postgres 15 or newer, and this is %',
+        raise exception '0025_logbook_import_save.sql needs Postgres 15 or newer, and this is %',
             current_setting('server_version');
     end if;
     if to_regclass('public.logbook_import_waiting') is null
@@ -158,7 +158,7 @@ begin
                       where a.attrelid = to_regclass('public.ascents')
                         and a.attname = 'imported'
                         and not a.attisdropped) then
-        raise exception 'public.ascents has no "imported" column, or public.logbook_import_waiting is missing: apply 0021_logbook_import_jobs.sql first';
+        raise exception 'public.ascents has no "imported" column, or public.logbook_import_waiting is missing: apply 0024_logbook_import_jobs.sql first';
     end if;
 end $$;
 
@@ -329,7 +329,7 @@ comment on view public.logbook_import_most_waited is
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Manual steps (no SQL equivalent), in this order:
---   1. Apply 0021_logbook_import_jobs.sql, then this file straight after it (SQL Editor →
+--   1. Apply 0024_logbook_import_jobs.sql, then this file straight after it (SQL Editor →
 --      paste + Run, or `supabase db push`). Building the index reads every catalog problem
 --      once and takes a few seconds. The catalog can be read meanwhile; writes to it wait.
 --      Logbook writes wait only for the moment at the end in which the trigger is made.
@@ -364,7 +364,7 @@ comment on view public.logbook_import_most_waited is
 -- made it.
 -- What that gives up: a signed-in person can again set the mark on their own climbs through
 -- the API, as between the two files, and the quiet flag quiets nothing. So keep the import
--- switched off meanwhile (0021: update public.logbook_import_config set enabled = false where id;),
+-- switched off meanwhile (0024: update public.logbook_import_config set enabled = false where id;),
 -- and apply this file again to put both back.
 -- The fingerprint, its index and the view take no part in a logbook write, and stay. If it is
 -- a write to the CATALOG that misbehaves, drop the index instead, and apply this file again

@@ -54,7 +54,7 @@ class HoldKeyTest(unittest.TestCase):
         # here, so neither copy can change what it answers without one of the two suites
         # failing.
         sql = (_SCRIPT.parents[1] / "supabase" / "migrations" / "tests"
-               / "0022_logbook_import_save_rls.sql").read_text(encoding="utf-8")
+               / "0025_logbook_import_save_rls.sql").read_text(encoding="utf-8")
         start = sql.index("insert into public._t_vectors")
         block = sql[start:sql.index(";\n", start)]
         rows = re.findall(r"^\s*\(\d+,", block, flags=re.M)

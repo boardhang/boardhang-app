@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019, and the logbook import's 0021 and 0022) gets Supabase's defaults BEFORE the migration
+# (0019, and the logbook import's 0024 and 0025) gets Supabase's defaults BEFORE the migration
 # instead, from stub_default_privileges.sql at the head of its chain, and its tables are left
 # out of the grant block. See that file.
 #
@@ -117,8 +117,8 @@ begin
   -- after the migration would undo that revoke and leave nothing to test. The 0019 chain loads
   -- stub_default_privileges.sql before the migration instead, so the tables are created with
   -- Supabase's default grants and the migration's own REVOKEs are what the assertions exercise.
-  -- 0021 and 0022 chains: the logbook import's tables (logbook_import_config, _access, _jobs,
-  -- _secrets and _waiting) are NOT granted here either, for the same reason: 0021 REVOKEs, and
+  -- 0024 and 0025 chains: the logbook import's tables (logbook_import_config, _access, _jobs,
+  -- _secrets and _waiting) are NOT granted here either, for the same reason: 0024 REVOKEs, and
   -- its chains load stub_default_privileges.sql first.
 end $$;
 SQL
@@ -474,17 +474,17 @@ gym-0009: address
 gym-0010: website
 !gym-0001'
 
-# 0021: logbook import requests — the invite list, the switches, a person's import request with
+# 0024: logbook import requests — the invite list, the switches, a person's import request with
 # its sealed login, and the functions a signed-in person may call. The migration REVOKEs, so
 # stub_default_privileges.sql comes FIRST and its tables stay out of the grant block (see that
 # file, and the note in the grant block above). Needs ascents (0002), the catalog (0006),
 # sessions (0007) and the realtime stub with 0012; stub_extensions.sql and stub_cron.sql stand in
-# for what the hosted project has switched on. 0021 is in the chain TWICE: it says it is safe to
-# run on top of itself. Between the two, 0021_logbook_import_jobs_between_runs.sql (not a
+# for what the hosted project has switched on. 0024 is in the chain TWICE: it says it is safe to
+# run on top of itself. Between the two, 0024_logbook_import_jobs_between_runs.sql (not a
 # migration) checks what the first application left and puts the database in use, so the second
 # application runs on a switched-on import with a waiting request, and the assertions start by
-# comparing. 0022 is NOT in this chain: nothing in 0021 may need it.
-run_case "$HERE/0021_logbook_import_jobs_rls.sql" \
+# comparing. 0025 is NOT in this chain: nothing in 0024 may need it.
+run_case "$HERE/0024_logbook_import_jobs_rls.sql" \
   "$HERE/stub_default_privileges.sql" \
   "$HERE/../0002_logbook_sync.sql" \
   "$HERE/../0006_catalog_problems.sql" \
@@ -493,13 +493,13 @@ run_case "$HERE/0021_logbook_import_jobs_rls.sql" \
   "$HERE/../0012_session_realtime.sql" \
   "$HERE/stub_extensions.sql" \
   "$HERE/stub_cron.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/0021_logbook_import_jobs_between_runs.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql"
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/0024_logbook_import_jobs_between_runs.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql"
 
-# 0022: the part of the logbook import that writes climbs. Same chain, then 0021, 0022, 0021,
-# 0022: 0022 needs 0021, and both say they are safe to run on top of themselves and each other.
-run_case "$HERE/0022_logbook_import_save_rls.sql" \
+# 0025: the part of the logbook import that writes climbs. Same chain, then 0024, 0025, 0024,
+# 0025: 0025 needs 0024, and both say they are safe to run on top of themselves and each other.
+run_case "$HERE/0025_logbook_import_save_rls.sql" \
   "$HERE/stub_default_privileges.sql" \
   "$HERE/../0002_logbook_sync.sql" \
   "$HERE/../0006_catalog_problems.sql" \
@@ -508,15 +508,15 @@ run_case "$HERE/0022_logbook_import_save_rls.sql" \
   "$HERE/../0012_session_realtime.sql" \
   "$HERE/stub_extensions.sql" \
   "$HERE/stub_cron.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/../0022_logbook_import_save.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/../0022_logbook_import_save.sql"
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql"
 
-# 0021 and 0022 on a database with no pg_cron: the chain of the case above WITHOUT stub_cron.sql.
+# 0024 and 0025 on a database with no pg_cron: the chain of the case above WITHOUT stub_cron.sql.
 # pg_cron is switched on by hand in the dashboard, so both files must apply (and apply again)
 # where that has not been done, and schedule nothing there.
-run_case "$HERE/0022_logbook_import_without_cron.sql" \
+run_case "$HERE/0025_logbook_import_without_cron.sql" \
   "$HERE/stub_default_privileges.sql" \
   "$HERE/../0002_logbook_sync.sql" \
   "$HERE/../0006_catalog_problems.sql" \
@@ -524,12 +524,12 @@ run_case "$HERE/0022_logbook_import_without_cron.sql" \
   "$HERE/stub_realtime.sql" \
   "$HERE/../0012_session_realtime.sql" \
   "$HERE/stub_extensions.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/../0022_logbook_import_save.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/../0022_logbook_import_save.sql"
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql"
 
-# 0012's whole suite again, on what 0021 and 0022 leave: the two files add a column to ascents
+# 0012's whole suite again, on what 0024 and 0025 leave: the two files add a column to ascents
 # and work on the tables the session nudge reads, so the nudge and its receive policy must
 # behave as they did. The 0012 chain, with the catalog (0006) and stub_extensions.sql, which the
 # two files need, and then both of them.
@@ -540,22 +540,22 @@ run_case --label "0012_session_realtime_rls_after_logbook_import_save" "$HERE/00
   "$HERE/stub_realtime.sql" \
   "$HERE/../0012_session_realtime.sql" \
   "$HERE/stub_extensions.sql" \
-  "$HERE/../0021_logbook_import_jobs.sql" \
-  "$HERE/../0022_logbook_import_save.sql"
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql"
 
-# 0022's guard. 0022 needs 0021: its pin trigger reads ascents.imported, and on a database
+# 0025's guard. 0025 needs 0024: its pin trigger reads ascents.imported, and on a database
 # without that column every logbook write would fail from the moment the trigger is there. So
-# the file runs a guard straight after the extension. Here 0021 has NOT been applied, and 0022
+# the file runs a guard straight after the extension. Here 0024 has NOT been applied, and 0025
 # is EXPECTED TO FAIL, at its guard and nowhere else, leaving a logbook that writes as before.
 run_0022_guard_case() {
-  selected "0022_logbook_import_guard" || return 0
+  selected "0025_logbook_import_guard" || return 0
   local container="mb-rls-test-$$-0022_logbook_import_guard"
 
   cleanup() { docker rm -f -v "$container" >/dev/null 2>&1 || true; }
   trap cleanup RETURN
   trap "docker rm -f -v '$container' >/dev/null 2>&1 || true" EXIT
 
-  echo "── case: 0022 guard (0021 has not been applied)"
+  echo "── case: 0025 guard (0024 has not been applied)"
   echo "→ starting throwaway postgres ($IMAGE)…"
   docker run -d --name "$container" -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=app "$IMAGE" >/dev/null
   for _ in $(seq 1 60); do
@@ -567,7 +567,7 @@ run_0022_guard_case() {
 
   local psql_in=(docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d app)
 
-  echo "→ loading the stubs and everything 0021 needs, but not 0021…"
+  echo "→ loading the stubs and everything 0024 needs, but not 0024…"
   "${psql_in[@]}" < "$HERE/stub_supabase.sql"
   "${psql_in[@]}" < "$HERE/stub_default_privileges.sql"
   "${psql_in[@]}" < "$HERE/../0002_logbook_sync.sql"
@@ -577,14 +577,14 @@ run_0022_guard_case() {
   "${psql_in[@]}" < "$HERE/../0012_session_realtime.sql"
   "${psql_in[@]}" < "$HERE/stub_extensions.sql"
 
-  echo "→ applying 0022_logbook_import_save.sql, which must stop at its guard…"
+  echo "→ applying 0025_logbook_import_save.sql, which must stop at its guard…"
   local out
-  if out="$("${psql_in[@]}" < "$HERE/../0022_logbook_import_save.sql" 2>&1)"; then
-    echo "❌ FAIL: 0022_logbook_import_save.sql applied on a database without 0021"
+  if out="$("${psql_in[@]}" < "$HERE/../0025_logbook_import_save.sql" 2>&1)"; then
+    echo "❌ FAIL: 0025_logbook_import_save.sql applied on a database without 0024"
     exit 1
   fi
-  if ! grep -q 'apply 0021_logbook_import_jobs.sql first' <<<"$out"; then
-    echo "❌ FAIL: 0022_logbook_import_save.sql stopped, but not at its guard:"
+  if ! grep -q 'apply 0024_logbook_import_jobs.sql first' <<<"$out"; then
+    echo "❌ FAIL: 0025_logbook_import_save.sql stopped, but not at its guard:"
     echo "$out"
     exit 1
   fi
@@ -619,11 +619,11 @@ begin
     reset role;
     assert (select count(*) from public.ascents where user_id = v_p and stars = 4) = 1,
         'FAIL: after the stopped migration a person''s logbook write was not stored';
-    raise notice 'PASS: without 0021 the migration stops at its guard, makes nothing that touches a logbook or the catalog, and a logbook writes as before';
+    raise notice 'PASS: without 0024 the migration stops at its guard, makes nothing that touches a logbook or the catalog, and a logbook writes as before';
 end $$;
 SQL
 
-  echo "✅ 0022 guard passed"
+  echo "✅ 0025 guard passed"
   echo
   cleanup
   trap - RETURN EXIT

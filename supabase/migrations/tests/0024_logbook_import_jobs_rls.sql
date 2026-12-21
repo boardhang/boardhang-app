@@ -1,7 +1,7 @@
--- Assertions for 0021_logbook_import_jobs.sql. Run after stub_supabase.sql +
+-- Assertions for 0024_logbook_import_jobs.sql. Run after stub_supabase.sql +
 -- stub_default_privileges.sql + 0002 + 0006 + 0007 + stub_realtime.sql + 0012 +
--- stub_extensions.sql + stub_cron.sql + 0021 + 0021_logbook_import_jobs_between_runs.sql + 0021
--- (see run_rls_test.sh). 0022 is NOT in this chain: nothing in 0021 may need it. The runner's
+-- stub_extensions.sql + stub_cron.sql + 0024 + 0024_logbook_import_jobs_between_runs.sql + 0024
+-- (see run_rls_test.sh). 0025 is NOT in this chain: nothing in 0024 may need it. The runner's
 -- post-migration grant block deliberately does not name the import's tables: they are created
 -- with Supabase's default grants (the stub), and the migration's own REVOKEs and GRANTs are
 -- what these assertions exercise.
@@ -174,17 +174,17 @@ end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (R) Safe to run twice
--- Between the two applications of 0021 the runner loaded
--- 0021_logbook_import_jobs_between_runs.sql. It checked that the first application left the
+-- Between the two applications of 0024 the runner loaded
+-- 0024_logbook_import_jobs_between_runs.sql. It checked that the first application left the
 -- import switched off, then put the database in use and kept a picture of it. The second
 -- application ran on top of that, and must have changed none of it.
 do $$
 begin
     assert to_regclass('public._t_rerun_before') is not null,
-        'FAIL: the between-runs seed did not run (is 0021_logbook_import_jobs_between_runs.sql in the chain, '
-        'between the two applications of 0021?)';
+        'FAIL: the between-runs seed did not run (is 0024_logbook_import_jobs_between_runs.sql in the chain, '
+        'between the two applications of 0024?)';
     assert public._t_state() = (select state from public._t_rerun_before),
-        'FAIL: (R) the second application of 0021 changed data. Before: '
+        'FAIL: (R) the second application of 0024 changed data. Before: '
         || (select state::text from public._t_rerun_before) || ' After: ' || public._t_state()::text;
     -- The things that matter most, once more in plain words.
     assert (select enabled and line_stopped and key_id = 'rerun-key'
@@ -200,7 +200,7 @@ begin
     assert (select imported from public.ascents where id = '0e000000-0000-4000-8000-0000000000c1')
        and not (select imported from public.ascents where id = '0e000000-0000-4000-8000-0000000000c2'),
         'FAIL: (R) the second application changed the mark on a climb';
-    raise notice 'PASS: (R) applying 0021 a second time, on a database in use, changed no row: the switch, the config, the invite, the requests, the sealed login, the waiting climb and the logbook are as they were';
+    raise notice 'PASS: (R) applying 0024 a second time, on a database in use, changed no row: the switch, the config, the invite, the requests, the sealed login, the waiting climb and the logbook are as they were';
 end $$;
 
 -- (Rb) The two triggers on the request rows and the policy for listening are there once each
@@ -243,7 +243,7 @@ declare v_calls text[]; v_command text;
 begin
     select array_agg(c.fn order by c.id) into v_calls from cron._test_calls c where c.job_name like 'logbook_import_sweep%';
     assert v_calls = array['schedule', 'schedule'],
-        'FAIL: (Rc) two applications of 0021 did not ask the scheduler for the sweep exactly twice, and for nothing else: '
+        'FAIL: (Rc) two applications of 0024 did not ask the scheduler for the sweep exactly twice, and for nothing else: '
         || coalesce(v_calls::text, '<no call>');
     assert (select count(*) from cron.job j where j.jobname = 'logbook_import_sweep') = 1,
         'FAIL: (Rc) there is not exactly one scheduled job named logbook_import_sweep';
@@ -259,7 +259,7 @@ begin
     execute v_command;
     assert (select last_sweep_at = now() from public.logbook_import_config),
         'FAIL: (Rc) running the scheduled command did not stamp the sweep''s time';
-    raise notice 'PASS: (Rc) two applications of 0021 leave one scheduled job, logbook_import_sweep, every 5 minutes; its command runs the sweep';
+    raise notice 'PASS: (Rc) two applications of 0024 leave one scheduled job, logbook_import_sweep, every 5 minutes; its command runs the sweep';
 end $$;
 
 -- That database is cleared the way an account goes: its rows follow it (D checks each table).
@@ -793,7 +793,7 @@ begin
     end loop;
     -- The service role. On the sealed logins it must hold NOTHING, and the migration is what
     -- sees to that: between the two applications the role was granted every privilege on that
-    -- table (0021_logbook_import_jobs_between_runs.sql, which also saw it read a sealed login),
+    -- table (0024_logbook_import_jobs_between_runs.sql, which also saw it read a sealed login),
     -- so what is checked here is the second application's REVOKE. On the other four tables the
     -- migration hands that role nothing: it has no default grants in this harness
     -- (stub_default_privileges.sql), so anything it held there would be a GRANT written in the
@@ -5919,4 +5919,4 @@ begin
     perform public._t_end('D');
 end $$;
 
-\echo 'ALL 0021 LOGBOOK IMPORT JOBS ASSERTIONS PASSED'
+\echo 'ALL 0024 LOGBOOK IMPORT JOBS ASSERTIONS PASSED'

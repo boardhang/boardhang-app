@@ -1,4 +1,4 @@
--- 0021_logbook_import_jobs.sql
+-- 0024_logbook_import_jobs.sql
 -- Logbook import from a MoonBoard login, the first of two files: who may ask for an import, the
 -- switches, the import request with its sealed login, what a signed-in person may call, what
 -- the import service may call, the scheduled sweep, the owner ping and the live nudge.
@@ -1865,7 +1865,7 @@ comment on column public.ascents.imported is
 --   1. In the dashboard, check that pg_net and pg_cron are switched on (Database → Extensions)
 --      and that Realtime authorization for private topics is on (as for 0012).
 --   2. Apply this migration to the Supabase project (SQL Editor → paste + Run, or
---      `supabase db push`), and 0022_logbook_import_save.sql straight after it.
+--      `supabase db push`), and 0025_logbook_import_save.sql straight after it.
 --   3. Check the schedule, in the SQL Editor:
 --          select jobname, schedule, command from cron.job where jobname = 'logbook_import_sweep';
 --      One row, `*/5 * * * *`. Within 5 minutes logbook_import_config.last_sweep_at is stamped,
