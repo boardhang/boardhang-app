@@ -55,7 +55,9 @@ detected Next.js defaults are right, and setting a Root Directory here fights
 The build reads the `gyms` table, so `boardhang-site` needs two variables in its
 **Production** environment:
 
-- `SUPABASE_URL` — the production project's URL.
+- `SUPABASE_URL` — the production project's URL. `next.config.ts` also builds from it the one
+  place `next/image` may fetch from, the project's `gym-photos` bucket; a production build
+  whose value is not a plain `https://` host fails.
 - `SUPABASE_SERVICE_ROLE_KEY` — the service-role key, added as a **sensitive** variable.
   Never give it a `NEXT_PUBLIC_` name: it is read only in the server-only module
   `lib/gyms-source.ts` and must never reach a browser.
@@ -65,7 +67,7 @@ local `npm run build` needs them too, and the shell's `SUPABASE_*` variables are
 **production** — never build with them. A local build needs a project with at least 600 gyms
 and its service-role key set inline (`env -u SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY
 SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… npm run build`), or a local stand-in that answers
-`/rest/v1/gyms` like PostgREST. `npm test` needs neither: it runs on fixtures.
+`/rest/v1/gyms` like PostgREST (gym photos do not load against a stand-in on `http`). `npm test` needs neither: it runs on fixtures.
 
 ### If you ever re-add the apex domain in the dashboard
 
