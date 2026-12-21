@@ -11,7 +11,9 @@ admin reviews flags, confirms or undoes reports, and can pause intake. No accoun
 for any of it, and nobody but the app admin can add a gym.
 
 **What is on `main` so far:** the database, the owner's scripts, the nightly backup, and the
-site's `/gyms` pages, which read the table. The app's gym map, gym step, reporting and
+site's `/gyms` pages, which read the table. Gym photos have their table, their bucket, their
+commands and their own backup; the pages still show the photos kept in the site's code until
+the site switch ([Rollout](#rollout), part four). The app's gym map, gym step, reporting and
 flagging are not on `main` yet: the pages do not link to them (`APP_MAP_LIVE` is off, see
 [Indexing and the two switches](#indexing-and-the-two-switches)). Where this doc says what
 the app shows or sends, it describes what the data and the two functions are built for. The
@@ -19,6 +21,7 @@ sections on the app's screens return with the code they describe.
 
 **Key files:** `supabase/migrations/0019_gyms.sql` (the four tables and two functions) ·
 `supabase/migrations/0020_gyms_identity.sql` (what the `gyms` table refuses) ·
+`supabase/migrations/0021_gym_photos.sql` (the photo table and the photo bucket) ·
 `gym-data/README.md` (where the data comes from, and its credit) ·
 `scripts/gym_lib.py` (record shape, board table, slugs, ids, validation, the escaping of
 printed names and notes) · `scripts/gym_cli.py` (what the table scripts print the same
@@ -26,17 +29,24 @@ way) · `scripts/gym_admin.py` (the owner's tool) · `scripts/confirm_gyms.py` (
 from a filled-in sheet) · `scripts/find_gym_addresses.py` (finds and checks addresses, takes
 a reviewed sheet of them) · `scripts/find_gym_instagram.py` (the same for Instagram handles)
 · `scripts/publish_board_table.py` (copies the board table into `gym-data/` and `site/`) ·
-`scripts/export_gyms.py` and `.github/workflows/gym-backup.yml` (the nightly backup) ·
+`scripts/gym_photo_lib.py` (what a photo file may hold, the cut that removes the rest, the
+stored name) · `scripts/gym_photo_prepare.swift` (re-makes a photo the cut cannot clean, on
+a Mac) · `scripts/catalog_lib.py` (the calls to the table and to Storage) ·
+`scripts/carry_over_gym_photos.py` (the one-off that moves the site's ten photos over) ·
+`scripts/export_gyms.py`, `scripts/export_gym_photos.py` and
+`.github/workflows/gym-backup.yml` (the two nightly backups) ·
 `site/lib/gyms-source.ts` (the site's read of the table) · `site/lib/boards.generated.json`
 (the site's copy of the board table) · `site/app/gyms/**` (the pages) ·
 `site/components/gym-*.tsx` (their shared parts and the map) · `site/lib/gyms.ts` (the
 directory over the gyms read, and every link a page makes) · `site/lib/gym-indexing.ts` (the
 indexing rule and the two switches) · `site/lib/gym-photos.ts` (photos, kept by hand) ·
 `site/lib/continents.ts` (the front page's grouping).
-Tests: `supabase/migrations/tests/0019_gyms_rls.sql` and `0020_gyms_identity.sql` (run by
-`run_rls_test.sh`), `scripts/tests/test_gym_lib.py`, `test_gym_admin.py`,
-`test_confirm_gyms.py`, `test_find_gym_addresses.py`, `test_find_gym_instagram.py`,
-`test_publish_board_table.py`, `test_export_gyms.py`; `site/lib/gyms-source.test.ts` (the
+Tests: `supabase/migrations/tests/0019_gyms_rls.sql`, `0020_gyms_identity.sql` and
+`0021_gym_photos_rls.sql` (run by `run_rls_test.sh`), `scripts/tests/test_gym_lib.py`,
+`test_gym_admin.py`, `test_confirm_gyms.py`, `test_find_gym_addresses.py`,
+`test_find_gym_instagram.py`, `test_publish_board_table.py`, `test_export_gyms.py`,
+`test_gym_photo_lib.py`, `test_catalog_lib_storage.py`, `test_export_gym_photos.py`,
+`test_carry_over_gym_photos.py`; `site/lib/gyms-source.test.ts` (the
 read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms.test.ts`,
 `gym-indexing.test.ts`, `gym-photos.test.ts`, `continents.test.ts`.
 
@@ -46,8 +56,11 @@ read, over a fake table), `gym-pages.test.tsx` (the pages over a fixture), `gyms
 | --- | --- | --- |
 | The table `gyms` in Supabase | Every field of a gym | The table editor and the owner's scripts (`gym_admin.py`, `confirm_gyms.py`, the address and Instagram sheets); a climber's report changes `state` and `boards` only |
 
-There is no gym list file. The nightly backup branch is a copy for history, and nothing
-reads it. A board's `boardName` and hold-set names are not in the database; the scripts,
+| The table `gym_photos` and the bucket `gym-photos` in Supabase | A gym's photos: the files, their descriptions, credits and order | `gym_admin.py add-photo` and `remove-photo`; the table editor for a description, a credit or the order |
+
+There is no gym list file. The nightly backup branch and the private photo backup are
+copies for history, and nothing reads them. Until the site switch the pages show the photos
+in `site/lib/gym-photos.ts`, not the table's. A board's `boardName` and hold-set names are not in the database; the scripts,
 the site and the app take them from their board tables.
 
 ## Data flow
@@ -75,6 +88,11 @@ the site and the app take them from their board tables.
 
  app's gym sheet, add flow ── flag_gym_setup ──► gym_flags
  gym_admin.py ──► gym_reports, gym_flags, gym_report_settings
+
+ gym_admin.py add-photo, remove-photo ──► gym_photos table and gym-photos bucket (0021)
+   (the file is prepared on the owner's Mac first)        │
+                                                          └─► nightly GitHub Action,
+                                                              export_gym_photos.py ──► private repository
 ```
 
 The site reads the table when it is built and again once a day, so a change made in the
@@ -151,9 +169,10 @@ saying no gym is listed there now. That page is noindex and out of the sitemap.
 
 ## The database
 
-Migrations `supabase/migrations/0019_gyms.sql` (the four tables and the two functions) and
-`0020_gyms_identity.sql` (what a gym's own fields must be). Their headers carry the
-reasoning; this is the contract.
+Migrations `supabase/migrations/0019_gyms.sql` (the four tables and the two functions),
+`0020_gyms_identity.sql` (what a gym's own fields must be) and `0021_gym_photos.sql` (the
+photo table and bucket, see [Gym photos](#gym-photos)). Their headers carry the reasoning;
+this is the contract.
 
 | Table | Holds | Client access |
 | --- | --- | --- |
@@ -161,9 +180,10 @@ reasoning; this is the contract.
 | `gym_reports` | Append-only log of every accepted report: what was sent, `applied` (it became one of the gym's boards), `further` (it was added to a gym that already listed a board), `voided` (the owner undid it). | None. |
 | `gym_flags` | One row per flag: every board listed at that moment (`listed_boards`), the board the flag is about (`about_layout_id`, `about_angle`), the suggested setup, the note, `resolved`. | None. |
 | `gym_report_settings` | One row: `reports_open`, `flags_open`. | None. |
+| `gym_photos` | One row per photo of a gym: the gym, the file's path in the bucket, the description, the credit, the place in the gym's order. | None. |
 
 Rows in the two logs are never deleted. Their `user_id` is set to null when the account is
-deleted, so the record stays and the link goes. Row level security is on for all four
+deleted, so the record stays and the link goes. Row level security is on for all five
 tables, with one policy in total (the public read of `gyms`). The owner's scripts use the
 service-role key; no policy or function reads an admin claim.
 
@@ -330,6 +350,57 @@ gym, and for a report only then who the caller is and the limits on further boar
   all-devices limit, the pause switch and bulk undo are the backstop. When the id cannot be
   kept (storage blocked or full) nothing is sent.
 
+### Gym photos
+
+A photo is a file in the Storage bucket `gym-photos` and a row of `gym_photos` that names
+it. Both are written only with the service-role key, by `gym_admin.py`.
+
+| Column | Holds |
+| --- | --- |
+| `id` | A number the table gives the row. |
+| `gym_id` | The gym, which must be in `gyms`. A gym is never deleted, so a photo never loses its gym. |
+| `path` | Where the file is in the bucket: the gym's id, a slash, the stored name. No two rows share a path. |
+| `alt` | What the photo shows, for a visitor who cannot see it. |
+| `credit` | Whose photo it is, shown under it. Null for a photo of our own. |
+| `position` | The place in the gym's order: lowest first, and the lower `id` first when two are equal. Any whole number. |
+| `created_at` | When the row was added. |
+
+- **The stored name** is the first 16 hex characters of the SHA-256 of the file's bytes,
+  then `.jpg`: `gym-0089/0123456789abcdef.jpg`. The same file always gets the same name, a
+  name never comes to hold another picture, and any copy can be checked against its name.
+- **The table refuses** a `path` of another shape or outside the gym's own folder, a blank
+  `alt`, a blank `credit` (null means none), and any change of `gym_id` or `path` once the
+  row exists. Each refusal names its rule, such as `gym_photos_path_valid`.
+- **No client can read or write the table.** Row level security is on with no policy, and
+  `anon` and `authenticated` hold no privilege on it. The site reads it with the
+  service-role key.
+- **The bucket is public**, which means one thing only: anyone who has a file's address can
+  fetch that file. Nobody without the service-role key can list the bucket, upload, replace
+  or delete, because the bucket has no Storage policy.
+- **The bucket takes JPEG files of at most 3 MB**, and that binds the service-role key too.
+  `gym_photo_lib.py` holds the same two limits, and a test keeps them equal to the
+  migration.
+- **A file is uploaded with a cache lifetime of one hour.** A deleted file's address can
+  keep answering from a cache for that long; on the dev project it stopped within a minute.
+- **A closed gym keeps its photos** in the table and the bucket. The pages show none for a
+  closed gym.
+
+What Supabase Storage does that the scripts are written around
+(`scripts/catalog_lib.py`, and the stand-in server in `scripts/tests/catalog_fakes.py`):
+
+- **Most refusals arrive as HTTP 400** with the status they mean in the answer's body: 409
+  for a name that is taken, 404 for a file that is not there, 413 and 415 for a file over
+  the bucket's size or of another type.
+- **A listing covers one folder level**, a page at a time. `storage_list` walks the bucket's
+  top level and every gym's folder.
+- **A cache sits in front of every address of a file**, the one read with a key included.
+  After a file was deleted and another uploaded under the same name, that address answered
+  the old bytes. A request with a query string it has not seen before is answered from the
+  bucket, so `storage_fetch` adds one to every read.
+- **A read that embeds a gym's photos** (`gyms?select=…,gym_photos(…)`) carries each gym's
+  photos in full up to 1,000 photos for one gym. The limit is for each gym, not for the
+  whole answer.
+
 ## Runbook
 
 The scripts that touch the database need `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in
@@ -475,10 +546,9 @@ it again; gyms already written are skipped.
 
 ### Add photos of a gym
 
-Photos are kept by hand and shown by the content site only. They are not in the database
-or the app, so no script or deploy other than the site's is involved. Add a gym's photos
-only once the gym is in the table: the nightly backup fails while `GYM_PHOTOS` names a gym
-the table lacks.
+The photos the pages show are kept by hand in the site's code, until the site switch
+([Rollout](#rollout), part four). No script or deploy other than the site's is involved.
+Once the ten photos are carried over to the table, add none here: see part four, step 7.
 
 1. Use only a photo we took ourselves, or one whose owner has said we may show it. Never
    take one from a gym's website, a map service or social media. Leave out photos in which
@@ -492,6 +562,95 @@ the table lacks.
    missing file or an empty `alt`), commit and deploy the site.
 
 To take a photo down, remove its entry and its file, and deploy.
+
+### The photo commands
+
+These work on the photo list in the database (`gym_photos`) and on the files in the
+`gym-photos` bucket ([Gym photos](#gym-photos)). The site does not read them yet: it shows
+the photos of the section above.
+
+```bash
+python3 scripts/gym_admin.py photos [GYM]             # a gym's photos, or every gym's, in the order shown
+python3 scripts/gym_admin.py photos --orphans         # files no row lists, and rows whose file is missing
+python3 scripts/gym_admin.py add-photo GYM FILE --alt TEXT [--credit TEXT] [--lead]
+python3 scripts/gym_admin.py remove-photo GYM NAME
+```
+
+Each is a dry run until `--apply`, and each says in its first line which Supabase project
+it is pointed at. `NAME` is a photo's stored name, such as `0123456789abcdef.jpg`, which
+`photos` prints.
+
+- **`add-photo` without `--apply` prepares the file and uploads nothing.** The picture is
+  turned upright and made at most 2000 pixels on its long side, and everything that is not
+  the picture is taken out: where and when it was taken, the camera, previews, captions.
+  The command writes the prepared copy to a folder of its own under the system's temporary
+  folder, and prints the copy's path, its stored name and sizes, and the command that
+  uploads exactly that copy. **Open the copy and look at it**, then run the printed
+  command. A photo that only carries extra data is cut without being re-encoded, so it
+  loses no quality. One that needs turning or shrinking, or is not a JPEG, is re-made by
+  `scripts/gym_photo_prepare.swift`, which needs a Mac with Xcode's command line tools.
+- **`add-photo --apply` uploads the file as it is**, then adds its row. It refuses a file
+  that would still need preparing, so what was looked at is what is uploaded. `--alt` says
+  what the photo shows. `--credit` is whose photo it is, and is left out for our own. The
+  photo goes after the gym's last one, or before its first with `--lead`. It is refused for
+  a gym the table lacks and for a closed gym. A photo the gym already has is reported and
+  nothing is written.
+- **A listed photo whose file the bucket has lost** gets its file back from the same
+  `add-photo`: only the file is stored, the row keeps its description, credit and place,
+  and this works for a closed gym too.
+- **The rules for a photo** are those of the section above: only a photo we took or one
+  whose owner has said we may show it, a credit on a photo that is not ours, and no person
+  who can be recognised unless they have agreed. The dry run prints them.
+- **`remove-photo`** deletes the photo's row and then its file. It is allowed for a closed
+  gym. It works by the gym and the stored name alone, so it also clears a row whose file is
+  gone and a file no row lists. It takes stored names only: a file someone put in the
+  bucket by hand under another name is deleted in the Supabase dashboard (Storage,
+  `gym-photos`).
+- **A command that stops halfway is run again.** `add-photo` uploads before it adds the
+  row, and `remove-photo` deletes the row before the file, so a stop in between leaves a
+  file no row lists, which nothing shows. The same command finishes the work: `add-photo`
+  finds the file in the bucket, checks its content against its name and adds the row.
+- **`photos --orphans`** compares the whole bucket with the whole list, names every file no
+  row lists and every row whose file is missing, and says how to clear each. Its exit
+  status is 1 when it found any. Run it after a command that failed, and after a restore.
+- **`close` and `reopen`** say how many photos the gym has. A closed gym keeps its photos
+  in the list and the bucket.
+- **To correct a description, a credit or the order**, edit `alt`, `credit` or `position`
+  in the Supabase table editor, as a gym's name is corrected. Photos are shown lowest
+  `position` first. The table refuses a changed `gym_id` or `path`: remove the photo and
+  add it again.
+
+### Take a photo down
+
+`remove-photo --apply` deletes the photo's row and its file at once, for one gym. The same
+picture added to another gym is a photo of its own with the same stored name: `photos`
+lists every gym's, so look for the name there and remove each. These copies can outlive a
+removal:
+
+| Copy | How long it lasts | To clear it sooner |
+| --- | --- | --- |
+| The file's own address, answered from a cache | Up to an hour. On the dev project it stopped within a minute. | Nothing to do but wait. Fetch the address `photos` printed to see that it has stopped. |
+| The private backup repository | The next nightly run removes the file and its line. Earlier commits there still hold it, out of public view. | Replace that repository's history, below. |
+
+To replace the private repository's history, so that no commit holds the file:
+
+1. Wait for the nightly backup after the removal, or run it by hand (Actions → "Gym data
+   backup" → Run workflow, on `main`). Its photo job must be green.
+2. Clone the private repository and check that the file is gone from `photos/` and from
+   `gym-photos.json`.
+3. In the clone, make one new commit that holds the files as they are now and has no parent,
+   and put it in place of the branch:
+
+   ```bash
+   git checkout --orphan fresh
+   git commit -q -m "Backup of the gym photos, history replaced"
+   git push --force origin fresh:main
+   ```
+
+4. The old commits are now reachable from no branch. GitHub can keep them for a while,
+   readable only by someone who has access to the private repository and knows a commit's
+   id. When that is not enough, delete the private repository and set it up again as in
+   [Rollout](#rollout), part four, step 3. The next nightly run makes its first commit.
 
 ### Change a gym's state or boards
 
@@ -591,9 +750,8 @@ python3 scripts/export_gyms.py --out FILE    # the same export, to a file of you
 ```
 
 - **A run fails and writes nothing** when the read fails, when it holds fewer than 600 gyms,
-  when a gym fails the scripts' validation (for example a board the board table lacks), or
-  when `GYM_PHOTOS` in `site/lib/gym-photos.ts` names a gym the table lacks. A failed
-  scheduled run emails the owner. Fix the cause and run it by hand.
+  or when a gym fails the scripts' validation (for example a board the board table lacks).
+  A failed scheduled run emails the owner. Fix the cause and run it by hand.
 - **The branch also holds** a README and `web/vercel.json`, which switches Vercel deployments
   off for the branch. Both are copied from `.github/gym-backup/` on `main` on every run:
   change them there.
@@ -604,6 +762,75 @@ python3 scripts/export_gyms.py --out FILE    # the same export, to a file of you
   value again in the table editor. The branch's README
   ([`.github/gym-backup/README.md`](../.github/gym-backup/README.md)) has the `git log -p -G`
   command and the differences between a line and a row.
+
+#### The photo backup
+
+The same workflow has a second job, `photos`, that copies the photo list and every photo
+file into the private repository `boardhang/boardhang-gym-photos-backup`. The copy is
+private because a photo that is taken down must not stay readable in a public history. The
+two jobs do not depend on each other: one can fail and the other still runs.
+
+```bash
+python3 scripts/export_gym_photos.py --out FOLDER   # the same export, into an empty folder or an earlier export's
+```
+
+- **It writes** `gym-photos.json`, one photo per line, sorted by gym and then by the photo's
+  place in the gym's order, and `photos/<gym id>/<name>.jpg`, each file byte for byte as
+  the bucket holds it. A file the folder already holds is not fetched again, and a file no
+  row lists any more is removed. Because it removes files, it refuses a folder whose
+  `photos` folder holds anything but gyms' folders of stored photos. It commits only when
+  something changed.
+- **Every run compares the whole bucket with the whole table.** It fails and writes nothing
+  when a read fails, when a row breaks one of the table's rules, when a row's file is not
+  in the bucket, when the bucket holds a file that no row lists, or when a file's content
+  does not match its name. Run `python3 scripts/gym_admin.py photos --orphans` to see what
+  is out of step, clear it as that command says, and run the workflow by hand. An
+  `add-photo` or `remove-photo` that is halfway through at that minute fails the run in
+  the same way; the next night's run passes.
+- **The log gives counts and names no gym and no file**, because the workflow's log is
+  public. A fault says which row it is about by the row's number, and only counts the
+  files that no row lists.
+- **It pushes with a deploy key** that can write to the private repository and to nothing
+  else. Its private half is the Actions secret `GYM_PHOTO_BACKUP_DEPLOY_KEY` of this
+  repository. Without it the photo job fails. The job has read-only access to this
+  repository, checks GitHub's host keys against
+  [`.github/gym-photo-backup/known_hosts`](../.github/gym-photo-backup/known_hosts), and
+  holds the deploy key only in the steps that clone and push, and the service-role key
+  only in the step that exports.
+- **The private repository also holds** a README, copied from `.github/gym-photo-backup/` on
+  `main` on every run: change it there.
+
+**To restore photos**, add each one again with the command that added it. The stored name
+comes out the same, because it is made from the file's content.
+
+1. Clone the private repository. To restore an earlier state, check out that commit.
+2. When only files are lost and their rows are still in the table, skip to step 4: each
+   command stores the file again and leaves the row as it is, for a closed gym too.
+   When a closed gym's rows are gone, `reopen` it first and `close` it again afterwards:
+   `add-photo` adds no row to a closed gym. Between the two the gym is listed as not
+   confirmed, and `reopen` voids the reports the gym had.
+3. If the gym still has some of its photos and the order matters, take those down first
+   with `remove-photo`: a restored photo goes after the gym's last one.
+4. From this repository's root, print one command for each photo in the list, in the list's
+   order (`CLONE` is the path of the clone):
+
+   ```bash
+   python3 - CLONE <<'EOF'
+   import json, shlex, sys
+   clone = sys.argv[1]
+   for r in json.load(open(clone + "/gym-photos.json", encoding="utf-8")):
+       credit = ["--credit", r["credit"]] if r["credit"] else []
+       print(shlex.join(["python3", "scripts/gym_admin.py", "add-photo", r["gym_id"],
+                         f"{clone}/photos/{r['path']}", "--alt", r["alt"], *credit, "--apply"]))
+   EOF
+   ```
+
+5. Run the printed commands for the gyms to restore, in the order printed. Each says in its
+   first line which project it is pointed at. A photo the gym already has, row and file,
+   is reported and skipped.
+6. Check with `python3 scripts/gym_admin.py photos GYM` and `photos --orphans`. The stored
+   names, descriptions, credits and order are those of the list. The `position` numbers can
+   differ, since each restored photo takes the next free place.
 
 ### Fetch the Kilter gyms
 
@@ -797,7 +1024,7 @@ the report as signed in and as a further board. Then undo it with the `undo` com
 
 ### Rollout
 
-The database is changed by hand. The rollout comes in three parts, in this order:
+The database is changed by hand. The rollout comes in four parts, in this order:
 
 - **The gym tables (`0019`)** are on production, seeded, with intake paused: steps 1 to 3b
   of part one have run. They stay here as the checks for a project set up anew.
@@ -805,6 +1032,7 @@ The database is changed by hand. The rollout comes in three parts, in this order
   two, next.
 - **The app's gym screens** are part three and wait for their code. Their order matters,
   because merging the app's gym code ships it at once.
+- **Gym photos in the database (`0021`)** are part four. It does not wait for part three.
 
 #### Part one: the gym tables
 
@@ -1035,6 +1263,131 @@ build or refresh fails its read, and the site keeps the pages it has.
 `0019` and `0020` are taken on `main`. A branch that carries another migration with either
 number (open PR #134 has `0019_user_problems_public.sql`) takes the next free number before
 it merges.
+
+#### Part four: gym photos in the database
+
+The photos move out of the site's code into the `gym_photos` table and the `gym-photos`
+bucket. The order matters: the table and the bucket first, then the backup, then the ten
+photos carried over, and only then the site switch. Until the site switch the pages show
+the photos in `site/lib/gym-photos.ts` and nothing reads the table.
+
+Every photo command says in its first line which Supabase project it is pointed at. The
+owner's shell points at production: check that line before any `--apply`.
+
+1. Before applying anything, check the hosted project. In the SQL Editor:
+
+   ```sql
+   -- Must return no rows: neither the table nor the bucket exists yet.
+   select 'table' as kind, c.relname as name
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relname = 'gym_photos'
+   union all
+   select 'bucket', id from storage.buckets where id = 'gym-photos';
+
+   select count(*) from public.gyms;   -- note the number
+   ```
+
+2. Apply `supabase/migrations/0021_gym_photos.sql` in the SQL Editor, the file as it is at
+   the reviewed commit. It stops and changes nothing when `0020` is not applied. Then check:
+
+   ```sql
+   select relrowsecurity from pg_class where oid = 'public.gym_photos'::regclass;              -- true
+   select count(*) from pg_policies where schemaname = 'public' and tablename = 'gym_photos';  -- 0
+   -- every Storage policy is tied to a bucket of its own, and none to this one
+   select count(*) from pg_policies where schemaname = 'storage' and tablename = 'objects'
+      and (coalesce(qual, '') || coalesce(with_check, '') not like '%bucket_id = %'
+           or coalesce(qual, '') || coalesce(with_check, '') like '%gym-photos%');              -- 0
+   -- the trigger that keeps a photo's gym and path is there and on, and so are the three checks
+   select tgname, tgenabled from pg_trigger
+    where tgrelid = 'public.gym_photos'::regclass and not tgisinternal;    -- gym_photos_keep_identity, O
+   select count(*) from pg_constraint
+    where conrelid = 'public.gym_photos'::regclass and contype = 'c';      -- 3
+   -- false, false, true: only the service role holds any right on the table
+   select r, has_table_privilege(r, 'public.gym_photos', 'select, insert, update, delete')
+     from unnest(array['anon', 'authenticated', 'service_role']) as r;
+   select public, file_size_limit, allowed_mime_types
+     from storage.buckets where id = 'gym-photos';        -- true, 3145728, {image/jpeg}
+   select count(*) from public.gyms;                      -- the number of step 1
+   ```
+
+   And through the hosted API:
+
+   ```bash
+   A=(-H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+   S=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+
+   # The public key can neither read nor write the table: both answer "code":"42501".
+   curl -s "${A[@]}" "$SUPABASE_URL/rest/v1/gym_photos?select=id"
+   curl -s "${A[@]}" -H "Content-Type: application/json" -X POST "$SUPABASE_URL/rest/v1/gym_photos" \
+     -d '{"gym_id":"gym-0001","path":"gym-0001/0000000000000000.jpg","alt":"x","position":0}'
+
+   # The read the site will make answers: one gym with "gym_photos":[].
+   curl -s "${S[@]}" "$SUPABASE_URL/rest/v1/gyms?select=id,gym_photos(path)&limit=1"
+
+   # The commands see an empty list and an empty bucket.
+   python3 scripts/gym_admin.py photos
+   python3 scripts/gym_admin.py photos --orphans
+   ```
+
+3. Make the private repository and its deploy key. The key's private half is written to a
+   file, stored as a secret from that file and deleted. It is never printed.
+
+   ```bash
+   gh repo create boardhang/boardhang-gym-photos-backup --private \
+     --description "Nightly machine-written copy of the gym photos. Never edit by hand."
+   D=$(mktemp -d)
+   ssh-keygen -q -t ed25519 -N '' -C 'gym photo backup' -f "$D/key"
+   gh repo deploy-key add "$D/key.pub" --repo boardhang/boardhang-gym-photos-backup \
+     --allow-write --title 'gym-backup workflow'
+   gh secret set GYM_PHOTO_BACKUP_DEPLOY_KEY --repo boardhang/boardhang-app < "$D/key"
+   rm -rf "$D"
+   ```
+
+   The repository starts with no commit and no README: the first run makes both.
+4. Prove the workflow before the merge: Actions → "Gym data backup" → Run workflow, on the
+   pull request's branch. Both jobs must be green. The private repository then holds one
+   commit with `README.md` and a `gym-photos.json` that lists nothing. The gym list's job
+   ran from the branch too, and its only change on `gym-data-backup` is the README.
+5. Merge the pull request. The app deploys on the merge and uses no photos.
+6. Carry the ten photos over, from latest `main`:
+
+   ```bash
+   python3 scripts/carry_over_gym_photos.py            # dry run: ten photos of nine gyms
+   python3 scripts/carry_over_gym_photos.py --apply
+   python3 scripts/gym_admin.py photos                 # ten photos of nine gyms, in the site's order
+   python3 scripts/gym_admin.py photos --orphans       # No orphans
+
+   # The public key sees no file and can upload none: [] and then "statusCode":"403".
+   curl -s "${A[@]}" -H "Content-Type: application/json" -X POST \
+     "$SUPABASE_URL/storage/v1/object/list/gym-photos" -d '{"prefix":"","limit":100,"offset":0}'
+   curl -s "${A[@]}" -H "Content-Type: image/jpeg" -X POST \
+     "$SUPABASE_URL/storage/v1/object/gym-photos/gym-0001/0000000000000000.jpg" \
+     --data-binary @scripts/tests/fixtures/base.jpg
+   ```
+
+   The script ends by fetching every stored file and holding it against its name. It can be
+   run again at any point: a photo that is there is skipped. Then run the workflow by hand
+   on `main`, and check that the private repository holds ten files under `photos/`.
+7. From the carry-over until the site switch, add or change no photo in
+   `site/lib/gym-photos.ts`: `scripts/tests/test_carry_over_gym_photos.py` fails if one is.
+   Add and remove none in the table either, so the two stay the same ten.
+
+**Going back**, before the site switch: revert the pull request. That takes the commands
+and the photo job away, and nothing reads the table. The table and the bucket can stay. To
+remove them:
+
+1. Empty the bucket: with `remove-photo` before the revert, or in the Supabase dashboard
+   (Storage, `gym-photos`).
+2. Delete the bucket in the dashboard. Supabase refuses a `delete` on its Storage tables
+   from the SQL Editor.
+3. In the SQL Editor:
+
+   ```sql
+   drop table public.gym_photos;
+   drop function public.gym_photos_keep_identity();
+   ```
+
+The private repository, its deploy key and the secret are removed by hand.
 
 ### Mail
 
