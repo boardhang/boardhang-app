@@ -310,6 +310,10 @@ DE DEUX 7C+ → 7C, SKULL STEP 7A → 6C+); Apocalypse, wow!, community matters,
 smart soul, Vampire Dates, Vengafest Q4 and Y AGAIN (hand ids). Flag, grade, repeats and stars
 pinned on all twenty-nine and on Blackfish, Tess and jloop (counts from the official app).
 
+Entered this way on 2026-12-21, MoonBoard Masters 2017 at 25°: Curious Yellow 1.0 (existing row,
+unflagged; the official app lists it as a benchmark at 25°). Flag, grade, repeats and stars pinned
+(counts from the official app). The 25° benchmark lists have not been checked as a whole.
+
 ## Runbook: refreshing a slab
 
 Everything up to the apply is offline from prod's point of view; the apply is the one write.
@@ -462,6 +466,14 @@ the confirm dialog.
   MONSTER FAMILY on Masters 2017 @ 25° was credited to Adamrv10, whose 40° benchmark of that name
   is 6A+ with 2 repeats at 25°, but carried the grade (6C+) and count of a second problem with the
   same name and holds by climbnewcastle. The row's setter is now climbnewcastle, pinned.
+- **Eleven rows carry a name the official app changed.** On 2026-12-21 each took the app's current
+  name, repeats and stars, with the name pinned: same holds, same setter, one problem on the holds
+  in the app, and no problem anywhere in the app under the old name. 2016 @ 40°: pockets (was
+  "pocket pussy jr.") and S** ON THE BEACH; 2024 @ 40°: Drink & drive and Wahre Jungs (was "WARME
+  JUNGS"); Masters 2017 @ 40°: #390 good morning, #416 endurance and #476 little fingers (each lost
+  a "(V…)" suffix); Masters 2017 @ 25°: Curious Yellow 1.0 (one space, not two); Masters 2019 @
+  40°: EASY ACG35 and PURE ACG35 (were ACG32); Masters 2019 @ 25°: STARK (was "Stark by
+  Jessica_climbs").
 - **Eighteen rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
