@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -46,6 +47,25 @@ class HoldKeyTest(unittest.TestCase):
     def test_empty_holds_have_a_key_too(self):
         self.assertEqual(len(lib.hold_key([])), 64)
         self.assertEqual(lib.hold_key(None), lib.hold_key([]))
+
+    def test_matches_the_vectors_the_database_function_is_tested_on(self):
+        # The database has its own copy of this function (public.catalog_hold_key). Its test
+        # holds a table of hold lists with the key each must give. The same table is read
+        # here, so neither copy can change what it answers without one of the two suites
+        # failing.
+        sql = (_SCRIPT.parents[1] / "supabase" / "migrations" / "tests"
+               / "0022_logbook_import_save_rls.sql").read_text(encoding="utf-8")
+        start = sql.index("insert into public._t_vectors")
+        block = sql[start:sql.index(";\n", start)]
+        rows = re.findall(r"^\s*\(\d+,", block, flags=re.M)
+        vectors = re.findall(r"\(\s*(\d+)\s*,.*?'(\[[^']*\])'\s*,\s*'([0-9a-f]{64})'\s*\)",
+                             block, flags=re.S)
+        self.assertGreaterEqual(len(vectors), 20)
+        self.assertEqual(len(vectors), len(rows), "a row of the table was not read")
+        self.assertEqual([int(n) for n, _, _ in vectors], list(range(1, len(vectors) + 1)))
+        for n, holds, key in vectors:
+            with self.subTest(vector=int(n)):
+                self.assertEqual(lib.hold_key(json.loads(holds)), key)
 
 
 class NormalizerTest(unittest.TestCase):
