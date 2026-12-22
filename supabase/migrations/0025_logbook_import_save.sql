@@ -1026,7 +1026,8 @@ revoke all on function public.logbook_import_new_list() from public, anon, authe
 --
 -- It answers `added`, the climbs that came in as a row (rule 8), and `boards`, the boards on
 -- which it wrote a climb. Sending the nudges (rule 10) is the caller's, and so is counting what
--- waits (rule 9): the caller reads the list as this routine leaves it.
+-- waits (rule 9): the caller reads the list as this routine leaves it. And so is counting the
+-- logbook table again after many new climbs (THE COUNT, at the save), which `added` is for.
 --
 -- WHAT ITS CALLER MUST HAVE DONE: taken the person's lock (0024's), set the quiet flag, and
 -- made and filled the list. The routine checks no caller and takes no lock itself. It refuses
@@ -1045,8 +1046,6 @@ create or replace function public.logbook_import_bring_in(p_user uuid, out added
     set search_path = ''
 as $$
 declare
-    -- From this many new climbs on, the logbook table is counted again (at the end).
-    c_many    constant int := 100;
     v_n       int;
     v_touched int[];
     v_board   int;
@@ -1386,22 +1385,6 @@ begin
       and not exists (select 1 from public.ascents a
                       where a.id = i.entry_uuid and a.user_id <> p_user)
     on conflict (id) do nothing;
-
-    -- A logbook that has just grown by many climbs is counted again, for speed alone: no rule
-    -- depends on it. The database picks how to run a statement from what it has on record
-    -- about a table, and it brings that up to date by itself only now and then. Until it
-    -- does, it takes this person for someone with hardly a climb, and the next import of the
-    -- same logbook, the removal of its climbs and a release each read the person's logbook
-    -- once for every climb of theirs: 6 seconds at 5,000 climbs and 24 at 10,000 on a small
-    -- hosted project, where a first import takes 1. Counting takes a sample of the table, so
-    -- its cost does not grow with the table beyond a point.
-    -- SKIP_LOCKED, so that this never waits: where something else is at work on the table
-    -- (the database's own upkeep, or another save that is counting) the count is left out,
-    -- with a warning in the database's log, and the database's own count comes later.
-    -- Fewer than c_many new climbs are not worth a count: so few cost nothing to read often.
-    if added >= c_many then
-        analyze (skip_locked) public.ascents;
-    end if;
 end;
 $$;
 
@@ -1431,6 +1414,30 @@ revoke all on function public.logbook_import_bring_in(uuid) from public, anon, a
 -- release of waiting climbs calls as well. (The list is made empty by logbook_import_new_list,
 -- which the release calls too, and filled here.)
 --
+-- THE COUNT. A logbook that has just grown by many climbs is counted again (ANALYZE), for
+-- speed alone: no rule depends on it. The database picks how to run a statement from what it
+-- has on record about a table, and it brings that up to date by itself only now and then.
+-- Until it does, it takes this person for someone with hardly a climb, and the next import of
+-- the same logbook, the removal of its climbs and a release each read the person's logbook
+-- once for every climb of theirs: 6 seconds at 5,000 climbs and 24 at 10,000 on a small hosted
+-- project, where a first import takes 1. Counting takes a sample of the table, so its cost
+-- does not grow with the table beyond a point.
+--   • The save counts once, at its end, when it has added c_many climbs or more. Fewer are
+--     not worth a count: so few cost nothing to read often.
+--   • The release counts once for a RUN, at its end, when the run has brought that many in,
+--     and not once for each person: everyone a run has handled stands still until the run
+--     ends. (And before a further list of one person, when the lists before it brought that
+--     many in, so that the rules do not run on what the database knew before those.)
+--   • It never waits (SKIP_LOCKED): where something else is at work on the table, the
+--     database's own upkeep or another save that is counting, the count is left out, with a
+--     warning in the database's log, and the database's own count comes later. The lock it
+--     takes is kept to the end of the transaction. It holds back no read and no write of a
+--     climb, only upkeep of the table itself.
+--   • It never fails anything: a count that raises is caught, and leaves a warning in the
+--     database's log with the error's SQLSTATE.
+--   • It is best effort. A count that was left out is not made up for, and the list's two
+--     indexes (logbook_import_new_list) carry such a save meanwhile.
+--
 -- ITS LOCKS, IN ORDER: the person's lock, then the request row. The request is read once
 -- before that, without a lock, only to learn whose it is: the lock has to come before the
 -- row. After the two it waits for nothing but a climb of the person's own that the person is
@@ -1446,6 +1453,8 @@ declare
     -- The namespace of the ids (THE IDS). A constant, and nothing to hide: the secret is in
     -- the name that is hashed.
     c_namespace constant uuid := 'ffece1de-94a8-413c-b2db-baa750045ac6';
+    -- From this many new climbs on, the logbook table is counted again (THE COUNT).
+    c_many    constant int := 100;
     v_user    uuid;
     v_secret  uuid;
     v_total   int;             -- the climbs in the list
@@ -1574,6 +1583,15 @@ begin
         perform public.emit_ascent_activity(v_user, v_board);
     end loop;
 
+    -- THE COUNT (above), last: a save that fails before here has not paid for one.
+    if v_added >= c_many then
+        begin
+            analyze (skip_locked) public.ascents;
+        exception when others then
+            raise warning 'logbook import: the logbook table could not be counted again (SQLSTATE %). No rule depends on the count.', sqlstate;
+        end;
+    end if;
+
     return jsonb_build_object('result', 'ok') || v_counts;
 end;
 $$;
@@ -1684,6 +1702,11 @@ comment on view public.logbook_import_releasable is
 -- as one person's save takes. With a person's lock in hand it waits for nothing but a climb of
 -- that person's own that the person is writing at that very moment.
 --
+-- THE COUNT (the save says what it is and why) is made once for a run, at its end, when the
+-- run has brought c_many climbs or more in, and outside every person's block. Within one
+-- person it is also made before a further list, when the lists before it brought that many
+-- in. It waits for nothing and fails nothing.
+--
 -- AT MOST c_people PEOPLE, PICKED AT RANDOM (THE RELEASE above says why, both). One statement
 -- reads the view once: it counts everyone who has a climb to release and keeps c_people of
 -- them, in an order that is random. They are then taken in the order of their ids.
@@ -1716,6 +1739,8 @@ as $$
 declare
     -- The most people one run takes. PROVISIONAL: manual step 7 says what fixes the number.
     c_people   constant int := 50;
+    -- From this many new climbs on, the logbook table is counted again (THE COUNT, at the save).
+    c_many     constant int := 100;
     v_persons  uuid[];
     v_person   uuid;
     v_parked   timestamptz;
@@ -1724,6 +1749,7 @@ declare
     v_n        int;
     v_touched  int[];
     v_added    int;
+    v_fresh    int;           -- of them, the ones the logbook table has not been counted with
     v_boards   int[];
     v_board    int;
     v_state    text;
@@ -1767,6 +1793,7 @@ begin
 
             select count(*) into v_before from public.logbook_import_waiting w where w.user_id = v_person;
             v_added := 0;
+            v_fresh := 0;
             v_boards := '{}';
 
             -- Save by save, oldest first: the climbs that one save parked are one list. The
@@ -1778,6 +1805,17 @@ begin
                 where r.user_id = v_person
                 order by r.created_at
             loop
+                -- THE COUNT, before a further list of a person whose lists so far brought
+                -- many climbs in.
+                if v_fresh >= c_many then
+                    begin
+                        analyze (skip_locked) public.ascents;
+                    exception when others then
+                        raise warning 'logbook import: the logbook table could not be counted again (SQLSTATE %). No rule depends on the count.', sqlstate;
+                    end;
+                    v_fresh := 0;
+                end if;
+
                 perform public.logbook_import_new_list();
                 insert into pg_temp._logbook_import_climbs (
                     entry_id, kind, source_catalog_id, layout_id, angle, hold_key, name, voted_grade,
@@ -1806,6 +1844,7 @@ begin
                 select b.added, b.boards into v_n, v_touched
                 from public.logbook_import_bring_in(v_person) b;
                 v_added := v_added + v_n;
+                v_fresh := v_fresh + v_n;
                 v_boards := v_boards || v_touched;
             end loop;
 
@@ -1829,6 +1868,15 @@ begin
             raise warning 'logbook import: the waiting climbs of one person could not be released (SQLSTATE %). They wait as before, and the next run tries again.', v_state;
         end;
     end loop;
+
+    -- THE COUNT, once for the run and outside every person's block.
+    if v_came_in >= c_many then
+        begin
+            analyze (skip_locked) public.ascents;
+        exception when others then
+            raise warning 'logbook import: the logbook table could not be counted again (SQLSTATE %). No rule depends on the count.', sqlstate;
+        end;
+    end if;
 
     return jsonb_build_object('people', v_people, 'released', v_released, 'added', v_came_in,
                               'busy', v_busy, 'failed', v_failed, 'put_off', v_put_off);
@@ -2030,6 +2078,8 @@ grant execute on function public.remove_imported_climbs() to authenticated;
 --      seconds. So time a run that releases 50 people who each have a large list waiting, in
 --      the SQL Editor, on each project before the import is switched on there: it must end
 --      well inside those few seconds. Write the number that is chosen then into c_people.
+--      (The run's time includes THE COUNT of the logbook table at its end, which reads a
+--      sample of the whole table: time it on a table of the project's real size.)
 --   8. Check the schedule of the release, in the SQL Editor:
 --          select jobname, schedule, command from cron.job
 --           where jobname = 'logbook_import_release_waiting';

@@ -79,9 +79,12 @@
 --         S26 only at READ COMMITTED
 --         S27 the nudge still goes out where no client role may run 0012's helper
 --         S28 no rule reads the list once for every climb of the logbook: a logbook imported
---             again does not take the square of its size
+--             again does not take the square of its size, also where the database's records
+--             of the logbook are old
 --         S29 a logbook that has just grown by many climbs is counted again, so that the
---             database knows it (S29c: the count never holds a save back, two connections)
+--             database knows it (S29c: the count never holds a save back, two connections;
+--             S29d: 99 climbs are not counted, 100 are; S29e: a count that fails does not
+--             fail the save)
 --   (RL) the release of waiting climbs, public.logbook_import_release_waiting().
 --         RL0  what is there, who may execute it, and a grant made by mistake
 --                                                            (named safety property, in part)
@@ -125,6 +128,10 @@
 --              among them; the rest are put off, and the next runs take them (two connections)
 --         RL27 the release run by a role that owns the tables and is no superuser
 --         RL28 no rule of the release reads its list once for every climb of the logbook
+--         RL29 a run counts the logbook table once, at its end, however many people it brought
+--              climbs in for; and before a further list of one person; and not for a few climbs
+--         RL30 the count never holds a run back (two connections)
+--         RL31 a count that fails does not fail the run, or anyone in it
 --   (RM) removing imported climbs, public.remove_imported_climbs().
 --         RM0  what is there, who may execute it, a caller with no user id
 --         RM1  what it deletes, stamps and leaves alone; a climb logged by hand is
@@ -6396,59 +6403,95 @@ end $$;
 rollback;
 
 -- (S28) No rule reads the list once for every climb of the logbook. Every statement of the
--- rules joins the list to the person's logbook, and the database picks how. What it has on
--- record about the logbook is from before this import, so it takes the person for someone with
--- hardly a climb, and for one statement (rule 6) it then went through the whole list once for
--- every imported tries row the person has. A large logbook imported a second time took the
--- square of its size: 24,000 climbs, every fourth a tries entry, about 20 seconds where 1 is
--- enough. The list therefore has an index on the catalog id and one on the id of the entry, so
--- that a look into the list for one row of the logbook is a probe and not a read of the list.
+-- rules joins the list to the person's logbook, and the database picks how. Where what it has
+-- on record about the logbook is from before the person had a climb, it takes the person for
+-- someone with hardly a climb, and for one statement (rule 6) it then went through the whole
+-- list once for every imported tries row the person has. A large logbook imported a second
+-- time took the square of its size: 24,000 climbs, every fourth a tries entry, about 20
+-- seconds where 1 is enough. The list therefore has an index on the catalog id and one on the
+-- id of the entry, so that a look into the list for one row of the logbook is a probe and not
+-- a read of the list.
 -- Counted here, by the database's own count of the rows it read from the list by going through
--- it: a logbook of 2,000 climbs, 500 of them tries entries, imported and then imported again,
--- with the database's records of the logbook taken before the person had a climb. Going through
--- the list a few dozen times is what the rules need. Once for every tries row would be 500 times.
+-- it: a logbook of 2,000 climbs, 500 of them tries entries, imported again in one save. Going
+-- through the list a few dozen times is what the rules need. Once for every tries row would be
+-- 500 times.
+-- THE RECORDS HAVE TO BE OLD for this block to show anything, and a save that adds 100 climbs
+-- or more brings them up to date itself (S29). So the logbook is built by saves of 99 climbs,
+-- and the block checks that the database still takes the person for someone with hardly a
+-- climb when the large save comes. The indexes are what carries a save then, which is the case
+-- of a count that was left out (S29c).
+-- From here to the end of (S29) the database's own upkeep leaves the logbook table alone, so
+-- that it neither brings the records up to date behind a block's back nor holds the lock a
+-- count needs at the moment a block expects one.
+alter table public.ascents set (autovacuum_enabled = false);
+
+-- Whether this transaction holds the lock a count of the logbook table takes, and keeps to
+-- its end: that it has counted.
+create function public._t_counted() returns boolean
+    language sql
+as $f$
+    select exists (select 1 from pg_locks l
+                   where l.pid = pg_backend_pid() and l.locktype = 'relation'
+                     and l.relation = 'public.ascents'::regclass and l.mode = 'ShareUpdateExclusiveLock')
+$f$;
+
+-- How many marked climbs of a person the database expects, from what it has on record.
+create function public._t_expected(p_person uuid) returns numeric
+    language plpgsql
+as $f$
+declare v_plan json;
+begin
+    execute format('explain (format json) select 1 from public.ascents a where a.user_id = %L and a.imported', p_person) into v_plan;
+    return (v_plan -> 0 -> 'Plan' ->> 'Plan Rows')::numeric;
+end $f$;
+
+analyze public.ascents;
 do $$
 declare
     c_climbs constant int := 2000;
+    c_piece  constant int := 99;      -- climbs to a save while the logbook is built: too few for a count
     c_most   constant int := 100;     -- times the list may be read through in one save
     v_p      uuid;
     v_rows   jsonb;
+    v_piece  jsonb;
     v_got    jsonb;
     v_list   regclass;
-    v_before oid;
+    v_from   int := 0;
     v_read   bigint;
-    v_reads  bigint[] := '{}';
-    v_round  int;
 begin
-    analyze public.ascents;
     v_p := public._t_person();
     select jsonb_agg(public._t_entry(n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
                                      '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
     into v_rows from generate_series(1, c_climbs) n;
 
-    for v_round in 1 .. 2 loop
-        v_got := public._t_save(public._t_running(v_p), v_rows);
-        assert v_got = case v_round
-                           when 1 then jsonb_build_object('result', 'ok', 'added', c_climbs, 'already_there', 0, 'waiting', 0, 'left_out', 0)
-                           else jsonb_build_object('result', 'ok', 'added', 0, 'already_there', c_climbs, 'waiting', 0, 'left_out', 0)
-                       end,
-            format('FAIL: (S28) save %s of the %s climbs did not answer as this block expects: %s', v_round, c_climbs, v_got);
-        v_list := to_regclass('pg_temp._logbook_import_climbs');
-        assert v_list is not null and v_list::oid is distinct from v_before,
-            'FAIL: (S28) the list of a save is not there within the transaction of the save, or the second save made none of its own';
-        v_before := v_list::oid;
-        select t.seq_tup_read into v_read from pg_stat_xact_all_tables t where t.relid = v_list;
-        assert v_read >= c_climbs,
-            'FAIL: (S28) the database kept no count of the rows read from the list, so this block shows nothing: ' || coalesce(v_read::text, 'none');
-        assert v_read <= c_most::bigint * c_climbs,
-            format('FAIL: (S28) save %s read %s rows from its list of %s climbs by going through it, which is the whole list %s times: a rule reads the list once for every climb of the logbook',
-                   v_round, v_read, c_climbs, v_read / c_climbs);
-        v_reads := v_reads || (v_read / c_climbs);
+    while v_from < c_climbs loop
+        select jsonb_agg(t.e order by t.n) into v_piece
+        from jsonb_array_elements(v_rows) with ordinality as t(e, n)
+        where t.n > v_from and t.n <= v_from + c_piece;
+        v_got := public._t_save(public._t_running(v_p), v_piece);
+        assert (v_got ->> 'added')::int = jsonb_array_length(v_piece),
+            'FAIL: (S28) a piece of the logbook this block is built on did not come in: ' || v_got::text;
+        v_from := v_from + c_piece;
     end loop;
     assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported and not a.sent and not a.deleted) = c_climbs / 4,
         'FAIL: (S28) the person does not have the 500 imported tries rows this block is built on';
-    raise notice 'PASS: (S28) no rule reads the list once for every climb of the logbook: with 2,000 climbs, 500 of them tries entries, a first import went through its list % times and the same import sent again % times, where once for every tries row would be 500',
-        v_reads[1], v_reads[2];
+    assert not public._t_counted() and public._t_expected(v_p) <= 50,
+        format('FAIL: (S28) the database''s records of the logbook are not old: a save of %s climbs counted the table, or the database already expects %s marked climbs of this person. This block shows nothing then',
+               c_piece, public._t_expected(v_p));
+
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = jsonb_build_object('result', 'ok', 'added', 0, 'already_there', c_climbs, 'waiting', 0, 'left_out', 0),
+        format('FAIL: (S28) the %s climbs sent again in one save are not all there already: %s', c_climbs, v_got);
+    v_list := to_regclass('pg_temp._logbook_import_climbs');
+    assert v_list is not null, 'FAIL: (S28) the list of a save is not there within the transaction of the save';
+    select t.seq_tup_read into v_read from pg_stat_xact_all_tables t where t.relid = v_list;
+    assert v_read >= c_climbs,
+        'FAIL: (S28) the database kept no count of the rows read from the list, so this block shows nothing: ' || coalesce(v_read::text, 'none');
+    assert v_read <= c_most::bigint * c_climbs,
+        format('FAIL: (S28) the save read %s rows from its list of %s climbs by going through it, which is the whole list %s times: a rule reads the list once for every climb of the logbook',
+               v_read, c_climbs, v_read / c_climbs);
+    raise notice 'PASS: (S28) no rule reads the list once for every climb of the logbook: with the database''s records of the logbook old, 2,000 climbs, 500 of them tries entries, sent again in one save went through the list % times, where once for every tries row would be 500',
+        v_read / c_climbs;
 end $$;
 
 -- (S29) A logbook that has just grown is known to the database. The database picks how to run
@@ -6456,8 +6499,8 @@ end $$;
 -- itself only now and then. Until it does, it takes a person who has just imported for
 -- someone with hardly a climb, and the next import of the same logbook reads the person's
 -- logbook once for every climb of theirs (on a small hosted project: 6 seconds at 5,000
--- climbs, 24 at 10,000). So the routine counts the logbook table again when it has added 100
--- climbs or more.
+-- climbs, 24 at 10,000). So the save counts the logbook table again, at its end, when it has
+-- added 100 climbs or more. (The release counts for a run: RL29.)
 --   (a) A save that adds a handful does not count: afterwards its transaction holds no lock of
 --       the kind a count takes.
 --   (b) A save that adds 2,000 does. Before it the database expects a climb or two of this
@@ -6559,6 +6602,90 @@ begin
     raise notice 'PASS: (S29c) while something else holds the lock a count of the logbook table needs, a save of 150 climbs goes through without waiting and leaves the count out';
 end $$;
 drop table public._t_s29;
+
+-- (S29d) The number itself. A save that adds 99 climbs does not count the logbook table, and
+-- one that adds 100 does.
+do $$
+declare
+    v_p   uuid := public._t_person();
+    v_got jsonb;
+begin
+    select public._t_save(public._t_running(v_p),
+                          jsonb_agg(public._t_entry(n, 'send', public._t_problem(),
+                                                    '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n))
+    into v_got from generate_series(1, 99) n;
+    assert (v_got ->> 'added')::int = 99, 'FAIL: (S29d) the 99 climbs did not come in: ' || v_got::text;
+    assert not public._t_counted(), 'FAIL: (S29d) a save that added 99 climbs counted the logbook table again';
+    select public._t_save(public._t_running(v_p),
+                          jsonb_agg(public._t_entry(n, 'send', public._t_problem(),
+                                                    '2016-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n))
+    into v_got from generate_series(101, 200) n;
+    assert (v_got ->> 'added')::int = 100, 'FAIL: (S29d) the 100 climbs did not come in: ' || v_got::text;
+    assert public._t_counted(), 'FAIL: (S29d) a save that added 100 climbs did not count the logbook table again';
+    raise notice 'PASS: (S29d) a save that adds 99 climbs does not count the logbook table again, and one that adds 100 does';
+end $$;
+
+-- (S29e) A count that fails does not fail the save: no rule depends on the count, so nothing
+-- it does may cost a person their import. Made to fail here by an index on the logbook table
+-- whose expression raises: it covers one row only, a bystander's, so nothing else that touches
+-- the table meets it, and a count does (it reads every row of a table this small).
+-- _t_count_breaks(row) makes every count fail from then on, _t_count_mends() ends that.
+create function public._t_count_breaks(p_row uuid) returns void
+    language plpgsql
+as $f$
+begin
+    create function public._t_boom(uuid) returns int language plpgsql immutable as $b$ begin return 1; end $b$;
+    execute format('create index _t_boom_idx on public.ascents ((public._t_boom(id))) where id = %L', p_row);
+    create or replace function public._t_boom(uuid) returns int language plpgsql immutable
+        as $b$ begin raise exception 'a count that fails, made for this test'; end $b$;
+end $f$;
+
+create function public._t_count_mends() returns void
+    language plpgsql
+as $f$
+begin
+    drop index public._t_boom_idx;
+    drop function public._t_boom(uuid);
+end $f$;
+
+-- Whether a count of the logbook table fails right now, and with what.
+create function public._t_count_now() returns text
+    language plpgsql
+as $f$
+begin
+    analyze public.ascents;
+    return 'counted';
+exception when others then
+    return sqlerrm;
+end $f$;
+
+do $$
+declare
+    v_other uuid := public._t_person();
+    v_p     uuid := public._t_person();
+    v_row   uuid;
+    v_got   jsonb;
+begin
+    v_got := public._t_save(public._t_running(v_other), jsonb_build_array(
+        public._t_entry(1, 'send', public._t_problem(), '2014-06-01 15:00:00+00')));
+    select a.id into strict v_row from public.ascents a where a.user_id = v_other;
+    perform public._t_count_breaks(v_row);
+    assert public._t_count_now() = 'a count that fails, made for this test',
+        'FAIL: (S29e) a count of the logbook table does not fail here, so this block shows nothing: ' || public._t_count_now();
+
+    select public._t_save(public._t_running(v_p),
+                          jsonb_agg(public._t_entry(n, 'send', public._t_problem(),
+                                                    '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n))
+    into v_got from generate_series(1, 150) n;
+    assert v_got = '{"result": "ok", "added": 150, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S29e) with a count that fails, a save of 150 climbs did not go through: ' || coalesce(v_got::text, 'no answer');
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = 150,
+        'FAIL: (S29e) the 150 climbs are not in the logbook';
+    perform public._t_count_mends();
+    raise notice 'PASS: (S29e) where the count of the logbook table fails, a save of 150 climbs goes through all the same';
+end $$;
+
+alter table public.ascents reset (autovacuum_enabled);
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (RL) The release of waiting climbs: public.logbook_import_release_waiting().
@@ -7561,20 +7688,23 @@ drop function public._t_fail_here();
 -- SQLSTATE in it, and nothing of the person, of their climbs or of the error's own words (an
 -- error's message and detail can quote a row). The two runs above each wrote that line. A
 -- warning cannot be caught by the statement that raises it, so this reads the function as the
--- database stores it: it raises ONE message that is not an error, that message is the fixed
--- sentence with one value put in, the value is the SQLSTATE, and the function reads nothing
--- else of an error it has caught.
+-- database stores it: for a person's failure it raises ONE message that is not an error, that
+-- message is the fixed sentence with one value put in, the value is the SQLSTATE, and the
+-- function reads nothing else of an error it has caught.
+-- The only other message it raises is as bare: the fixed sentence for a count of the logbook
+-- table that failed (RL31), in the two places a run counts, with the SQLSTATE and no more.
 do $$
 declare
     v_src text := (select p.prosrc from pg_proc p where p.oid = 'public.logbook_import_release_waiting()'::regprocedure);
 begin
-    assert (select count(*) from regexp_matches(v_src, '\mraise\s+(debug|log|info|notice|warning)\M', 'gi')) = 1,
-        'FAIL: (RL13b) the release raises more than one message that is not an error, or none';
+    assert (select count(*) from regexp_matches(v_src, '\mraise\s+(debug|log|info|notice|warning)\M', 'gi')) = 3
+       and (select count(*) from regexp_matches(v_src, $re$raise warning 'logbook import: the logbook table could not be counted again \(SQLSTATE %\)\. No rule depends on the count\.', sqlstate;$re$, 'g')) = 2,
+        'FAIL: (RL13b) the release raises a message that is not an error and is neither the one for a person whose release failed nor the one, in two places, for a count that failed';
     assert v_src ~ $re$get stacked diagnostics v_state = returned_sqlstate;\s+v_failed := v_failed \+ 1;\s+raise warning 'logbook import: the waiting climbs of one person could not be released \(SQLSTATE %\)\. They wait as before, and the next run tries again\.', v_state;$re$,
         'FAIL: (RL13b) what the release writes to the log for a person whose release failed is not the fixed sentence with the SQLSTATE, and nothing else, put in';
     assert v_src !~* '\m(sqlerrm|message_text|pg_exception_detail|pg_exception_hint|pg_exception_context|column_name|constraint_name|pg_datatype_name|table_name|schema_name)\M',
         'FAIL: (RL13b) the release reads more of an error it has caught than its SQLSTATE: the error''s own words can quote a person''s row';
-    raise notice 'PASS: (RL13b) what the release writes to the log for a person whose release failed is one fixed sentence with the error''s SQLSTATE in it: nothing of the person or of the error''s own words is read, and no other message is raised';
+    raise notice 'PASS: (RL13b) what the release writes to the log for a person whose release failed is one fixed sentence with the error''s SQLSTATE in it: nothing of the person or of the error''s own words is read, and the only other message raised is the fixed sentence for a count that failed, with its SQLSTATE';
 end $$;
 
 -- (RL12) Who hears of a release.
@@ -9009,24 +9139,38 @@ rollback;
 -- routine. A person with 2,000 imported climbs, 500 of them tries rows, has 1,000 more that
 -- wait, and their problems arrive. The release makes a list of its own, of those 1,000, and
 -- goes through it a few dozen times, not once for every tries row the person has.
+-- As in (S28) the logbook is built by saves of 99 climbs, so that what the database has on
+-- record is from before the person had a climb. And the run ends with a count of its own,
+-- having brought 1,000 climbs in (RL29).
+-- From here to the end of (RL31) the database's own upkeep leaves the logbook table alone
+-- (S28 says why).
+alter table public.ascents set (autovacuum_enabled = false);
+do $$ begin perform public._t_fresh(); end $$;
+analyze public.ascents;
 do $$
 declare
+    c_piece  constant int := 99;      -- climbs to a save while the logbook is built: too few for a count
     c_most   constant int := 100;     -- times the list may be read through
     v_p      uuid;
     v_rows   jsonb;
     v_got    jsonb;
     v_saved  oid;
     v_list   regclass;
+    v_from   int := 0;
     v_read   bigint;
 begin
-    perform public._t_fresh();
-    analyze public.ascents;
     v_p := public._t_person();
-    select jsonb_agg(public._t_entry(n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
-                                     '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
-    into v_rows from generate_series(1, 2000) n;
-    v_got := public._t_save(public._t_running(v_p), v_rows);
-    assert (v_got ->> 'added')::int = 2000, 'FAIL: (RL28) the logbook this block is built on did not come in: ' || v_got::text;
+    while v_from < 2000 loop
+        select jsonb_agg(public._t_entry(n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
+                                         '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
+        into v_rows from generate_series(v_from + 1, least(v_from + c_piece, 2000)) n;
+        v_got := public._t_save(public._t_running(v_p), v_rows);
+        assert (v_got ->> 'added')::int = jsonb_array_length(v_rows),
+            'FAIL: (RL28) a piece of the logbook this block is built on did not come in: ' || v_got::text;
+        v_from := v_from + c_piece;
+    end loop;
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported and not a.sent) = 500,
+        'FAIL: (RL28) the person does not have the 500 imported tries rows this block is built on';
 
     select jsonb_agg(public._t_entry(10000 + n, case when n % 4 = 0 then 'tries' else 'send' end, 'rl28-' || n,
                                      '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
@@ -9035,6 +9179,9 @@ begin
     v_saved := to_regclass('pg_temp._logbook_import_climbs')::oid;
     assert v_saved is not null, 'FAIL: (RL28) the list of the save that parked the climbs is not there, so this block cannot tell it from the release''s';
     perform public._t_catalog('rl28-' || n) from generate_series(1, 1000) n;
+    assert not public._t_counted() and public._t_expected(v_p) <= 50,
+        format('FAIL: (RL28) the database''s records of the logbook are not old: the table was counted, or the database already expects %s marked climbs of this person. This block shows nothing then',
+               public._t_expected(v_p));
 
     v_got := public._t_tick();
     assert v_got = '{"people": 1, "released": 1000, "added": 1000, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
@@ -9047,8 +9194,191 @@ begin
     assert v_read <= c_most::bigint * 1000,
         format('FAIL: (RL28) the release read %s rows from its list of 1,000 climbs by going through it, which is the whole list %s times: a rule reads the list once for every climb of the logbook',
                v_read, v_read / 1000);
-    raise notice 'PASS: (RL28) no rule of the release reads its list once for every climb of the logbook: for a person with 500 imported tries rows, the release of 1,000 waiting climbs went through its list % times', v_read / 1000;
+    assert public._t_counted(), 'FAIL: (RL28) a run that brought 1,000 climbs in did not count the logbook table again';
+    raise notice 'PASS: (RL28) no rule of the release reads its list once for every climb of the logbook: with the database''s records of the logbook old, for a person with 500 imported tries rows, the release of 1,000 waiting climbs went through its list % times; and the run counted the logbook table again', v_read / 1000;
 end $$;
+
+-- (RL29) A run counts the logbook table ONCE, at its end, however many people it brought
+-- climbs in for. Every person a run has handled stands still until the run ends, and a count
+-- reads a sample of the whole table: one for each person would be 50 in a full run.
+-- Counted by what a count writes: the database's records of the table, a row for each column.
+-- A count made by hand right after the run, of the table as the run left it, says how many
+-- rows one count writes.
+--   (a) Three people have 100 climbs each to release. One run, one count.
+--   (b) One person has two lists of 100 climbs each (two saves parked them). The table is
+--       counted before the second list, so that the rules do not run on what the database
+--       knew before the first list came in, and once more at the end: two counts.
+--   (c) A run that brings 99 climbs in counts nothing.
+-- Statistics rows written in this transaction so far.
+create function public._t_stat_writes() returns bigint
+    language sql
+as $f$
+    select coalesce(sum(t.n_tup_ins + t.n_tup_upd), 0)::bigint
+    from pg_stat_xact_sys_tables t where t.relid = 'pg_catalog.pg_statistic'::regclass
+$f$;
+
+do $$
+declare
+    v_ids  uuid[];
+    v_got  jsonb;
+    v_run  bigint;
+    v_one  bigint;
+begin
+    perform public._t_fresh();
+    select array_agg(p.id) into v_ids from (select public._t_person() as id from generate_series(1, 3)) p;
+    perform public._t_park(p.id, (select jsonb_agg(public._t_entry(n, 'send', 'rl29a-' || n,
+                                                                    '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                  from generate_series(1, 100) n))
+    from unnest(v_ids) as p(id);
+    perform public._t_catalog('rl29a-' || n) from generate_series(1, 100) n;
+    assert not public._t_counted(), 'FAIL: (RL29a) the logbook table was counted before the run, so this block shows nothing';
+
+    v_run := public._t_stat_writes();
+    v_got := public._t_tick();
+    v_run := public._t_stat_writes() - v_run;
+    assert v_got = '{"people": 3, "released": 300, "added": 300, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
+        'FAIL: (RL29a) the release did not bring in the 100 climbs of each of the three people: ' || v_got::text;
+    v_one := public._t_stat_writes();
+    analyze public.ascents;
+    v_one := public._t_stat_writes() - v_one;
+    assert v_one > 0, 'FAIL: (RL29a) a count of the logbook table wrote no records, so this block shows nothing';
+    assert public._t_counted() and v_run = v_one,
+        format('FAIL: (RL29a) a run that brought 100 climbs in for each of three people did not count the logbook table exactly once: it wrote %s rows of records, where one count writes %s',
+               v_run, v_one);
+    raise notice 'PASS: (RL29a) a run that brings 100 climbs in for each of three people counts the logbook table once, at its end';
+end $$;
+
+do $$
+declare
+    v_p    uuid;
+    v_got  jsonb;
+    v_run  bigint;
+    v_one  bigint;
+begin
+    perform public._t_fresh();
+    v_p := public._t_person();
+    perform public._t_park(v_p, (select jsonb_agg(public._t_entry(n, 'send', 'rl29b-' || n,
+                                                                   '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                 from generate_series(1, 100) n));
+    perform public._t_park(v_p, (select jsonb_agg(public._t_entry(n, 'send', 'rl29b-' || n,
+                                                                   '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                 from generate_series(101, 200) n));
+    -- (Two saves in one transaction show the same moment, and the lists are told apart by the
+    -- moment: the second save's climbs are moved a moment on.)
+    update public.logbook_import_waiting w set created_at = w.created_at + interval '1 second'
+    where w.user_id = v_p and w.source_catalog_id in (select 'rl29b-' || n from generate_series(101, 200) n);
+    perform public._t_catalog('rl29b-' || n) from generate_series(1, 200) n;
+    assert (select count(distinct r.created_at) from public.logbook_import_releasable r where r.user_id = v_p) = 2,
+        'FAIL: (RL29b) the person does not have two lists to release';
+
+    v_run := public._t_stat_writes();
+    v_got := public._t_tick();
+    v_run := public._t_stat_writes() - v_run;
+    assert v_got = '{"people": 1, "released": 200, "added": 200, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
+        'FAIL: (RL29b) the release did not bring in the person''s two lists of 100 climbs: ' || v_got::text;
+    v_one := public._t_stat_writes();
+    analyze public.ascents;
+    v_one := public._t_stat_writes() - v_one;
+    assert v_one > 0 and v_run = 2 * v_one,
+        format('FAIL: (RL29b) a run that brought in two lists of 100 climbs of one person did not count the logbook table twice, before the second list and at its end: it wrote %s rows of records, where one count writes %s',
+               v_run, v_one);
+    raise notice 'PASS: (RL29b) a run counts the logbook table before a further list of a person whose list before it brought 100 climbs in, and once more at its end';
+end $$;
+
+do $$
+declare
+    v_p    uuid;
+    v_got  jsonb;
+    v_run  bigint;
+begin
+    perform public._t_fresh();
+    v_p := public._t_person();
+    perform public._t_park(v_p, (select jsonb_agg(public._t_entry(n, 'send', 'rl29c-' || n,
+                                                                   '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                 from generate_series(1, 99) n));
+    perform public._t_catalog('rl29c-' || n) from generate_series(1, 99) n;
+    v_run := public._t_stat_writes();
+    v_got := public._t_tick();
+    v_run := public._t_stat_writes() - v_run;
+    assert v_got = '{"people": 1, "released": 99, "added": 99, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
+        'FAIL: (RL29c) the release did not bring in the 99 climbs: ' || v_got::text;
+    assert not public._t_counted() and v_run = 0,
+        'FAIL: (RL29c) a run that brought 99 climbs in counted the logbook table again';
+    raise notice 'PASS: (RL29c) a run that brings 99 climbs in does not count the logbook table again';
+end $$;
+
+-- (RL30) The count never holds a run back. Connection ONE holds the lock on the logbook table
+-- that a count needs. A run on TWO that brings 100 climbs in answers all the same, without
+-- waiting: it leaves the count out. (Were it to wait, TWO would give up after 20 seconds and
+-- this block would fail.)
+do $$
+declare v_p uuid;
+begin
+    perform public._t_fresh();
+    v_p := public._t_person();
+    perform public._t_park(v_p, (select jsonb_agg(public._t_entry(n, 'send', 'rl30-' || n,
+                                                                   '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                 from generate_series(1, 100) n));
+    perform public._t_catalog('rl30-' || n) from generate_series(1, 100) n;
+end $$;
+do $$
+declare v_got text;
+begin
+    perform public._t_connect();
+    perform dblink_exec('one', 'begin');
+    perform dblink_exec('one', 'lock table public.ascents in share update exclusive mode');
+    begin
+        select 'answered: ' || t.v::text into v_got
+        from dblink('two', 'select public.logbook_import_release_waiting()') as t(v jsonb);
+    exception when query_canceled or others then
+        perform dblink_exec('one', 'rollback');
+        raise exception 'FAIL: (RL30) the release waited for the lock a count needs, or failed: %', sqlerrm;
+    end;
+    assert exists (select 1 from pg_locks l where l.locktype = 'relation' and l.relation = 'public.ascents'::regclass
+                     and l.mode = 'ShareUpdateExclusiveLock' and l.granted and l.pid <> pg_backend_pid()),
+        'FAIL: (RL30) the first connection no longer held its lock on the logbook table when the run ended, so this block shows nothing';
+    perform dblink_exec('one', 'rollback');
+    assert v_got = 'answered: {"busy": 0, "added": 100, "failed": 0, "people": 1, "put_off": 0, "released": 100}',
+        'FAIL: (RL30) with the logbook table busy, the run did not bring the 100 climbs in: ' || v_got;
+    perform dblink_disconnect('one');
+    perform dblink_disconnect('two');
+    raise notice 'PASS: (RL30) while something else holds the lock a count of the logbook table needs, a run that brings 100 climbs in answers without waiting and leaves the count out';
+end $$;
+
+-- (RL31) A count that fails does not fail the run, or anyone in it: the climbs of the run are
+-- in, and nobody is counted as failed. (S29e says how a count is made to fail.)
+do $$
+declare
+    v_other uuid;
+    v_p     uuid;
+    v_row   uuid;
+    v_got   jsonb;
+begin
+    perform public._t_fresh();
+    v_other := public._t_person();
+    v_p := public._t_person();
+    v_got := public._t_save(public._t_running(v_other), jsonb_build_array(
+        public._t_entry(1, 'send', public._t_problem(), '2014-06-01 15:00:00+00')));
+    select a.id into strict v_row from public.ascents a where a.user_id = v_other;
+    perform public._t_park(v_p, (select jsonb_agg(public._t_entry(n, 'send', 'rl31-' || n,
+                                                                   '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+                                 from generate_series(1, 100) n));
+    perform public._t_catalog('rl31-' || n) from generate_series(1, 100) n;
+    perform public._t_count_breaks(v_row);
+    assert public._t_count_now() = 'a count that fails, made for this test',
+        'FAIL: (RL31) a count of the logbook table does not fail here, so this block shows nothing: ' || public._t_count_now();
+
+    v_got := public._t_tick();
+    assert v_got = '{"people": 1, "released": 100, "added": 100, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
+        'FAIL: (RL31) with a count that fails, the run did not bring the 100 climbs in, or counted the person as failed: ' || v_got::text;
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = 100
+       and not exists (select 1 from public.logbook_import_waiting w where w.user_id = v_p),
+        'FAIL: (RL31) the 100 climbs are not in the logbook, or still wait';
+    perform public._t_count_mends();
+    raise notice 'PASS: (RL31) where the count of the logbook table fails, a run brings its climbs in all the same and counts nobody as failed';
+end $$;
+
+alter table public.ascents reset (autovacuum_enabled);
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (RM) Removing imported climbs: public.remove_imported_climbs().
