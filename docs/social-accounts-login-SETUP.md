@@ -55,6 +55,34 @@ New bucket** (`logbook-imports`, **Private**, 25 MB) and the insert is a no-op. 
 verified locally by `supabase/migrations/tests/run_rls_test.sh` (throwaway docker Postgres);
 re-verify cross-user denial in the dashboard after applying.
 
+**`0024_logbook_import_jobs.sql`** — MoonBoard logbook import, the requests: a signed-in,
+invited person asks for an import with a MoonBoard login that the app locks in the browser;
+an import service picks up the request and reports back. Creates the one-row switch
+(`logbook_import_config`, **created switched off**), the invite list, the requests, the
+sealed logins, the table of climbs that wait for a problem the catalog lacks, the functions
+for a person and for the import service, a sweep on a 5-minute schedule, the owner ping, the
+live nudge on a private per-person topic, and the `imported` mark on `ascents`. **Three
+things must be on in the dashboard first: `pg_net`, `pg_cron` (Database → Extensions) and
+Realtime authorization for private topics.** Without `pg_cron` nothing is scheduled and the
+import stays unavailable whatever the switch says: switch it on and run the file again.
+Applying it leaves the import off; nothing else needs setting. **Apply 0025 straight after
+it, and verify both in the target project _before_ deploying a client build that calls
+their functions.** The checks to run after applying are the "Manual steps" block at the end
+of the file.
+
+**`0025_logbook_import_save.sql`** — MoonBoard logbook import, the logbook side: the save
+that adds imported climbs to a person's logbook (a climb logged by hand is never changed),
+the release of waiting climbs on a 5-minute schedule once the catalog has their problem, and
+`remove_imported_climbs()`, by which a person takes every imported climb out again. Also creates the `uuid-ossp` extension, the pin that keeps a client from
+setting the `imported` mark, and an index on the catalog's hold fingerprint (building it
+takes a few seconds; catalog writes wait meanwhile). Refuses to run unless 0024 has been
+applied. Needs `pg_cron` like 0024. **This file adds a trigger to `ascents` and replaces
+the session-activity function of 0012: after applying, log a climb by hand, change it and
+delete it, and run the other checks in the file's "Manual steps" block.** If a logbook
+write misbehaves afterwards, that block ends with the back-out statements that restore the
+old behaviour. Both files are verified locally by
+`supabase/migrations/tests/run_rls_test.sh`.
+
 - **Easiest:** open **SQL Editor** in the dashboard, paste the entire contents of
   [`supabase/migrations/0001_profiles.sql`](../supabase/migrations/0001_profiles.sql)
   and **Run**, then do the same with
@@ -62,7 +90,11 @@ re-verify cross-user denial in the dashboard after applying.
   and
   [`supabase/migrations/0007_collaboration_sessions.sql`](../supabase/migrations/0007_collaboration_sessions.sql),
   and
-  [`supabase/migrations/0008_logbook_imports.sql`](../supabase/migrations/0008_logbook_imports.sql).
+  [`supabase/migrations/0008_logbook_imports.sql`](../supabase/migrations/0008_logbook_imports.sql),
+  and
+  [`supabase/migrations/0024_logbook_import_jobs.sql`](../supabase/migrations/0024_logbook_import_jobs.sql)
+  followed by
+  [`supabase/migrations/0025_logbook_import_save.sql`](../supabase/migrations/0025_logbook_import_save.sql).
 - **Or with the CLI:** `supabase link --project-ref <ref>` then `supabase db push`
   (applies every migration in `supabase/migrations/` in order).
 
