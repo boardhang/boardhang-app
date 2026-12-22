@@ -155,8 +155,7 @@ function BoardsDrawerBody({
                 title={shortBoardName(board)}
                 angle={getAngle(board)}
                 active={active}
-                // Never on the active tile: its own catalog banner is that surface.
-                hasNewBenchmarks={!active && boardsWithNew.has(board.layoutId)}
+                hasNewBenchmarks={boardsWithNew.has(board.layoutId)}
                 label={active ? `Browse ${board.name}` : `Switch to ${board.name}`}
                 onSelect={() => {
                   if (active) {

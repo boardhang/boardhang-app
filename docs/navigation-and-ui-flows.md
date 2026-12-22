@@ -163,8 +163,10 @@ bottom:
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
-  up to three climbs; a row opens its problem in the Logbook (`/logbook?problem=…`) when this
-  device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. With
+  up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil, following
+  the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
+  device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. A
+  "View more" link under the rows opens the Logbook. With
   nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
   there are climbs on other boards) and its Import from MoonBoard button. That appears
@@ -187,8 +189,8 @@ manage boards. It renders nothing while no board is added.
 - **Tiles.** Tapping an inactive tile makes that board active and keeps the drawer open;
   tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog, or,
   on that catalog already, only closes the drawer, so the search stays and no entry is added. The
-  pencil in a tile's corner opens that board's edit page. An inactive tile shows an amber
-  sparkle in its top-left corner when its board has unseen new benchmarks. Tile order is frozen while the drawer is open
+  pencil in a tile's corner opens that board's edit page. A tile shows an amber
+  sparkle in its top-left corner when its board has unseen new benchmarks, the active one included. Tile order is frozen while the drawer is open
   (activating a board moves it to the front of the stored order) and re-read on the next open.
 - **Closing.** The drawer closes on a route change to anything that is not a catalog, on the
   active tile, and once a tapped session to resume turns out to be live. A catalog-to-catalog
@@ -374,7 +376,7 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
 - **New-benchmark surfaces** (`web/src/catalog/benchmarkNewsStore.ts`) — a public-read events
   table (`benchmark_events`, migration 0018) drives three UI surfaces off the same source:
   the catalog banner ("N new benchmarks — view/dismiss") on the active slab, an amber sparkle on
-  every other added board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
+  each such board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
   renders only problems promoted after that timestamp. The device-local watermark (one per
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",

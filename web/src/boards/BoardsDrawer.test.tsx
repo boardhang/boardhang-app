@@ -264,7 +264,7 @@ describe('BoardsDrawer — closing on navigation', () => {
 })
 
 describe('BoardsDrawer — new-benchmark marks', () => {
-  it('shows the mark on an inactive tile with unseen benchmarks', async () => {
+  it('shows the mark on a tile with unseen benchmarks, and on no other', async () => {
     h.unseen = { '7:40': 2 }
     addBoard(3)
     addBoard(7)
@@ -273,12 +273,13 @@ describe('BoardsDrawer — new-benchmark marks', () => {
     expect(screen.queryByTestId('new-benchmarks-mark-3')).toBeNull()
   })
 
-  it('never shows the mark on the active tile', async () => {
+  it('shows the mark on the active tile too', async () => {
     h.unseen = { '3:40': 2 }
     addBoard(3)
     addBoard(7)
     await openDrawer()
-    expect(screen.queryByTestId('new-benchmarks-mark-3')).toBeNull()
+    expect(screen.getByTestId('new-benchmarks-mark-3')).toHaveTextContent('New benchmarks')
+    expect(screen.queryByTestId('new-benchmarks-mark-7')).toBeNull()
   })
 
   it('fetches benchmark news for every added board at its angle on open', async () => {

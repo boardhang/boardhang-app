@@ -291,9 +291,27 @@ describe('HomeScreen — last session', () => {
       'Open Problem b',
       'Open Problem c',
     ])
-    expect(within(rows[0]).getByText('Sent · Flash')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Flash')).toBeInTheDocument()
+    expect(within(rows[0]).getByRole('img', { name: 'Sent' })).toBeInTheDocument()
     expect(within(rows[1]).getByText('3 tries')).toBeInTheDocument()
-    expect(within(rows[2]).getByText('Sent · 2 tries')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Attempt')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('2 tries')).toBeInTheDocument()
+  })
+
+  it('shows the Logbook’s rows without the edit pencil', async () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Edit log for / })).toBeNull()
+  })
+
+  it('"View more" under the rows opens the Logbook', async () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'View more' }))
+    expect(h.navigate).toHaveBeenLastCalledWith({ to: '/logbook' })
   })
 
   it('a one-try send of a problem logged on an earlier day reads "Session flash", as in the Logbook', () => {
@@ -302,7 +320,7 @@ describe('HomeScreen — last session', () => {
       ascent('b', '2026-12-10T18:00:00Z', { sourceCatalogId: 'p-x', tries: 4, sent: false }),
     ]
     render(<HomeScreen />)
-    expect(within(screen.getByRole('button', { name: 'Open Problem a' })).getByText('Sent · Session flash')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'Open Problem a' })).getByText('Session flash')).toBeInTheDocument()
   })
 
   it('a climb opens its problem in the Logbook', async () => {

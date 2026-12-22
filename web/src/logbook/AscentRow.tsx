@@ -7,6 +7,8 @@
 // is a button that opens the problem detail drawer; the pencil (a sibling button) opens
 // the edit sheet. Rows whose problem can't be resolved (user-created or uncached) get no
 // `onSelect` and render the content as a plain div — not tappable, edit still reachable.
+//
+// Home's "Last session" shows the same row without `onEdit`, so without the pencil.
 
 import { ArrowDown, ArrowUp, BadgeCheck, CheckCircle2, Pencil, Star } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -24,7 +26,8 @@ interface AscentRowProps {
   catalog?: CatalogProblem
   board: CatalogBoardDef
   showThumbnail?: boolean
-  onEdit: (ascent: Ascent) => void
+  /** Open the edit sheet. Omitted where a log can't be edited in place (Home): no pencil. */
+  onEdit?: (ascent: Ascent) => void
   /** Open this ascent's problem detail. Omitted when the problem can't be resolved
    *  (user-created or uncached) — the content area then renders as a non-interactive div. */
   onSelect?: () => void
@@ -128,15 +131,17 @@ export function AscentRow({
         <div className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5">{content}</div>
       )}
 
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Edit log for ${ascent.problemName}`}
-        onClick={() => onEdit(ascent)}
-        className="mr-1 shrink-0"
-      >
-        <Pencil className="size-4" />
-      </Button>
+      {onEdit && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Edit log for ${ascent.problemName}`}
+          onClick={() => onEdit(ascent)}
+          className="mr-1 shrink-0"
+        >
+          <Pencil className="size-4" />
+        </Button>
+      )}
     </div>
   )
 }

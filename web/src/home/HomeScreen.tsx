@@ -5,8 +5,9 @@
 //   of its "Browse problems" line;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
-// • the newest day of the user's logbook on this board, or, with nothing logged on it, the
-//   Logbook tab's empty state (`NoAscents`).
+// • the newest day of the user's logbook on this board, in the Logbook's own rows with a
+//   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
+//   state (`NoAscents`).
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
@@ -17,7 +18,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { CheckCircle2, ChevronRight, Sparkles } from 'lucide-react'
+import { ChevronRight, Sparkles } from 'lucide-react'
 import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { filterableSetIds, holdSetContext } from '../board/holdSetMembership'
@@ -30,14 +31,15 @@ import {
   useBenchmarkNewsVersion,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
-import { getCatalogProblemsByIds } from '../catalog/catalogSync'
+import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
+import { useShowPreviews } from '../catalog/previewsStore'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
+import { AscentRow } from '../logbook/AscentRow'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
 import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
-import { triesLabel } from '../logbook/tryBucket'
 import { MemberAvatar } from '../sessions/MemberAvatar'
 import { useSessionRosters } from '../sessions/sessionRosters'
 import { useSessions } from '../sessions/sessionsStore'
@@ -99,7 +101,7 @@ function LastSessionOrSignIn({ board }: { board: CatalogBoardDef }) {
   // While the session restores we don't know which to show, so show neither.
   if (isRestoring) return null
   if (status === 'signedOut') return <LogbookSignInPrompt />
-  if (boardAscents.length > 0) return <LastSession boardAscents={boardAscents} />
+  if (boardAscents.length > 0) return <LastSession board={board} boardAscents={boardAscents} />
   // Still loading, or it failed: say nothing rather than claim the logbook is empty.
   if (!loadedOnce) return null
   return (
@@ -269,105 +271,83 @@ function ResumeRow({
 
 // ── The last session in the logbook ────────────────────────────────────────────
 
-function LastSession({ boardAscents }: { boardAscents: Ascent[] }) {
+function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAscents: Ascent[] }) {
   const navigate = useNavigate()
   const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
   // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
   const rows = useMemo(() => last?.ascents.slice(0, LAST_SESSION_ROWS) ?? [], [last])
-  const openableIds = useOpenableIds(rows)
+  const catalogById = useCatalogEntries(rows)
+  // The Logbook's own preview setting, so a row looks the same in both places.
+  const showThumbnails = useShowPreviews('logbook')
   if (!last) return null
 
   return (
     <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <h2 className={sectionTitle}>Last session · {lastSessionDay(last.date)}</h2>
-        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void navigate({ to: '/logbook' })}>
-          Logbook
+      <h2 className={sectionTitle}>Last session · {lastSessionDay(last.date)}</h2>
+      {/* The Logbook's rows, without the edit pencil. */}
+      <div className="overflow-hidden rounded-xl border *:last:border-b-0">
+        {rows.map((a) => {
+          const catalog = a.sourceCatalogId ? catalogById.get(a.sourceCatalogId) : undefined
+          // The Logbook opens a `?problem` only when it can resolve it from this device's
+          // catalog cache, so the rest go to the plain Logbook (an unresolved id would
+          // open nothing and linger in the URL).
+          const target =
+            catalog && a.sourceCatalogId
+              ? { to: '/logbook' as const, search: { problem: a.sourceCatalogId } }
+              : { to: '/logbook' as const }
+          return (
+            <AscentRow
+              key={a.id}
+              ascent={a}
+              catalog={catalog}
+              board={board}
+              showThumbnail={showThumbnails}
+              hasPriorHistory={historyIds.has(a.id)}
+              onSelect={() => void navigate(target)}
+            />
+          )
+        })}
+      </div>
+      <div className="flex justify-center">
+        <Button variant="link" size="sm" onClick={() => void navigate({ to: '/logbook' })}>
+          View more
         </Button>
       </div>
-      <ul className="divide-y rounded-xl border">
-        {rows.map((a) => (
-          <li key={a.id}>
-            <LastSessionRow
-              ascent={a}
-              hasPriorHistory={historyIds.has(a.id)}
-              problemId={a.sourceCatalogId && openableIds.has(a.sourceCatalogId) ? a.sourceCatalogId : null}
-            />
-          </li>
-        ))}
-      </ul>
     </section>
   )
 }
 
-/** The rows' problem ids that this device's catalog cache holds. The Logbook opens a
- *  `?problem` only when it can resolve it from that cache, so Home sends the rest to the
- *  plain Logbook (an unresolved id would open nothing and linger in the URL). Empty until
- *  the cache answers. */
-function useOpenableIds(rows: Ascent[]): Set<string> {
-  const [openable, setOpenable] = useState<Set<string>>(() => new Set())
+/** The rows' problems that this device's catalog cache holds, by catalog id: the setter,
+ *  benchmark mark and thumbnail a row shows, and whether it can open its problem. Empty
+ *  until the cache answers. */
+function useCatalogEntries(rows: Ascent[]): Map<string, CatalogProblem> {
+  const [entries, setEntries] = useState<Map<string, CatalogProblem>>(() => new Map())
   useEffect(() => {
     const ids = rows.map((a) => a.sourceCatalogId).filter((x): x is string => x !== null)
     if (ids.length === 0) {
-      setOpenable(new Set())
+      setEntries(new Map())
       return
     }
     let cancelled = false
     getCatalogProblemsByIds(ids)
       .then((m) => {
-        if (!cancelled) setOpenable(new Set(m.keys()))
+        if (!cancelled) setEntries(m)
       })
       .catch(() => {
-        /* best-effort: rows open the plain Logbook */
+        /* best-effort: rows show the ascent's own data and open the plain Logbook */
       })
     return () => {
       cancelled = true
     }
   }, [rows])
-  return openable
-}
-
-function LastSessionRow({
-  ascent,
-  hasPriorHistory,
-  problemId,
-}: {
-  ascent: Ascent
-  hasPriorHistory: boolean
-  /** The catalog id to open in the Logbook, or null for the plain Logbook. */
-  problemId: string | null
-}) {
-  const navigate = useNavigate()
-  const tries = triesLabel(ascent.tries, ascent.sent, hasPriorHistory)
-  const meta = ascent.sent ? `Sent · ${tries}` : tries
-  const open = () =>
-    void navigate(problemId ? { to: '/logbook', search: { problem: problemId } } : { to: '/logbook' })
-  return (
-    <button
-      type="button"
-      onClick={open}
-      aria-label={`Open ${ascent.problemName}`}
-      className="flex min-h-13 w-full items-center gap-3 px-3.5 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
-      <span className="w-11 shrink-0 rounded-md bg-secondary py-1 text-center text-xs font-bold tabular-nums text-secondary-foreground">
-        {ascent.problemGrade}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-sm font-semibold uppercase tracking-tight">{ascent.problemName}</span>
-          {ascent.sent && <CheckCircle2 aria-hidden className="size-4 shrink-0 text-success" />}
-        </span>
-        <span className="block text-xs text-muted-foreground">{meta}</span>
-      </span>
-    </button>
-  )
+  return entries
 }
 
 // ── Signed out: the logbook's place, as a skeleton, with a sign-in ask ─────────
 
-/** Skeleton rows shaped like Last session's: a grade chip, a name (with a send mark on
- *  some) and a tries line. Widths vary so the rows don't read as a pattern. */
+/** Skeleton rows shaped like Last session's: a name (with a send mark on some) over a
+ *  tries line, and a grade chip at the right. Widths vary so the rows don't read as a pattern. */
 const SKELETON_ROWS = [
   { name: 'w-32', meta: 'w-20', sent: true },
   { name: 'w-24', meta: 'w-12', sent: false },
@@ -378,17 +358,17 @@ const SKELETON_ROWS = [
  *  height of the real text. */
 function SkeletonRow({ name, meta, sent }: (typeof SKELETON_ROWS)[number]) {
   return (
-    <li className="flex min-h-13 items-center gap-3 px-3.5 py-2">
-      <Skeleton className="h-6 w-11 shrink-0 animate-none rounded-md" />
+    <li className="flex items-center gap-3 px-3 py-2.5">
       <span className="min-w-0 flex-1">
         <span className="flex h-5 items-center gap-1.5">
           <Skeleton className={`h-3 rounded-full ${name} animate-none`} />
           {sent && <Skeleton className="size-4 animate-none rounded-full" />}
         </span>
-        <span className="flex h-4 items-center">
+        <span className="mt-0.5 flex h-4 items-center">
           <Skeleton className={`h-2.5 rounded-full ${meta} animate-none`} />
         </span>
       </span>
+      <Skeleton className="h-7 w-10 shrink-0 animate-none rounded-md" />
     </li>
   )
 }
