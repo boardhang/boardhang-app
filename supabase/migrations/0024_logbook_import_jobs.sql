@@ -9,7 +9,7 @@
 -- holds the login in a form it could read, and it holds the sealed form only while the request
 -- waits.
 --
--- Five tables, one column, twenty-three functions, two triggers, one policy on
+-- Five tables, one column, twenty-four functions, two triggers, one policy on
 -- realtime.messages and one scheduled job:
 --   • logbook_import_config  — one row.
 --       enabled          the master switch. Created OFF.
@@ -61,10 +61,11 @@
 --   • logbook_import_sweep()      — the tidy and the stamp in last_sweep_at. Scheduled by this
 --                                   file every 5 minutes, as the job `logbook_import_sweep`.
 --   Private, executable by no client role:
---   • logbook_import_lock_person(), logbook_import_tidy(), logbook_import_is_on(),
---     logbook_import_limits(), logbook_import_ping_owner(), logbook_import_job_json(),
---     logbook_import_assert_service(), logbook_import_line(), logbook_import_nudge_person()
---                                 — nine helpers.
+--   • logbook_import_lock_person(), logbook_import_try_lock_person(), logbook_import_tidy(),
+--     logbook_import_is_on(), logbook_import_limits(), logbook_import_ping_owner(),
+--     logbook_import_job_json(), logbook_import_assert_service(), logbook_import_line(),
+--     logbook_import_nudge_person()
+--                                 — ten helpers.
 --   • logbook_import_jobs_ping(), logbook_import_jobs_nudge()
 --                                 — the functions of the two triggers on the request rows:
 --                                   the owner ping and the live nudge.
@@ -327,7 +328,7 @@
 --   • Realtime, with authorization for private topics (as for 0012). The policy below needs
 --     realtime.messages to exist.
 --
--- Statement order: tables and indexes → row level security and privileges → six helpers → the
+-- Statement order: tables and indexes → row level security and privileges → seven helpers → the
 -- four functions for a signed-in person → the import service's seven functions, behind their
 -- two helpers → the sweep and its schedule → the owner ping's trigger → the nudge: its helper,
 -- its trigger and the policy for listening → the column on ascents.
@@ -508,10 +509,11 @@ comment on table public.logbook_import_waiting is
 -- callers can never hold it and a row in opposite order.
 --
 -- The pickup takes the same lock for the person whose request it is about to hand over, but
--- it only tries: it never waits for a person (see logbook_import_claim). What changes a
--- request row WITHOUT this lock does it in one statement that carries its own condition and
--- decides on nothing it read earlier: the tidy (which skips a row someone else holds), the
--- stage and the fail (one conditional update of a running request) and the emergency stop.
+-- it only tries: it never waits for a person (see logbook_import_claim, and the helper for it
+-- below, logbook_import_try_lock_person). What changes a request row WITHOUT this lock does
+-- it in one statement that carries its own condition and decides on nothing it read earlier:
+-- the tidy (which skips a row someone else holds), the stage and the fail (one conditional
+-- update of a running request) and the emergency stop.
 --
 -- A lock only helps if the reads after it see what the previous holder committed, which is
 -- READ COMMITTED. Under a frozen snapshot the checks would run on stale rows, so that is
@@ -535,6 +537,44 @@ begin
             using errcode = 'invalid_transaction_state';
     end if;
     perform pg_advisory_xact_lock(hashtextextended('logbook_import:person:' || p_user_id::text, 0));
+end;
+$$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- logbook_import_try_lock_person: the same lock, TRIED and never waited for.
+--
+-- It answers whether the lock was had. True: the caller holds the person's lock to the end of
+-- its transaction, exactly as after logbook_import_lock_person(). False: the person is in the
+-- middle of a call of their own, or something else is at work on them, and the caller leaves
+-- them alone this time. It is for what works through many people and must not stand still for
+-- one of them: the pickup (logbook_import_claim), and the release of waiting climbs in
+-- 0025_logbook_import_save.sql.
+--
+-- The key of the lock is written in this function and in the one above, side by side, and
+-- nowhere else. A third copy could come apart from these two, and a lock under another key
+-- locks nothing.
+--
+-- It refuses what the function above refuses. No person: there is no lock to try, and an
+-- answer that is neither true nor false would read as "not refused" to a caller that asks
+-- `if not ...`. And anything above READ COMMITTED.
+--
+-- Private, like the function above: executable by no client role.
+create or replace function public.logbook_import_try_lock_person(p_user_id uuid)
+    returns boolean
+    language plpgsql
+    set search_path = ''
+as $$
+begin
+    if p_user_id is null then
+        raise exception 'logbook_import_try_lock_person needs a person'
+            using errcode = 'null_value_not_allowed';
+    end if;
+    if current_setting('transaction_isolation') not in ('read committed', 'read uncommitted') then
+        raise exception 'the logbook import must run at READ COMMITTED isolation, not %',
+            current_setting('transaction_isolation')
+            using errcode = 'invalid_transaction_state';
+    end if;
+    return pg_try_advisory_xact_lock(hashtextextended('logbook_import:person:' || p_user_id::text, 0));
 end;
 $$;
 
@@ -869,6 +909,7 @@ as $$
 $$;
 
 revoke all on function public.logbook_import_lock_person(uuid),
+                       public.logbook_import_try_lock_person(uuid),
                        public.logbook_import_ping_owner(text),
                        public.logbook_import_is_on(),
                        public.logbook_import_tidy(),
@@ -1406,8 +1447,8 @@ begin
         return;
     end if;
 
-    -- 5. The same key as logbook_import_lock_person(), tried and not waited for.
-    if not pg_try_advisory_xact_lock(hashtextextended('logbook_import:person:' || v_user::text, 0)) then
+    -- 5. The lock of logbook_import_lock_person(), tried and not waited for.
+    if not public.logbook_import_try_lock_person(v_user) then
         return;
     end if;
 

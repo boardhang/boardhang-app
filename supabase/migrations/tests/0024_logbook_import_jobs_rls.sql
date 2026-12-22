@@ -1026,6 +1026,7 @@ begin
     -- calls them, which is one of the functions above, the scheduler or the owner).
     foreach f in array array[
         'public.logbook_import_lock_person(uuid)',
+        'public.logbook_import_try_lock_person(uuid)',
         'public.logbook_import_ping_owner(text)',
         'public.logbook_import_is_on()',
         'public.logbook_import_tidy()',
@@ -1066,7 +1067,7 @@ begin
                    'logbook_import_overview',
                    'logbook_import_peek', 'logbook_import_ping_owner', 'logbook_import_resume_line',
                    'logbook_import_stage', 'logbook_import_stop_line', 'logbook_import_sweep',
-                   'logbook_import_tidy', 'request_logbook_import'],
+                   'logbook_import_tidy', 'logbook_import_try_lock_person', 'request_logbook_import'],
         'FAIL: (P3) the import''s functions are not exactly those of the contract, each with one signature: ' || v_names::text;
     raise notice 'PASS: (P3) PUBLIC and anon execute none of the import''s functions; authenticated executes the four meant for a person and those meant for the import service, and none of the private helpers; % functions, one signature each', array_length(v_names, 1);
 end $$;
@@ -1102,6 +1103,7 @@ begin
     foreach r in array array['anon', 'authenticated', 'logbook_import_no_grants'] loop
         foreach v_sql in array array[
             $q$select public.logbook_import_lock_person(gen_random_uuid())$q$,
+            $q$select public.logbook_import_try_lock_person(gen_random_uuid())$q$,
             $q$select public.logbook_import_ping_owner('sweep_stale')$q$,
             $q$select public.logbook_import_is_on()$q$,
             $q$select public.logbook_import_tidy()$q$,
@@ -1480,7 +1482,7 @@ begin
             v_bare := v_bare || (select array_agg(f.name || ': ' || s) from unnest(r.without_where) s);
         end if;
     end loop;
-    assert v_functions = 23, 'FAIL: (P7) the source of ' || v_functions || ' functions was read, not of the 23 of the file';
+    assert v_functions = 24, 'FAIL: (P7) the source of ' || v_functions || ' functions was read, not of the 24 of the file';
     -- There are about twenty. Far fewer means the reader is not reading them. (The number is
     -- not pinned: what each statement must do is for the assertions about that function.)
     assert v_statements >= 15,
@@ -4666,15 +4668,57 @@ rollback;
 
 -- (I2) The lock helper never runs on without a lock: handed no person, it raises. (Each of the
 -- four functions answers a caller with no user id before it gets that far; this is the layer
--- under that.)
+-- under that.) The same goes for the helper that only TRIES the lock: with no person it must
+-- not answer at all, because an answer that is neither yes nor no reads as "not refused".
 do $$
+declare v_got boolean;
 begin
     begin
         perform public.logbook_import_lock_person(null);
         raise exception 'FAIL: (I2) the lock helper ran with no person, and so without a lock';
     exception when null_value_not_allowed then null;
     end;
-    raise notice 'PASS: (I2) the lock helper raises when it is handed no person';
+    begin
+        v_got := public.logbook_import_try_lock_person(null);
+        raise exception 'FAIL: (I2) the helper that tries the lock answered % for no person, and so without a lock', coalesce(v_got::text, 'null');
+    exception when null_value_not_allowed then null;
+    end;
+    raise notice 'PASS: (I2) the lock helper raises when it is handed no person, and so does the helper that tries the lock';
+end $$;
+
+-- (I2b) Above READ COMMITTED the helper that tries the lock raises, as the lock helper does.
+begin isolation level repeatable read;
+do $$
+declare v_got boolean;
+begin
+    begin
+        v_got := public.logbook_import_try_lock_person(gen_random_uuid());
+        raise exception 'FAIL: (I2b) the helper that tries the lock ran at REPEATABLE READ and answered %', v_got;
+    exception when invalid_transaction_state then null;
+    end;
+    raise notice 'PASS: (I2b) above READ COMMITTED the helper that tries the lock raises';
+end $$;
+rollback;
+
+-- (I2c) The person's lock has ONE key, and it is written in the two helpers that take the lock
+-- and nowhere else: logbook_import_lock_person() waits for it, logbook_import_try_lock_person()
+-- tries it. Whatever else takes a person's lock calls one of the two, so that no third copy of
+-- the key can come apart from them. The pickup calls the second. Read from the functions as
+-- the database stores them.
+do $$
+declare v_names text[];
+begin
+    select array_agg(p.proname::text order by p.proname::text collate "C") into v_names
+    from pg_proc p
+    where p.pronamespace = 'public'::regnamespace
+      and p.proname !~ '^_t_'
+      and position('logbook_import:person:' in p.prosrc) > 0;
+    assert v_names = array['logbook_import_lock_person', 'logbook_import_try_lock_person'],
+        'FAIL: (I2c) the key of the person''s lock is not written in exactly the two lock helpers: ' || coalesce(v_names::text, 'nowhere');
+    assert (select p.prosrc ~ 'if not public\.logbook_import_try_lock_person\(v_user\) then\s+return;'
+            from pg_proc p where p.oid = 'public.logbook_import_claim()'::regprocedure),
+        'FAIL: (I2c) the pickup does not try the person''s lock through the helper';
+    raise notice 'PASS: (I2c) the key of the person''s lock is written in the two lock helpers and nowhere else, and the pickup tries the lock through the helper';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -5145,6 +5189,34 @@ begin
     assert jsonb_array_length(v) = 1 and (v #>> '{0,user_id}')::uuid = a,
         'FAIL: (L12) the next pickup did not hand over the request that was passed over: ' || v::text;
     raise notice 'PASS: (L12) while a person''s own call is open a pickup hands nothing over and does not wait; the next pickup hands the request over';
+end $$;
+
+-- (L12b) The helper behind that, on its own: logbook_import_try_lock_person() is about the very
+-- lock that logbook_import_lock_person() takes, and never waits for it. While ONE holds a
+-- person's lock, taken the waiting way, TWO is answered false for that person at once, and
+-- true for another person, a second time too (a transaction may take its own lock again).
+-- Once ONE has let go, the answer is true, and from then on the lock is HELD, to the end of
+-- the transaction that asked: another connection is answered false.
+do $$
+declare
+    a constant uuid := '1a000000-0000-4000-8000-000000000001';
+    b constant uuid := '1a000000-0000-4000-8000-000000000002';
+    r record; v jsonb;
+begin
+    select * into r from public._t_alongside(
+        null, format($q$select to_jsonb(public.logbook_import_lock_person(%L)::text)$q$, a),
+        null, format($q$select jsonb_build_array(public.logbook_import_try_lock_person(%L),
+                                                 public.logbook_import_try_lock_person(%L),
+                                                 public.logbook_import_try_lock_person(%L))$q$, a, b, b));
+    assert r.second_answer = '[false, true, true]'::jsonb,
+        'FAIL: (L12b) beside a held lock of one person, the helper did not answer false for that person and true, twice, for another: '
+        || r.second_answer::text;
+    assert public.logbook_import_try_lock_person(a),
+        'FAIL: (L12b) with nobody holding the person''s lock, the helper did not take it';
+    select t.v into v from dblink('two', format($q$select to_jsonb(public.logbook_import_try_lock_person(%L))$q$, a)) as t(v jsonb);
+    assert v = 'false'::jsonb,
+        'FAIL: (L12b) the helper answered true and does not hold the lock: another connection could take it';
+    raise notice 'PASS: (L12b) the helper that tries a person''s lock answers false at once while the lock is held, true for another person, and true, holding the lock from then on, once it is free';
 end $$;
 
 -- (L13) Someone holds the waiting request's row, or its sealed login (the owner by hand, say).

@@ -14,7 +14,7 @@
 --                 once the catalog has its problem;
 --   the removal   by which a person takes every imported climb out of their logbook again.
 --
--- One extension, one column, eight functions, one trigger, one index, two views and one
+-- One extension, one column, nine functions, one trigger, one index, two views and one
 -- scheduled job:
 --   • uuid-ossp, in the `extensions` schema. An imported send gets a computed id (a UUIDv5),
 --     so that importing the same logbook again adds only what is new.
@@ -35,6 +35,9 @@
 --                                      fingerprint.
 --   • logbook_import_most_waited     — a view for the owner: the problems imported climbs
 --                                      wait for, most people first. No client access.
+--   • logbook_import_new_list()      — makes the list of climbs the rules work on, empty: one
+--                                      place for the save and the release. No client role
+--                                      may execute it.
 --   • logbook_import_bring_in()      — what a list of climbs does to a logbook: the rules of a
 --                                      save, in one routine for the save and the release. No
 --                                      client role may execute it.
@@ -136,11 +139,14 @@
 --   how many people and how many climbs wait, and last the catalog id of climbs that wait with
 --   no fingerprint (source_catalog_id). Most people first, then most climbs. The owner reads
 --   it in the dashboard to see which problems the catalog should get next.
---   A problem is a board, an angle and a fingerprint. A climb can also wait under a catalog id
---   with NO fingerprint (rule 3 of a save), and on one board at one angle all such climbs have
---   the same empty fingerprint, whatever they wait for. So those are one row for each catalog
---   id, which the last column names. In a row for a fingerprint that column is empty, whatever
---   catalog ids its climbs came with.
+--   For this list a problem is a board, an angle and a fingerprint. A climb can also wait
+--   under a catalog id with NO fingerprint (rule 3 of a save), and on one board at one angle
+--   all such climbs have the same empty fingerprint, whatever they wait for. So those are one
+--   row for each catalog id, which the last column names. In a row for a fingerprint that
+--   column is empty, whatever catalog ids its climbs came with.
+--   (The release is stricter than the list. Two problems can have the same holds, and a climb
+--   that carries a catalog id waits for that id: THE RELEASE, FINDING THE PROBLEM. Climbs that
+--   wait for two such problems are ONE row here, under the name most of them carry.)
 --   It is made with security_invoker: it reads the waiting table with the rights of whoever
 --   asks, never with its owner's. Every privilege on it is revoked from PUBLIC, anon and
 --   authenticated. Were SELECT on it granted back by mistake, the read would still be refused
@@ -226,9 +232,9 @@
 --      and board. Every other climb waits in logbook_import_waiting, with the catalog id it
 --      came with, the board, angle, fingerprint, name and foot rule of its problem, its
 --      day_start, and the climb itself. Its problem is found later by the catalog id or by
---      the fingerprint, so it has at least one of the two; the fingerprint is empty (null)
---      only where there is a catalog id (0024's check on the table). A climb that waits
---      already is left as it is.
+--      the fingerprint (THE RELEASE, FINDING THE PROBLEM, says which of the two decides), so
+--      it has at least one of the two; the fingerprint is empty (null) only where there is a
+--      catalog id (0024's check on the table). A climb that waits already is left as it is.
 --      A climb is in ONE place, the logbook or the waiting table. Once the catalog has the
 --      problem of a climb that waits, a save that carries its entry takes the climb out of
 --      the waiting table, and the rules below make of it what they make of any other climb:
@@ -290,10 +296,14 @@
 --      rule 5. Rules 6 and 7 look at what the import carries, not at what the person logged
 --      beside it, so that a day imported in its middle and again later ends as if it had been
 --      imported once, at its end.
---      Neither rule touches a row under the id of one of the list's entries. A tries row an
---      import made has a random id (THE IDS). A marked row that is not a send and sits under
---      an entry's id came in as a send, and the person has switched it to not sent since:
---      rule 8 leaves it as it is.
+--      Neither rule touches a row that came in as a SEND. Such a row is known by its id, and
+--      not by the list at hand: an id worked out from an entry is a UUID of version 5, and a
+--      tries row an import made has a random id, of version 4 (THE IDS, WHAT AN ID TELLS). A
+--      marked row that is not a send and has a version-5 id came in as a send, and the person
+--      has switched it to not sent since: rule 8 leaves it as it is, and so do rules 6 and 7,
+--      also when the list does not carry its entry. (The list of a release never carries it:
+--      THE RELEASE. And an entry can be gone from a later import.) A row under the id of one
+--      of the list's entries is passed over as well, whatever its id looks like.
 --   8. What comes in. A send comes in under the id worked out from its entry (THE IDS). When
 --      a row of the person is there under that id, it is that entry, imported before, and it
 --      stays: live, edited by the person, or deleted by the person. (The function calls such
@@ -350,11 +360,23 @@
 --   problem and the day would be the same for everyone, so that a second person's row would
 --   collide with the first's. A later save finds a tries row by what it is instead: the
 --   person's row on that problem and UTC day that is not a send (rule 4).
+--   WHAT AN ID TELLS. Every row the import writes with the mark is under one of two kinds of
+--   id. A send is under the id worked out from its entry, a UUID of version 5: the save works
+--   it out, a climb that waits is kept under it, and the release brings the climb in under
+--   the id it waited under. A tries row is under a random id, of version 4 (gen_random_uuid).
+--   No statement of the import writes a marked row any other way. Rules 6 and 7 rest on that:
+--   among a person's marked rows that are not sends, one with a version-5 id came in as a
+--   send, and one with a version-4 id is a tries row an import made. The version is the 15th
+--   character of the id's text.
+--   Two things can break the pattern, neither of them the import's doing: a waiting climb
+--   that was written by hand under an id of another kind, and a person who changes the id of
+--   a row of their own through the API. What that changes is which of that one person's own
+--   marked rows the two rules pass over, and nothing of anyone else's.
 --
 -- THE RELEASE
 --   logbook_import_release_waiting() returns jsonb. The scheduler runs it every 5 minutes, and
 --   the owner may run it by hand in the SQL Editor. No API role may execute it.
---     {"people": n, "released": n, "added": n, "busy": n, "failed": n}
+--     {"people": n, "released": n, "added": n, "busy": n, "failed": n, "put_off": n}
 --         people    the people of whom at least one climb left the waiting table in this run
 --         released  those climbs
 --         added     of them, the ones that came in as a row. The others were passed over: the
@@ -364,7 +386,12 @@
 --                   a save for them was under way
 --         failed    the people for whom something went wrong. Nothing of theirs was written,
 --                   and the next run tries them again.
---     A run that releases nothing answers five zeros, and has written nothing at all.
+--         put_off   the people who had a climb to release and were not taken in this run,
+--                   because the run had its 50 people (AT MOST 50 PEOPLE A RUN, below). The
+--                   runs after it take them.
+--     A run with nothing to release answers six zeros, and has written nothing at all. (One
+--     kind of run answers six zeros and is not that one: the end of WHAT COMES IN UNDER WHICH
+--     ID, below.)
 --
 --   WHAT IT DOES. A climb on a problem the catalog lacks waits (rule 3). Every run looks at
 --   EVERY waiting climb and asks whether the catalog has its problem now. There is no shortcut
@@ -378,18 +405,31 @@
 --   FINDING THE PROBLEM
 --     1. By the catalog id the climb waits with, when the catalog has a problem under that id
 --        and has not marked it deleted.
---     2. Otherwise by the fingerprint, on the climb's board at the climb's angle: a problem
---        there that is not marked deleted and whose holds have the climb's fingerprint
---        (catalog_hold_key of its holds). The same holds on another board, or at another
---        angle, are another problem.
+--     2. By the fingerprint, on the climb's board at the climb's angle: a problem there that
+--        is not marked deleted and whose holds have the climb's fingerprint (catalog_hold_key
+--        of its holds). The same holds on another board, or at another angle, are another
+--        problem. The fingerprint decides for two kinds of climb, and for no other:
+--          • a climb that waits with NO catalog id (none, or an empty text);
+--          • a climb whose catalog id the catalog HAS, and has marked deleted.
+--     A CLIMB WHOSE CATALOG ID THE CATALOG DOES NOT HAVE WAITS FOR THAT ID, whatever its
+--     fingerprint would find. The id names one problem, which is still to come, and a problem
+--     with the same holds that is there already is another problem. A save goes by the catalog
+--     id alone as well (rule 3), and the two have to agree: released onto the other problem, a
+--     send would stay there for good when its own problem arrives (it is known by its id,
+--     wherever it sits), and a tries entry would come in a second time, on its own problem, at
+--     the next import.
 --     A climb that waits with no fingerprint is found by its catalog id, or not at all.
 --     Several problems on one board at one angle can have the same holds. The climb then goes
 --     to one of them: the one whose name is the climb's (spaces at the ends and upper and
 --     lower case aside); then the one whose method fits the climb's foot rule; then the one
 --     with the most repeats; then the one with the higher id. The order is fixed, so that a
 --     climb lands on the same problem whenever it is looked at.
---     A problem that is marked deleted is not there. A climb that waits for it is released
---     when the mark is taken off, or when another problem with its fingerprint arrives.
+--     A problem that is marked deleted is not there. A climb that waits under its id is
+--     released when the mark is taken off, or onto another problem with its fingerprint as soon
+--     as the catalog has one: the catalog has let the first problem go, and the climb follows
+--     its holds. (Should the mark be taken off after THAT, the climb stays where it was
+--     released, and what goes for a climb on another problem with the same holds goes for it:
+--     the paragraph above.)
 --
 --   SAVE BY SAVE. The climbs of a person that ONE save parked are one list for the rules (they
 --   share the moment they were parked, logbook_import_waiting.created_at), and a person's
@@ -404,12 +444,46 @@
 --     the send would come in with 8, and nothing ever lowers a send.
 --   What one save parked side by side IS folded, as a save folds its list: a save does not
 --   fold the climbs it parks.
+--   That moment is ALL that tells a person's lists apart, and all that orders them. It is the
+--   database's clock at the start of the save's transaction, to the microsecond: one moment
+--   for everything a save parks, while a climb that waits already keeps the moment of the save
+--   that parked it. A person's saves do not share a moment, and their moments come in the
+--   order of the saves: a person has one open request at a time (0024's unique index), a save
+--   ends its request in the transaction that parks its climbs, and a second call for an ended
+--   request parks nothing. So a person's next save starts after this one is through.
+--   Only a clock that is set BACK between two saves of a person changes that. Set back past
+--   the earlier save, it puts the later save's list first: the example then ends with the
+--   tries row beside the day's send, and the next import puts that right (WHAT A WAITING CLIMB
+--   CAN BE BEHIND ON, below). Set back to the earlier save's very microsecond, it makes ONE
+--   list of the two saves, folded as one save's list is: the send of 8, which no import
+--   lowers. Nothing breaks such a tie: the moment is all a waiting climb keeps of its save.
+--   (Two saves made by hand in one transaction share their moment in the same way. Over the
+--   API every call is a transaction of its own.)
+--   Inside a list, of two climbs made at the very same moment the one with the lower waiting
+--   id counts as the first.
 --   What this order cannot know is which of the older waiting climbs a later import still
 --   carried. So two things come out smaller than one import of the whole logbook would make
 --   them, until the person's next import, which carries the whole day, puts them right: two
 --   tries entries of one day that different saves parked end as the larger of the two and not
 --   their sum (rule 6 then raises the row); and where different saves parked two sends of one
 --   day, one send by hand on that day passes both over (rule 5 then brings one in).
+--
+--   AT MOST 50 PEOPLE A RUN. A run is one transaction. It keeps the lock of every person it
+--   has handled, and the rows it wrote for them, until it ends. A call of such a person's own
+--   waits behind the rest of the run meanwhile, and the API gives that call a few seconds. And
+--   the locks a run holds add up in a table the whole database shares, which has an end. After
+--   a large addition to the catalog a great many people can have a climb to release at once.
+--   So a run takes at most 50 of them, and the runs after it, 5 minutes apart, take the rest:
+--   `put_off` says how many a run left.
+--   The 50 are picked AT RANDOM among everyone who has a climb to release, anew at every run,
+--   and are then handled in the order of their ids. Taken in a fixed order, the same people
+--   would come first every time, and for some people a run can do nothing, run after run: a
+--   person whose only such climb is passed over every time (its id is held by another account,
+--   next paragraph) and a person whose release fails every time. Picked at random, such a
+--   person has a place in a run as often as anyone else, and no oftener: they cannot keep the
+--   others out.
+--   A person who is busy counts among the 50, and so does a person whose release fails.
+--   The number is PROVISIONAL (manual step 7).
 --
 --   WHAT COMES IN UNDER WHICH ID. A send comes in under the id it waited under, which is the id
 --   worked out from its entry (THE IDS), so that a later import knows it. A tries row comes in
@@ -420,6 +494,11 @@
 --   very moment of a run, after the run has looked, the send is not written and waits no
 --   longer, as in a save: the other account's row is not touched, and an import of the person
 --   that finds the id taken counts the climb as already there.)
+--   A person whose ONLY climb with a problem is such a send has something to release at every
+--   run, and nothing is released. Each run that picks them takes their lock, makes a list for
+--   them and puts it through the rules, and writes nothing to the logbook or to the waiting
+--   table. That run is not a run with nothing to release, though it can answer six zeros
+--   like one.
 --
 --   WHAT A WAITING CLIMB CAN BE BEHIND ON. Three things, each put right by the rules, when the
 --   climb is released or at the person's next import:
@@ -437,6 +516,15 @@
 --       the logbook knows it. When the problem is back, the tries entry finds its row by
 --       person, problem and day, raises it and adds nothing (rule 6), and the send comes back
 --       (rule 8).
+--   One thing is NOT put right by the rules. Where the catalog marks a problem deleted and
+--   has ANOTHER problem with the same holds on that board at that angle (a copy is taken out
+--   and the problem it copied stays, say), a climb parked again as in the last point is
+--   released onto that other problem (FINDING THE PROBLEM). For a send that a removal took
+--   out, that is as it should be: it comes back there. A tries entry comes in there as a row
+--   of its own, beside the row the logbook keeps on the deleted problem, so the day's tries
+--   are in the logbook twice, once on each problem. Later imports park the entry again and
+--   add nothing more (rules 5 and 6). Only the person can take one of the two out; a removal
+--   takes both, with every other imported climb.
 --
 --   WHO HEARS OF IT. The person's live sessions: one nudge for each board a climb was written
 --   on (rule 10). And the person's own screen: one nudge on their private topic (0024's, with
@@ -544,9 +632,11 @@
 -- WHAT MAKES THE RELEASE SAFE
 --   1. Nobody calls it, and nobody can aim it. It takes no argument. EXECUTE is revoked from
 --      PUBLIC, anon, authenticated and the service role: it is run by the scheduler, as the
---      role that applies this file, and by the owner by hand. It is not SECURITY DEFINER, and
---      neither is the routine it calls: were EXECUTE ever granted by mistake, a client's call
---      would run with the client's own rights and be refused at the waiting table.
+--      role that applies this file, and by the owner by hand. The same four are shut out of
+--      what stands behind it: the routine it calls, the function that makes the routine's
+--      list, and the view it reads. It is not SECURITY DEFINER, and neither is the routine it
+--      calls: were EXECUTE ever granted by mistake, a client's call would run with the
+--      client's own rights and be refused at the waiting table.
 --   2. The rules of a save, by the statements of a save (logbook_import_bring_in), so that the
 --      two cannot drift apart. What is safe about those statements is said above: they write
 --      one person's rows, never a climb without the mark, nothing under an id that another
@@ -562,12 +652,23 @@
 --      requests or switches. A fault in it cannot hold back the stamp of the sweep (0024),
 --      which is a job of its own.
 --   7. Only at READ COMMITTED, and through the triggers of the logbook's table, like the save.
---   What it does not rule out: a run that the scheduler's own time limit cuts off. Such a run
---   has written nothing, and the next one starts over; a release too large to finish inside
---   that limit would start over every time. (Releasing a person's climbs is about as much
---   work as saving them.) And an account that is deleted in the very moment its climbs are
---   released: the worst of that is a deadlock error, which is that person's failure for this
---   run, or the deletion's, which is then asked for again.
+--   8. A run has an end. It takes at most 50 people, whoever they are and however many have a
+--      climb to release, so what it locks and what it holds back until it ends is the work
+--      for 50 people at most (THE RELEASE, AT MOST 50 PEOPLE A RUN).
+--   What it does not rule out:
+--     • A run that takes too long all the same. The number of PEOPLE in a run is bounded, the
+--       number of climbs that wait for one person is not, and releasing a person's climbs is
+--       about as much work as saving them. A call of a person's own that waits behind a long
+--       run can outwait the few seconds the API gives it; it is refused then, and is made
+--       again. And the scheduler's own time limit can cut a run off: such a run has written
+--       nothing, and the next one starts over with 50 people picked anew. That is why the
+--       number is PROVISIONAL, and what manual step 7 has the owner time.
+--     • That a person waits some runs for their turn. With N people to release, the last of
+--       them is reached after about N / 50 runs, 5 minutes apart, and a person the runs can
+--       do nothing for takes a place in each run that picks them.
+--     • An account that is deleted in the very moment its climbs are released: the worst of
+--       that is a deadlock error, which is that person's failure for this run, or the
+--       deletion's, which is then asked for again.
 --
 -- WHAT MAKES THE REMOVAL SAFE
 --   1. It cannot be aimed. It takes no argument: the logbook is that of auth.uid(), and every
@@ -600,8 +701,9 @@
 --
 -- Statement order: uuid-ossp → the guard → the fingerprint (function, privileges, index) →
 -- the pin (function, trigger, privileges) → the quiet flag (the helper, then 0012's function
--- replaced) → the owner's list → the id secret → the routine behind the save and the release
--- → the save → the release (its view, its function, its schedule) → the removal.
+-- replaced) → the owner's list → the id secret → the list's maker and the routine behind the
+-- save and the release → the save → the release (its view, its function, its schedule) → the
+-- removal.
 -- The index comes BEFORE the trigger on purpose. Making a trigger locks ascents against
 -- writes until the transaction ends, and the file is one transaction when it is run whole
 -- (pasted into the SQL Editor, or by `supabase db push`). Building the index is the one slow
@@ -817,14 +919,78 @@ comment on column public.logbook_import_config.id_secret is
     'Logbook import: a random value that the ids of imported climbs are worked out with. Made once by the database. Never change it, never copy it out.';
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- logbook_import_new_list: makes the list of climbs that logbook_import_bring_in (below) works
+-- on, empty. ONE place for the save and for the release of waiting climbs: each calls this and
+-- then fills the list by naming its columns, so that the two cannot hand the rules lists of
+-- different shapes. logbook_import_bring_in says what each column is for.
+--
+-- The list is a temporary table in the caller's own session, pg_temp._logbook_import_climbs,
+-- and goes with the caller's transaction (ON COMMIT DROP). A list that an earlier call in the
+-- same transaction left is dropped first: the release makes one list after the other in one
+-- transaction, and so does whoever calls a save twice by hand. Through the API every save is
+-- a transaction of its own, and finds none.
+--
+-- No column is NOT NULL, and none has a check. What a climb must have is checked by the save
+-- and by the routine, each of which refuses the whole list with a message of its own; a
+-- constraint here would refuse it first, with another. The five columns the routine fills in
+-- start out as it expects them: nothing worked out, not held, not there.
+--
+-- Private: it runs as whoever calls it, which is the save (as its owner) or the release. No
+-- client role may execute it, and it would give one nothing: an empty table of the caller's
+-- own, in the caller's own session. The service role is shut out as well, in the guard after
+-- the release.
+create or replace function public.logbook_import_new_list()
+    returns void
+    language plpgsql
+    set search_path = ''
+as $$
+begin
+    if to_regclass('pg_temp._logbook_import_climbs') is not null then
+        drop table pg_temp._logbook_import_climbs;
+    end if;
+    create temp table _logbook_import_climbs (
+        -- the climb, as the import carries it
+        entry_id          bigint,
+        kind              text,
+        source_catalog_id text,
+        layout_id         int,
+        angle             int,
+        hold_key          text,
+        name              text,
+        voted_grade       text,
+        date              timestamptz,
+        tries             int,
+        stars             int,
+        comment           text,
+        day_start         timestamptz,
+        foot_rule         text,
+        -- its problem, and its id
+        in_catalog        boolean,
+        catalog_name      text,
+        catalog_grade     text,
+        board             int,
+        entry_uuid        uuid,
+        -- what the routine works out
+        utc_day           date,
+        day_from          timestamptz,
+        held              boolean default false,
+        row_tries         int,
+        there             boolean default false
+    ) on commit drop;
+end;
+$$;
+
+revoke all on function public.logbook_import_new_list() from public, anon, authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- logbook_import_bring_in: what a list of climbs does to a person's logbook. Rules 3 to 8 of
 -- THE RULES OF A SAVE above, in ONE place for the save and for the release of waiting climbs,
 -- so that the two cannot drift: a climb that waited comes in under the very statements a climb
 -- of a save comes in under. The numbers in the body are the rules'.
 --
 -- THE LIST IT WORKS ON is a temporary table that its caller makes in the caller's own
--- transaction, pg_temp._logbook_import_climbs, and that is dropped with that transaction. It
--- holds one row for each climb, in typed columns:
+-- transaction (with logbook_import_new_list, above), pg_temp._logbook_import_climbs, and that
+-- is dropped with that transaction. It holds one row for each climb, in typed columns:
 --     entry_id       a number that tells the climbs of the list apart, and says which of two
 --                    climbs made at the same moment is the first (rules 4 and 5)
 --     kind, date, tries, stars, comment, voted_grade, day_start
@@ -837,8 +1003,8 @@ comment on column public.logbook_import_config.id_secret is
 --     layout_id, angle, hold_key, name, foot_rule
 --                    what a climb that waits is kept with
 --     entry_uuid     the id worked out from its entry (THE IDS)
---   and five columns that the caller leaves empty (null, null, false, null, false) and this
---   routine sets:
+--   and five columns that the caller leaves as the list's maker set them (empty, empty,
+--   false, empty, false) and this routine sets:
 --     utc_day        the UTC day of the climb's time: the day of the logbook's one tries row
 --                    (rule 4)
 --     day_from       the first moment of the person's own day (rule 5): day_start, or the
@@ -855,16 +1021,17 @@ comment on column public.logbook_import_config.id_secret is
 -- waits (rule 9): the caller reads the list as this routine leaves it.
 --
 -- WHAT ITS CALLER MUST HAVE DONE: taken the person's lock (0024's), set the quiet flag, and
--- made the list. The routine checks no caller and takes no lock itself. It refuses a list with
--- a climb it could not apply (a kind it does not know, no time, tries below 1, stars outside 0
--- to 5), so that no climb is ever taken out of the waiting table and then written nowhere.
--- Under the person's lock it waits for nothing but a climb of the person's own that the person
--- is writing at that very moment.
+-- made and filled the list. The routine checks no caller and takes no lock itself. It refuses
+-- a list with a climb it could not apply (a kind it does not know, no time, tries below 1,
+-- stars outside 0 to 5), so that no climb is ever taken out of the waiting table and then
+-- written nowhere. Under the person's lock it waits for nothing but a climb of the person's
+-- own that the person is writing at that very moment.
 --
 -- Private: it runs as whoever calls it, which is the save or the release, as the owner of the
--- logbook's table. Executable by no client role. And NOT SECURITY DEFINER, on purpose: were
--- EXECUTE ever granted by mistake, a client's call would run with that client's own rights,
--- and stop at the waiting table, on which no client holds anything (0024).
+-- logbook's table. Executable by no client role, and not by the service role (the guard after
+-- the release). And NOT SECURITY DEFINER, on purpose: were EXECUTE ever granted by mistake, a
+-- client's call would run with that client's own rights, and stop at the waiting table, on
+-- which no client holds anything (0024).
 create or replace function public.logbook_import_bring_in(p_user uuid, out added int, out boards int[])
     language plpgsql
     set search_path = ''
@@ -1043,10 +1210,13 @@ begin
     -- 6. The tries row an import made for the entry's problem and UTC day is raised, never
     --    lowered. Every condition is in the statement itself: a row the person is changing
     --    at this very moment is waited for, and then judged as they left it.
-    --    A tries row an import made has a random id. A row under the id of one of the list's
-    --    entries is no such row, however it looks: it came in as a send, and the person has
-    --    switched it to not sent since. Rule 8 leaves it as it is, and so do this statement
-    --    and the next.
+    --    A tries row an import made has a random id, a UUID of version 4. A row whose id is
+    --    of version 5 is no such row, however it looks: its id was worked out from an entry,
+    --    so it came in as a send, and the person has switched it to not sent since. Rule 8
+    --    leaves it as it is, and so do this statement and the next, whether or not the list
+    --    carries its entry (the list of a release never does). The version is the 15th
+    --    character of the id's text (THE IDS, WHAT AN ID TELLS). A row under the id of one of
+    --    the list's entries is passed over as well, whatever its id looks like.
     with written as (
         update public.ascents a
         set tries = i.tries
@@ -1057,6 +1227,7 @@ begin
           and not a.sent and not a.deleted and a.imported
           and (a.date at time zone 'utc')::date = i.utc_day
           and a.tries < i.tries
+          and substr(a.id::text, 15, 1) <> '5'
           and not exists (select 1 from pg_temp._logbook_import_climbs e where e.entry_uuid = a.id)
         returning a.board_layout_id
     )
@@ -1105,6 +1276,7 @@ begin
           and a.source_catalog_id = s.source_catalog_id
           and not a.sent and not a.deleted and a.imported
           and (a.date at time zone 'utc')::date = s.utc_day
+          and substr(a.id::text, 15, 1) <> '5'
           and not exists (select 1 from pg_temp._logbook_import_climbs e where e.entry_uuid = a.id)
         returning a.board_layout_id
     )
@@ -1230,8 +1402,8 @@ revoke all on function public.logbook_import_bring_in(uuid) from public, anon, a
 -- takes the locks, makes the list of climbs (logbook_import_bring_in above says what the list
 -- is) with each climb beside its catalog problem where the catalog has one, counts, and ends
 -- the request. What the list does to the logbook (rules 3 to 8) is that routine's, which the
--- release of waiting climbs calls as well. (The first lines of the list's making drop the
--- list an earlier call in the same transaction left; through the API there is never one.)
+-- release of waiting climbs calls as well. (The list is made empty by logbook_import_new_list,
+-- which the release calls too, and filled here.)
 --
 -- ITS LOCKS, IN ORDER: the person's lock, then the request row. The request is read once
 -- before that, without a lock, only to learn whose it is: the lock has to come before the
@@ -1304,25 +1476,21 @@ begin
     --   in_catalog  its problem is in the catalog and not marked deleted (rule 3)
     --   board       the catalog's board for such a problem, the climb's own otherwise
     --   entry_uuid  the id worked out from its entry (THE IDS)
-    -- The last five columns are left empty here, for the routine to set.
-    if to_regclass('pg_temp._logbook_import_climbs') is not null then
-        drop table pg_temp._logbook_import_climbs;
-    end if;
-    create temp table _logbook_import_climbs on commit drop as
-    select x.entry_id, x.kind, nullif(x.source_catalog_id, '') as source_catalog_id, x.layout_id, x.angle,
-           nullif(x.hold_key, '') as hold_key, x.name, x.voted_grade,
+    -- The other five columns are left as the list's maker set them, for the routine to set.
+    perform public.logbook_import_new_list();
+    insert into pg_temp._logbook_import_climbs (
+        entry_id, kind, source_catalog_id, layout_id, angle, hold_key, name, voted_grade,
+        date, tries, stars, comment, day_start, foot_rule,
+        in_catalog, catalog_name, catalog_grade, board, entry_uuid)
+    select x.entry_id, x.kind, nullif(x.source_catalog_id, ''), x.layout_id, x.angle,
+           nullif(x.hold_key, ''), x.name, x.voted_grade,
            x.date, x.tries, x.stars, x.comment, x.day_start, x.foot_rule,
-           c.source_catalog_id is not null as in_catalog,
-           c.name as catalog_name,
-           c.grade as catalog_grade,
-           coalesce(c.layout_id, x.layout_id) as board,
+           c.source_catalog_id is not null,
+           c.name,
+           c.grade,
+           coalesce(c.layout_id, x.layout_id),
            extensions.uuid_generate_v5(
-               c_namespace, v_secret::text || '|' || v_user::text || '|' || x.entry_id::text) as entry_uuid,
-           null::date as utc_day,
-           null::timestamptz as day_from,
-           false as held,
-           null::int as row_tries,
-           false as there
+               c_namespace, v_secret::text || '|' || v_user::text || '|' || x.entry_id::text)
     from jsonb_to_recordset(p_rows) as x(
              entry_id bigint, kind text, source_catalog_id text, layout_id int, angle int, hold_key text,
              name text, voted_grade text, date timestamptz, tries int, stars int, comment text,
@@ -1392,9 +1560,10 @@ grant execute on function public.logbook_import_save(uuid, jsonb, int) to authen
 -- ─────────────────────────────────────────────────────────────────────────────
 -- logbook_import_releasable: the waiting climbs whose problem the catalog has NOW, each beside
 -- that problem. THE RELEASE above says how a problem is found; this view is the one place
--- where it is written down. The release reads it twice in a run: once to see WHO has a climb
--- to release, and once more for each such person, under that person's lock, to make the list.
--- Read from one definition, the two cannot drift.
+-- where it is written down. The release reads it more than once in a run: once to see WHO
+-- has a climb to release; then, for each person of the run and under that person's lock, once
+-- for the saves that parked their climbs, and once for each of those saves, to fill its list.
+-- Read from one definition, these cannot drift.
 --
 -- One row for each waiting climb that has a problem: the columns of the waiting row, and four
 -- of the problem (catalog_id, catalog_name, catalog_grade, catalog_board). A climb whose
@@ -1402,12 +1571,15 @@ grant execute on function public.logbook_import_save(uuid, jsonb, int) to authen
 --   by_id   the problem under the climb's catalog id, when the catalog has it and has not
 --           marked it deleted. This comes first, and where it finds a problem nothing else is
 --           looked at.
---   by_key  otherwise, and only for a climb that HAS a fingerprint: the problems on the climb's
---           board at the climb's angle whose holds have that fingerprint and that are not
---           marked deleted. Of several, one, in the order below. The comparison is the one the
---           index catalog_problems_hold_key_idx is built on, word for word, so that a waiting
---           climb costs one probe of that index. A climb with no fingerprint is never looked
---           up this way.
+--   by_key  otherwise, and only for a climb that HAS a fingerprint and that the fingerprint
+--           may decide for: a climb with no catalog id (none, or an empty text), or one whose
+--           catalog id is in the catalog and marked deleted, which a second look at the
+--           primary key says. The problems on the climb's board at the climb's angle whose
+--           holds have that fingerprint and that are not marked deleted. Of several, one, in
+--           the order below. The comparison is the one the index catalog_problems_hold_key_idx
+--           is built on, word for word, so that such a climb costs one probe of that index. A
+--           climb with no fingerprint is never looked up this way, and neither is a climb
+--           whose catalog id the catalog does not have: that one has no row here, and waits.
 -- The four columns of the problem are by_id's where that found one, and by_key's otherwise.
 -- (The catalog's name, grade and board are never empty of value, so the first that is there
 -- is the one that was found.)
@@ -1418,10 +1590,11 @@ grant execute on function public.logbook_import_save(uuid, jsonb, int) to authen
 --
 -- Made with security_invoker, like the owner's list: it reads the waiting table with the
 -- rights of whoever asks. Every privilege on it is revoked from PUBLIC, anon and
--- authenticated, and behind that stands the waiting table, which has no client privilege and
--- no policy (0024). The owner can read it in the dashboard: it is empty but for the minutes
--- between a problem's arrival and the next run, and a row that stays is a climb the release
--- keeps passing over (THE RELEASE says when that is).
+-- authenticated (and from the service role, in the guard after the release), and behind that
+-- stands the waiting table, which has no client privilege and no policy (0024). The owner can
+-- read it in the dashboard: it is empty but for the minutes between a problem's arrival and
+-- the next run, and a row that stays is a climb the release keeps passing over (THE RELEASE
+-- says when that is).
 create or replace view public.logbook_import_releasable
     with (security_invoker = true)
 as
@@ -1440,6 +1613,9 @@ left join lateral (
     from public.catalog_problems k
     where by_id.source_catalog_id is null
       and w.hold_key is not null
+      and (nullif(w.source_catalog_id, '') is null
+           or exists (select 1 from public.catalog_problems gone
+                      where gone.source_catalog_id = w.source_catalog_id and gone.deleted))
       and k.layout_id = w.layout_id
       and k.angle = w.angle
       and public.catalog_hold_key(k.holds) = w.hold_key
@@ -1475,23 +1651,33 @@ comment on view public.logbook_import_releasable is
 -- counts it in its answer. (A statement that is cancelled, by a time limit for one, is no such
 -- error: it ends the whole run, which has then written nothing, and the next run starts over.)
 --
--- IT NEVER WAITS FOR A PERSON. It takes the person's lock (0024's, by the same key, as the
--- pickup does), but it only TRIES. A person who is in the middle of a call of their own, of a
+-- IT NEVER WAITS FOR A PERSON. It takes the person's lock (0024's, through the helper the
+-- pickup uses), but it only TRIES. A person who is in the middle of a call of their own, of a
 -- save or of a removal is left for the next run. A run keeps what it has locked until it ends,
 -- so if it waited, everyone it has brought climbs in for so far would stand still for as long
 -- as one person's save takes. With a person's lock in hand it waits for nothing but a climb of
 -- that person's own that the person is writing at that very moment.
 --
+-- AT MOST c_people PEOPLE, PICKED AT RANDOM (THE RELEASE above says why, both). One statement
+-- reads the view once: it counts everyone who has a climb to release and keeps c_people of
+-- them, in an order that is random. They are then taken in the order of their ids.
+--
 -- A RUN WITH NOTHING TO RELEASE, which is nearly every run, reads the waiting climbs once and
 -- writes nothing: no lock, no list, not even a transaction id. That is why the quiet flag is
 -- set inside each person's block and not once at the top. (Set inside a block that fails, it
 -- is undone with the block, and the next person's block sets it again.)
+-- "Nothing to release" means that no waiting climb has its problem. A person whose only climb
+-- with a problem is passed over at every run (THE RELEASE, WHAT COMES IN UNDER WHICH ID) is
+-- another matter: each run that picks them takes their lock and a transaction id, makes
+-- their list and puts it through the rules, and writes nothing to the logbook. (A person
+-- whose release fails costs a run as much, and what was done for them is undone.)
 --
--- THE LIST is made as the save makes its own (logbook_import_bring_in above names the
--- columns), from the waiting row and the problem the view found for it. Every climb in it has
--- its problem. entry_uuid is the id the climb waited under. A waiting climb does not keep its
--- entry's number, so entry_id is a number of the list's own, in the order of those ids: it
--- says which of two climbs made at the very same moment counts as the first, and nothing else.
+-- THE LIST is made as the save makes its own, by logbook_import_new_list (logbook_import_bring_in
+-- names the columns), and filled from the waiting row and the problem the view found for it.
+-- Every climb in it has its problem. entry_uuid is the id the climb waited under. A waiting
+-- climb does not keep its entry's number, so entry_id is a number of the list's own, in the
+-- order of those ids: it says which of two climbs made at the very same moment counts as the
+-- first, and nothing else.
 --
 -- Not SECURITY DEFINER, like the sweep: the scheduler runs it as the role that scheduled it,
 -- which is the role that applies this file and owns the tables. That is also what lets the
@@ -1502,6 +1688,9 @@ create or replace function public.logbook_import_release_waiting()
     set search_path = ''
 as $$
 declare
+    -- The most people one run takes. PROVISIONAL: manual step 7 says what fixes the number.
+    c_people   constant int := 50;
+    v_persons  uuid[];
     v_person   uuid;
     v_parked   timestamptz;
     v_before   bigint;
@@ -1517,26 +1706,33 @@ declare
     v_came_in  bigint := 0;   -- of them, the ones that came in as a row
     v_busy     int := 0;      -- the people left for the next run because their lock was taken
     v_failed   int := 0;      -- the people for whom something went wrong
+    v_put_off  int := 0;      -- the people who had a climb to release and were not taken in this run
 begin
     -- It takes a lock and then decides on what it reads, like every function of the import:
-    -- only at READ COMMITTED. (0024's helpers make this check for the functions that call
-    -- them. The release calls neither: the one that takes the person's lock waits for it.)
+    -- only at READ COMMITTED. (The helper that tries the person's lock makes this check too,
+    -- but it is called inside a person's block, where an error is that person's failure and
+    -- the run goes on. Here it is the run's, before anything is read.)
     if current_setting('transaction_isolation') not in ('read committed', 'read uncommitted') then
         raise exception 'the logbook import must run at READ COMMITTED isolation, not %',
             current_setting('transaction_isolation')
             using errcode = 'invalid_transaction_state';
     end if;
 
-    -- Who has a climb to release. A look and no more: what is released is read again below,
-    -- for each person, under that person's lock.
-    for v_person in
-        select distinct r.user_id
-        from public.logbook_import_releasable r
-        order by r.user_id
-    loop
+    -- Who has a climb to release, and of them the people of THIS run: at most c_people, picked
+    -- at random, in the order of their ids. A look and no more: what is released is read
+    -- again below, for each person, under that person's lock.
+    select coalesce(array_agg(p.user_id order by p.user_id), '{}'),
+           coalesce(max(p.everyone) - count(*), 0)
+    into v_persons, v_put_off
+    from (select d.user_id, count(*) over () as everyone
+          from (select distinct r.user_id from public.logbook_import_releasable r) d
+          order by random()
+          limit c_people) p;
+
+    foreach v_person in array v_persons loop
         begin
-            -- The same key as logbook_import_lock_person() (0024), tried and not waited for.
-            if not pg_try_advisory_xact_lock(hashtextextended('logbook_import:person:' || v_person::text, 0)) then
+            -- The person's lock (0024's), tried and not waited for.
+            if not public.logbook_import_try_lock_person(v_person) then
                 v_busy := v_busy + 1;
                 continue;
             end if;
@@ -1547,38 +1743,36 @@ begin
             v_added := 0;
             v_boards := '{}';
 
-            -- Save by save, oldest first: the climbs that one save parked are one list.
+            -- Save by save, oldest first: the climbs that one save parked are one list. The
+            -- lists are told apart by the moment they were parked, and by nothing else (THE
+            -- RELEASE above, SAVE BY SAVE).
             for v_parked in
                 select distinct r.created_at
                 from public.logbook_import_releasable r
                 where r.user_id = v_person
                 order by r.created_at
             loop
-                if to_regclass('pg_temp._logbook_import_climbs') is not null then
-                    drop table pg_temp._logbook_import_climbs;
-                end if;
-                create temp table _logbook_import_climbs on commit drop as
-                select row_number() over (order by r.id) as entry_id,
-                       r.climb ->> 'kind' as kind,
-                       r.catalog_id as source_catalog_id,
+                perform public.logbook_import_new_list();
+                insert into pg_temp._logbook_import_climbs (
+                    entry_id, kind, source_catalog_id, layout_id, angle, hold_key, name, voted_grade,
+                    date, tries, stars, comment, day_start, foot_rule,
+                    in_catalog, catalog_name, catalog_grade, board, entry_uuid)
+                select row_number() over (order by r.id),
+                       r.climb ->> 'kind',
+                       r.catalog_id,
                        r.layout_id, r.angle, r.hold_key,
-                       r.problem_name as name,
-                       r.climb ->> 'voted_grade' as voted_grade,
-                       (r.climb ->> 'date')::timestamptz as date,
-                       (r.climb ->> 'tries')::int as tries,
-                       (r.climb ->> 'stars')::int as stars,
-                       r.climb ->> 'comment' as comment,
+                       r.problem_name,
+                       r.climb ->> 'voted_grade',
+                       (r.climb ->> 'date')::timestamptz,
+                       (r.climb ->> 'tries')::int,
+                       (r.climb ->> 'stars')::int,
+                       r.climb ->> 'comment',
                        r.day_start, r.foot_rule,
-                       true as in_catalog,
+                       true,
                        r.catalog_name,
                        r.catalog_grade,
-                       r.catalog_board as board,
-                       r.id as entry_uuid,
-                       null::date as utc_day,
-                       null::timestamptz as day_from,
-                       false as held,
-                       null::int as row_tries,
-                       false as there
+                       r.catalog_board,
+                       r.id
                 from public.logbook_import_releasable r
                 where r.user_id = v_person
                   and r.created_at = v_parked;
@@ -1611,19 +1805,27 @@ begin
     end loop;
 
     return jsonb_build_object('people', v_people, 'released', v_released, 'added', v_came_in,
-                              'busy', v_busy, 'failed', v_failed);
+                              'busy', v_busy, 'failed', v_failed, 'put_off', v_put_off);
 end;
 $$;
 
 -- For the scheduler, and for the owner by hand in the SQL Editor. No API role may execute it:
 -- not anon, not a signed-in account and, inside a guard as for the sweep in 0024, not the
--- service role either (a hosted project grants that role EXECUTE on every new function).
+-- service role either (a hosted project grants that role EXECUTE on every new function, and
+-- every privilege on every new view).
+-- The same guard shuts the service role out of what stands behind the release and is nobody's
+-- to call or to read but the owner's: the routine that applies the rules, the function that
+-- makes its list, and the view of what can be released. PUBLIC, anon and authenticated lost
+-- those where each is made, above.
 revoke all on function public.logbook_import_release_waiting() from public, anon, authenticated;
 
 do $$
 begin
     if exists (select 1 from pg_roles where rolname = 'service_role') then
         revoke all on function public.logbook_import_release_waiting() from service_role;
+        revoke all on function public.logbook_import_bring_in(uuid) from service_role;
+        revoke all on function public.logbook_import_new_list() from service_role;
+        revoke all on table public.logbook_import_releasable from service_role;
     end if;
 end $$;
 
@@ -1796,25 +1998,40 @@ grant execute on function public.remove_imported_climbs() to authenticated;
 --      must outlast the few seconds a signed-in caller's statement gets, and end well inside
 --      the limit. Write the number that is chosen then into `set statement_timeout` of both
 --      functions.
+--      The most people one run of the release takes, 50, is PROVISIONAL too (c_people in the
+--      function; THE RELEASE says what the number is for). A call of a person's own waits
+--      behind a run that has handled them, until the run ends, and has only those few
+--      seconds. So time a run that releases 50 people who each have a large list waiting, in
+--      the SQL Editor, on each project before the import is switched on there: it must end
+--      well inside those few seconds. Write the number that is chosen then into c_people.
 --   8. Check the schedule of the release, in the SQL Editor:
 --          select jobname, schedule, command from cron.job
 --           where jobname = 'logbook_import_release_waiting';
 --      One row, `*/5 * * * *`. No row means pg_cron was off when the file ran: switch it on
 --      and run the file again. Then run the release once by hand:
 --          select public.logbook_import_release_waiting();
---      It answers five zeros as long as nothing waits.
---   9. Check that the service role may not run the release. This answers false:
+--      It answers six zeros as long as nothing waits.
+--   9. Check that the service role may not run the release, nor the routine behind it, nor
+--      the function that makes its list, and may not read the view of what can be released.
+--      Each of the four answers false:
 --          select has_function_privilege('service_role',
---                                        'public.logbook_import_release_waiting()', 'execute');
+--                                        'public.logbook_import_release_waiting()', 'execute'),
+--                 has_function_privilege('service_role',
+--                                        'public.logbook_import_bring_in(uuid)', 'execute'),
+--                 has_function_privilege('service_role',
+--                                        'public.logbook_import_new_list()', 'execute'),
+--                 has_table_privilege('service_role',
+--                                     'public.logbook_import_releasable', 'select');
 --
 -- Once the import is in use, two things for the owner to look at in the dashboard:
 --     select * from public.logbook_import_most_waited;   -- which problems the catalog lacks
 --     select * from public.logbook_import_releasable;    -- climbs whose problem is there now
--- The second is empty but for the minutes between a problem's arrival and the next run. A row
--- that stays is a climb the release keeps passing over (its id is held by another account:
--- THE IDS) or the climb of a person whose release fails. For each failure the database's log
--- has a line that begins "logbook import: the waiting climbs of one person could not be
--- released", with the error's SQLSTATE.
+-- The second is empty but for the minutes between a problem's arrival and the next run (the
+-- next few runs, when more than 50 people have a climb to release: `put_off` in the answer of
+-- a run by hand says how many a run left). A row that stays is a climb the release keeps
+-- passing over (its id is held by another account: THE IDS) or the climb of a person whose
+-- release fails. For each failure the database's log has a line that begins "logbook import:
+-- the waiting climbs of one person could not be released", with the error's SQLSTATE.
 --
 -- BACK-OUT. If a logbook write misbehaves after this file is applied, run the two statements
 -- between the rules below in the SQL Editor, without the "-- " that starts each line. The

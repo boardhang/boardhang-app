@@ -92,17 +92,25 @@ create table public._t_rerun_before as
 revoke all on table public._t_rerun_before, public._t_rerun_climbs from public, anon, authenticated;
 
 -- 4. The service role and the release. A hosted project grants that role EXECUTE on every new
--- function, and the migration takes it away again for the release, which is for the scheduler
--- alone. This harness hands the role no defaults (stub_default_privileges.sql), so that REVOKE
--- had nothing to do the first time. Here the role gets what a hosted project would have given
--- it. The second application must take it away: (RL0) in the assertion file fails if it does
--- not. And the first application scheduled the release once.
+-- function and every privilege on every new view, and the migration takes that away again for
+-- the release, which is for the scheduler alone, and for what stands behind it: the routine
+-- that applies the rules, the function that makes its list, and the view of what can be
+-- released. This harness hands the role no defaults (stub_default_privileges.sql), so those
+-- REVOKEs had nothing to do the first time. Here the role gets what a hosted project would
+-- have given it. The second application must take it away: (RL0) in the assertion file fails
+-- if it does not. And the first application scheduled the release once.
 grant execute on function public.logbook_import_release_waiting() to service_role;
+grant execute on function public.logbook_import_bring_in(uuid) to service_role;
+grant execute on function public.logbook_import_new_list() to service_role;
+grant all on table public.logbook_import_releasable to service_role;
 do $$
 begin
-    assert has_function_privilege('service_role', 'public.logbook_import_release_waiting()', 'execute'),
-        'FAIL: (between runs) the grant on the release that the second application must revoke is not in force';
+    assert has_function_privilege('service_role', 'public.logbook_import_release_waiting()', 'execute')
+       and has_function_privilege('service_role', 'public.logbook_import_bring_in(uuid)', 'execute')
+       and has_function_privilege('service_role', 'public.logbook_import_new_list()', 'execute')
+       and has_table_privilege('service_role', 'public.logbook_import_releasable', 'select'),
+        'FAIL: (between runs) a grant that the second application must revoke is not in force: on the release, on the routine behind it, on the function that makes its list or on the view of what can be released';
     assert (select count(*) from cron.job j where j.jobname = 'logbook_import_release_waiting') = 1,
         'FAIL: (between runs) the first application of 0025 did not schedule the release exactly once';
-    raise notice 'PASS: (between runs) the service role may run the release, as on a hosted project before the migration''s revoke; the first application scheduled the release once';
+    raise notice 'PASS: (between runs) the service role may run the release, the routine behind it and the function that makes its list, and read the view of what can be released, as on a hosted project before the migration''s revokes; the first application scheduled the release once';
 end $$;
