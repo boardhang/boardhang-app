@@ -398,21 +398,26 @@ create table if not exists public.logbook_import_secrets (
 
 -- logbook_import_waiting: a climb whose problem the catalog does not have yet. What is known
 -- of the problem (the catalog id when there was one, the board, the angle, the fingerprint of
--- its holds, its name, its foot rule), the start of the person's day the climb belongs to, and
--- the climb itself. Bare here: nothing in this file reads or writes it but the overview's
--- count.
+-- its holds when that is known, its name, its foot rule), the start of the person's day the
+-- climb belongs to, and the climb itself. Bare here: nothing in this file reads or writes it
+-- but the overview's count.
+-- A waiting climb finds its problem by the catalog id or by the fingerprint (`hold_key`). It
+-- may lack one of the two, never both: the fingerprint may be empty (null) only where there
+-- is a catalog id. The check says so, and takes an empty text for none.
 create table if not exists public.logbook_import_waiting (
     id                uuid        primary key,
     user_id           uuid        not null references auth.users (id) on delete cascade,
     source_catalog_id text,
     layout_id         int         not null,
     angle             int         not null,
-    hold_key          text        not null,
+    hold_key          text,
     problem_name      text        not null default '',
     foot_rule         text,
     day_start         timestamptz,
     climb             jsonb       not null,
-    created_at        timestamptz not null default now()
+    created_at        timestamptz not null default now(),
+    constraint logbook_import_waiting_id_or_fingerprint
+        check (coalesce(hold_key, '') <> '' or coalesce(source_catalog_id, '') <> '')
 );
 create index if not exists logbook_import_waiting_user_idx
     on public.logbook_import_waiting (user_id);

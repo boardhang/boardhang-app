@@ -618,7 +618,7 @@ begin
         ('logbook_import_waiting', 'source_catalog_id', 'text', false),
         ('logbook_import_waiting', 'layout_id', 'integer', true),
         ('logbook_import_waiting', 'angle', 'integer', true),
-        ('logbook_import_waiting', 'hold_key', 'text', true),
+        ('logbook_import_waiting', 'hold_key', 'text', false),
         ('logbook_import_waiting', 'problem_name', 'text', true),
         ('logbook_import_waiting', 'foot_rule', 'text', false),
         ('logbook_import_waiting', 'day_start', 'timestamp with time zone', false),
@@ -757,6 +757,48 @@ begin
                          'logbook_import_waiting.user_id -> auth.users c'],
         'FAIL: (S) the foreign keys are not the four cascading ones of the contract: ' || coalesce(v_fks::text, '<none>');
 
+    -- A waiting climb finds its problem by the catalog id it came with or by the fingerprint of
+    -- the problem's holds. It may lack one of the two, never both, and an empty text counts as
+    -- none: with neither, nothing could ever find its problem. One check on the table says so,
+    -- under a name of its own.
+    begin
+        insert into public.logbook_import_waiting (id, user_id, layout_id, angle, climb)
+        values (gen_random_uuid(), a, 7, 40, '{}');
+        raise exception 'FAIL: (S) a waiting climb with neither a catalog id nor a fingerprint was accepted';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.logbook_import_waiting (id, user_id, source_catalog_id, layout_id, angle, hold_key, climb)
+        values (gen_random_uuid(), a, '', 7, 40, '', '{}');
+        raise exception 'FAIL: (S) a waiting climb with an empty catalog id and an empty fingerprint was accepted';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.logbook_import_waiting (id, user_id, source_catalog_id, layout_id, angle, hold_key, climb)
+        values (gen_random_uuid(), a, null, 7, 40, '', '{}');
+        raise exception 'FAIL: (S) a waiting climb with no catalog id and an empty fingerprint was accepted';
+    exception when check_violation then null;
+    end;
+    begin
+        insert into public.logbook_import_waiting (id, user_id, source_catalog_id, layout_id, angle, hold_key, climb)
+        values (gen_random_uuid(), a, 'a-catalog-id', 7, 40, repeat('a', 64), '{}');
+        update public.logbook_import_waiting set source_catalog_id = null, hold_key = null where user_id = a;
+        raise exception 'FAIL: (S) an update took both the catalog id and the fingerprint off a waiting climb';
+    exception when check_violation then null;
+    end;
+    insert into public.logbook_import_waiting (id, user_id, source_catalog_id, layout_id, angle, hold_key, climb) values
+        (gen_random_uuid(), a, 'a-catalog-id', 7, 40, null, '{}'),
+        (gen_random_uuid(), a, null, 7, 40, repeat('a', 64), '{}'),
+        (gen_random_uuid(), a, 'a-catalog-id', 7, 40, repeat('a', 64), '{}');
+    assert (select count(*) from public.logbook_import_waiting where user_id = a) = 3,
+        'FAIL: (S) a waiting climb with a catalog id alone, a fingerprint alone, or both, was not accepted';
+    assert (select count(*) from pg_constraint
+            where contype = 'c' and conrelid = 'public.logbook_import_waiting'::regclass) = 1
+       and exists (select 1 from pg_constraint
+                   where conname = 'logbook_import_waiting_id_or_fingerprint' and contype = 'c' and convalidated
+                     and conrelid = 'public.logbook_import_waiting'::regclass),
+        'FAIL: (S) the waiting table does not have exactly one check, named logbook_import_waiting_id_or_fingerprint';
+
     -- request_logbook_import() tells three collisions apart by the name of what was violated,
     -- so these three names are part of the contract too.
     assert exists (select 1 from pg_constraint where conname = 'logbook_import_jobs_pkey' and contype = 'p'
@@ -765,7 +807,7 @@ begin
                    and conrelid = 'public.logbook_import_jobs'::regclass)
        and to_regclass('public.logbook_import_jobs_one_open') is not null,
         'FAIL: (S) the primary key, the account foreign key or the one-open index of logbook_import_jobs does not have the name the request function matches on';
-    raise notice 'PASS: (S) status and stage are checked; one open request per person by a unique index; four cascading foreign keys and none on the service''s account';
+    raise notice 'PASS: (S) status and stage are checked; one open request per person by a unique index; four cascading foreign keys and none on the service''s account; a waiting climb has a catalog id or a fingerprint, and may lack one of the two';
     perform public._t_end('S');
 end $$;
 

@@ -1,13 +1,17 @@
 -- Assertions for 0025_logbook_import_save.sql. Run after stub_supabase.sql +
 -- stub_default_privileges.sql + 0002 + 0006 + 0007 + stub_realtime.sql + 0012 +
--- stub_extensions.sql + stub_cron.sql + 0024 + 0025 + 0024 + 0025 (see run_rls_test.sh): both
--- files say they are safe to run twice, and the assertions run on what two applications leave.
--- The runner's post-migration grant block deliberately does not name the import's tables (see
--- 0024_logbook_import_jobs_rls.sql).
+-- stub_extensions.sql + stub_cron.sql + 0024 + 0025 +
+-- 0025_logbook_import_save_between_runs.sql + 0024 + 0025 (see run_rls_test.sh): both files
+-- say they are safe to run twice, and the assertions run on what two applications leave. The
+-- between-runs file saves one import after the first round, so that the second round runs on
+-- a database in use. The runner's post-migration grant block deliberately does not name the
+-- import's tables (see 0024_logbook_import_jobs_rls.sql).
 --
 -- Behaviours under test:
 --   (0) the harness: Supabase's default privileges, the cron stub, uuid-ossp.
---   (1) both files apply twice in turn, and what each makes is there once.
+--   (1) both files apply twice in turn, and what each makes is there once. The id secret is
+--       the one the first application made (1c), and a database that holds a saved import is
+--       left as it was, so that a save afterwards knows the rows of the save before (1d).
 --   (M) the mark on imported climbs. A person cannot write it, by insert, update or upsert; the
 --       two cases in which a person's write takes it off, and every combination around them;
 --       the table owner and the import's own kind of function are not pinned. (M13) is the
@@ -22,9 +26,45 @@
 --       another collation.
 --   (V) the owner's list of the most-waited problems: its counts, its order, and that no
 --       client role can read it.
+--   (S) the save, public.logbook_import_save(). Every climb and every number in it is made up.
+--         S0  what is there: one function, its rights, its settings, who may execute it
+--         S1  a save with no climbs; the answer and the request row
+--         S2  only the import service may call it            (named safety property, in part)
+--         S3  a request that is not running answers `gone`: a failed or late save writes
+--             nothing                                        (named safety property)
+--         S4  what it is handed must be a list and a number
+--         S5  the happy path: three sends
+--         S6  one climb that is not well formed refuses the whole list
+--         S7  a climb on a problem the catalog lacks waits (S7b: also with a catalog id and
+--             no fingerprint; with neither it is refused)
+--         S8  sends the person logged by hand: their own day, 12 hours, one for one (S8b: one
+--             send by hand never stands for two imported sends, across two days either)
+--         S9  importing again: nothing added, nothing written; deleted stays deleted
+--         S10 a tries entry comes in under a random id; two people, one problem and day
+--         S11 a tries entry gives way to what the person logged by hand; the unique index
+--         S12 a tries entry imported before; a tries row the person deleted
+--         S13 several tries entries of one day are one row
+--         S14 a tries row an import made is raised and never lowered; a row the person made
+--             their own is left alone (S14b: also beside a send they logged by hand)
+--         S15 the day got a send: the tries row gives way, the send carries the total
+--         S16 the ids: a UUIDv5 over the secret, the person and the entry
+--         S17 nobody reads the secret, and nothing hands it back  (named safety property)
+--         S18 an id that another account holds refuses the save   (named safety property, in part)
+--         S19 one session nudge for each board, not one for each climb
+--         S20 the person's lock comes before the request row (two connections)
+--         S21 the same save sent twice at once (two connections)
+--         S22 a try logged by hand at the very moment of the save (two connections)
+--         S23 a climb logged by hand is byte-for-byte unchanged by a save, at size
+--                                                            (named safety property)
+--         S24 one import from end to end, and a second one: request, pickup, save, overview
+--         S25 no DELETE and no UPDATE without a WHERE
+--         S26 only at READ COMMITTED
+--         S27 the nudge still goes out where no client role may run 0012's helper
 --   (B) the back-out statements of the migration's manual steps.
--- The save, the release and the removal are not in 0025 yet. Where a scenario needs "one of
--- the import's functions", a test-only SECURITY DEFINER function stands in for it.
+-- The release and the removal are not in 0025 yet. Where a scenario needs the state a removal
+-- leaves (a deleted climb whose mark is cleared), the row is set by hand, and says so. Where a
+-- scenario of (M) or (Q) needs "one of the import's functions", a test-only SECURITY DEFINER
+-- function stands in for it.
 --
 -- Every negative case RAISEs if the denied thing was allowed; psql runs with ON_ERROR_STOP,
 -- so any raise fails the whole run.
@@ -101,7 +141,7 @@ begin
     raise notice 'PASS: (1) 0024 and 0025 apply twice in turn and leave one config row';
 end $$;
 
--- (1b) What 0025 makes is there, once: its four functions (none of them a second time under
+-- (1b) What 0025 makes is there, once: its five functions (none of them a second time under
 -- another list of arguments), its trigger, its index and its view. The blocks below check each
 -- of them closely.
 do $$
@@ -111,17 +151,116 @@ begin
             from pg_proc p
             where p.pronamespace = 'public'::regnamespace
               and p.proname in ('ascents_pin_imported', 'ascents_emit_activity',
-                                'logbook_import_quiet_nudges', 'catalog_hold_key'))
+                                'logbook_import_quiet_nudges', 'catalog_hold_key', 'logbook_import_save'))
            = array['ascents_emit_activity()', 'ascents_pin_imported()', 'catalog_hold_key(p_holds jsonb)',
-                   'logbook_import_quiet_nudges()'],
-        'FAIL: (1b) the four functions of 0025 are not there exactly once each';
+                   'logbook_import_quiet_nudges()', 'logbook_import_save(p_job uuid, p_rows jsonb, p_left_out integer)'],
+        'FAIL: (1b) the five functions of 0025 are not there exactly once each';
     assert (select count(*) from pg_trigger t
             where t.tgrelid = 'public.ascents'::regclass and t.tgname = 'ascents_pin_imported') = 1,
         'FAIL: (1b) the pin trigger is not on ascents exactly once';
     assert (select c.relkind = 'i' from pg_class c where c.oid = to_regclass('public.catalog_problems_hold_key_idx'))
        and (select c.relkind = 'v' from pg_class c where c.oid = to_regclass('public.logbook_import_most_waited')),
         'FAIL: (1b) the fingerprint index or the most-waited view is missing';
-    raise notice 'PASS: (1b) 0025 applied twice leaves its four functions, its trigger, its index and its view, once each';
+    raise notice 'PASS: (1b) 0025 applied twice leaves its five functions, its trigger, its index and its view, once each';
+end $$;
+
+-- (1c) The id secret: logbook_import_config.id_secret, which 0025 adds. The ids of imported
+-- sends and of waiting climbs are worked out with it, so it must be made once and never made
+-- again: under another secret a later import would not know the sends it brought in before, and
+-- would add them a second time. Between the two rounds of 0024 + 0025 the runner loaded
+-- 0025_logbook_import_save_between_runs.sql, which kept the secret the FIRST application made.
+-- The second round ran on top of that and must have left it as it was. It is a random uuid
+-- (version 4) the database made itself, it is never empty, and a config row made anew would
+-- get one of its own.
+do $$
+declare
+    v_secret uuid;
+begin
+    assert to_regclass('public._t_rerun_before') is not null,
+        'FAIL: (1c) the between-runs file did not run (is 0025_logbook_import_save_between_runs.sql in the chain, '
+        'between the two rounds of 0024 + 0025?)';
+    select c.id_secret into v_secret from public.logbook_import_config c where c.id;
+    assert v_secret is not null,
+        'FAIL: (1c) the config row has no id secret';
+    assert v_secret = (select b.id_secret from public._t_rerun_before b),
+        'FAIL: (1c) applying 0024 and 0025 a second time CHANGED the id secret: every later import would add the sends of the earlier ones again';
+    assert v_secret::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        'FAIL: (1c) the id secret is not a random (version 4) uuid';
+    assert (select a.attnotnull and a.atthasdef and format_type(a.atttypid, a.atttypmod) = 'uuid'
+            from pg_attribute a
+            where a.attrelid = 'public.logbook_import_config'::regclass and a.attname = 'id_secret' and not a.attisdropped),
+        'FAIL: (1c) logbook_import_config.id_secret is not a uuid column that is never empty and has a default';
+    assert (select pg_get_expr(d.adbin, d.adrelid) = 'gen_random_uuid()'
+            from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+            where d.adrelid = 'public.logbook_import_config'::regclass and a.attname = 'id_secret'),
+        'FAIL: (1c) the default of id_secret is not gen_random_uuid(): the secret must be one the database makes, never one written down';
+    assert (select count(*) from public.logbook_import_config) = 1,
+        'FAIL: (1c) there is not exactly one config row';
+    raise notice 'PASS: (1c) the config row has an id secret, a random uuid the database made; applying both files a second time left it exactly as the first application made it';
+end $$;
+
+-- (1d) The second round ran on a database in use. The between-runs file had saved one import
+-- before it (a send, a tries row, a climb that waits, beside a send the person logged by
+-- hand) and kept a picture. After the second round every row is as it was: the config row,
+-- the climbs with their marks (none was written again), the waiting climb, the request row.
+-- And a save of the same climbs now, through the functions the second round made, knows the
+-- rows of the save before it: nothing is added and nothing is written.
+do $$
+declare
+    v_now    jsonb;
+    v_got    jsonb;
+    v_climbs jsonb;
+    v_which  text;
+begin
+    select jsonb_build_object(
+               'config',  to_jsonb(c),
+               'ascents', (select jsonb_agg(to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text) order by a.id)
+                           from public.ascents a),
+               'waiting', (select jsonb_agg(to_jsonb(w) || jsonb_build_object('ctid', w.ctid::text) order by w.id)
+                           from public.logbook_import_waiting w),
+               'jobs',    (select jsonb_agg(to_jsonb(j) order by j.id) from public.logbook_import_jobs j))
+    into v_now
+    from public.logbook_import_config c where c.id;
+    foreach v_which in array array['config', 'ascents', 'waiting', 'jobs'] loop
+        assert v_now -> v_which = (select b.picture -> v_which from public._t_rerun_before b),
+            format('FAIL: (1d) applying 0024 and 0025 a second time, on a database in use, changed the %s', v_which);
+    end loop;
+    assert jsonb_array_length(v_now -> 'ascents') = 3 and jsonb_array_length(v_now -> 'waiting') = 1,
+        'FAIL: (1d) the between-runs file did not leave the three climbs and the waiting climb this block compares';
+    assert (select count(*) filter (where a.imported) = 2 and count(*) filter (where not a.imported) = 1
+            from public.ascents a where a.user_id = '0f000000-0000-4000-8000-000000000001'),
+        'FAIL: (1d) the second round changed the mark on a climb';
+
+    insert into public.logbook_import_jobs (id, user_id, status, stage, claimed_at, heartbeat_at)
+    values ('0f000000-0000-4000-8000-0000000000a2', '0f000000-0000-4000-8000-000000000001', 'running', 'saving', now(), now());
+    select r.climbs into v_climbs from public._t_rerun_climbs r;
+    perform set_config('test.uid', '0f000000-0000-4000-8000-000000000002', true);
+    set local role authenticated;
+    v_got := public.logbook_import_save('0f000000-0000-4000-8000-0000000000a2', v_climbs, 0);
+    reset role;
+    perform set_config('test.uid', '', true);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 3, "waiting": 1, "left_out": 0}'::jsonb,
+        'FAIL: (1d) after the second round a save of the same climbs did not know the rows of the save before it: ' || v_got::text;
+    assert (select jsonb_agg(to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text) order by a.id) from public.ascents a)
+           = v_now -> 'ascents'
+       and (select jsonb_agg(to_jsonb(w) || jsonb_build_object('ctid', w.ctid::text) order by w.id) from public.logbook_import_waiting w)
+           = v_now -> 'waiting',
+        'FAIL: (1d) after the second round a save of the same climbs wrote a climb or a waiting climb';
+    raise notice 'PASS: (1d) applying 0024 and 0025 a second time, on a database that holds a saved import, changed no row; a save of the same climbs afterwards adds nothing and writes nothing';
+end $$;
+
+-- That database is cleared the way an account goes, and the config row is put back.
+delete from auth.users where id in ('0f000000-0000-4000-8000-000000000001', '0f000000-0000-4000-8000-000000000002');
+delete from public.catalog_problems where source_catalog_id like 'rerun-problem-%';
+update public.logbook_import_config set service_user_id = null where id;
+delete from realtime.messages;
+drop table public._t_rerun_before;
+drop table public._t_rerun_climbs;
+do $$
+begin
+    assert (select count(*) from public.ascents) = 0 and (select count(*) from public.logbook_import_waiting) = 0
+       and (select count(*) from public.logbook_import_jobs) = 0,
+        'FAIL: (1d) rows of the between-runs file outlived their accounts';
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -2003,6 +2142,2888 @@ begin
         'FAIL: (V5) the block did not leave the list as it found it';
     raise notice 'PASS: (V5) with 65 problems waiting the view reads most people first, then most climbs, and its 61 pairs of neighbours with the same counts are all in the order of board, angle and fingerprint';
 end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (S) The save: public.logbook_import_save(request, climbs, left out).
+--
+-- The import service hands over the climbs of one import request in one call, and the function
+-- turns them into logbook rows and waiting climbs, all or nothing. Every block below calls it
+-- the way the import service does: as a signed-in account (the role `authenticated`) whose id
+-- the config row names. Whatever it writes to `ascents` goes through the three triggers on that
+-- table (the pin, 0002's updated_at and 0012's nudge) and under 0002's unique index: nothing
+-- here writes around them.
+--
+-- Every climb and every number below is made up.
+
+-- The import service's account for all of (S): an ordinary account that the config row names,
+-- as the owner sets it by hand.
+insert into auth.users (id) values ('5e000000-0000-4000-8000-0000000000ff');
+update public.logbook_import_config set service_user_id = '5e000000-0000-4000-8000-0000000000ff' where id;
+
+create function public._t_svc() returns uuid
+    language sql immutable
+as $f$ select '5e000000-0000-4000-8000-0000000000ff'::uuid $f$;
+
+-- A problem in the catalog, with a name and an id of its own.
+create function public._t_problem(p_grade text default '6B+', p_board int default 7, p_angle int default 40) returns text
+    language plpgsql
+as $f$
+declare v_id text := 'save-' || gen_random_uuid()::text;
+begin
+    insert into public.catalog_problems (source_catalog_id, layout_id, angle, name, grade)
+    values (v_id, p_board, p_angle, 'Catalog name ' || right(v_id, 6), p_grade);
+    return v_id;
+end $f$;
+
+-- An import request that has been picked up and is running, made by hand as the owner.
+create function public._t_running(p_person uuid) returns uuid
+    language plpgsql
+as $f$
+declare v_id uuid := gen_random_uuid();
+begin
+    insert into public.logbook_import_jobs (id, user_id, status, stage, claimed_at, heartbeat_at)
+    values (v_id, p_person, 'running', 'saving', now(), now());
+    return v_id;
+end $f$;
+
+-- One climb as the import service sends it. Board 7 at 40 degrees unless p_more says otherwise;
+-- p_more also carries whatever a scenario sets (stars, comment, voted_grade, day_start, ...).
+create function public._t_entry(p_entry bigint, p_kind text, p_problem text, p_date timestamptz,
+                                p_tries int default 1, p_more jsonb default '{}') returns jsonb
+    language sql
+as $f$
+    select jsonb_build_object(
+        'entry_id', p_entry, 'kind', p_kind, 'source_catalog_id', p_problem,
+        'layout_id', 7, 'angle', 40, 'hold_key', repeat('0', 64), 'name', 'The name the import carries',
+        'voted_grade', null, 'date', p_date, 'tries', p_tries, 'stars', 0, 'comment', '',
+        'day_start', null, 'foot_rule', null) || p_more
+$f$;
+
+-- The save, called by the import service's account.
+create function public._t_save(p_job uuid, p_rows jsonb, p_left_out int default 0) returns jsonb
+    language plpgsql
+as $f$
+declare v jsonb;
+begin
+    perform set_config('test.uid', public._t_svc()::text, true);
+    set local role authenticated;
+    v := public.logbook_import_save(p_job, p_rows, p_left_out);
+    reset role;
+    perform set_config('test.uid', '', true);
+    return v;
+end $f$;
+
+-- The save, called by anyone at all. Hands back 'answered: <the answer>', or
+-- '<SQLSTATE>: <message>' when the call raised.
+create function public._t_save_as(p_uid uuid, p_role text, p_job uuid, p_rows jsonb, p_left_out int default 0) returns text
+    language plpgsql
+as $f$
+declare v jsonb; v_state text; v_msg text;
+begin
+    perform set_config('test.uid', coalesce(p_uid::text, ''), true);
+    execute format('set local role %I', p_role);
+    begin
+        v := public.logbook_import_save(p_job, p_rows, p_left_out);
+    exception when others then
+        get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+        reset role;
+        perform set_config('test.uid', '', true);
+        return v_state || ': ' || v_msg;
+    end;
+    reset role;
+    perform set_config('test.uid', '', true);
+    return 'answered: ' || coalesce(v::text, 'null');
+end $f$;
+
+-- Everything a save may touch, row for row, as the table owner sees it. A climb comes with the
+-- place its row is stored at (ctid) and the transaction that wrote it (xmin): a row that is
+-- written again moves, also when every value stays the same. Equal before and after therefore
+-- means that nothing was written at all.
+create function public._t_all() returns jsonb
+    language sql
+as $f$
+    select jsonb_build_object(
+        'ascents',    (select coalesce(jsonb_agg(to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text, 'xmin', a.xmin::text)
+                                                 order by a.id), '[]'::jsonb)
+                       from public.ascents a),
+        'waiting',    (select coalesce(jsonb_agg(to_jsonb(w) || jsonb_build_object('ctid', w.ctid::text) order by w.id), '[]'::jsonb)
+                       from public.logbook_import_waiting w),
+        'jobs',       (select coalesce(jsonb_agg(to_jsonb(j) || jsonb_build_object('ctid', j.ctid::text) order by j.id), '[]'::jsonb)
+                       from public.logbook_import_jobs j),
+        'config',     (select to_jsonb(c) from public.logbook_import_config c),
+        'broadcasts', (select count(*) from realtime.messages),
+        'posts',      (select count(*) from net._test_calls))
+$f$;
+
+-- The climbs of a person that do NOT carry the mark, exactly as stored: every column, the place
+-- the row is stored at and the transaction that wrote it. Equal before and after a save means
+-- that not one of them was written, not even with the values it already had.
+create function public._t_by_hand(p_person uuid) returns jsonb
+    language sql
+as $f$
+    select coalesce(jsonb_object_agg(a.id, to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text, 'xmin', a.xmin::text)),
+                    '{}'::jsonb)
+    from public.ascents a
+    where a.user_id = p_person and not a.imported
+$f$;
+
+-- What a person's logbook holds of one problem, oldest first: sent or not, the tries, the mark
+-- and whether the row is deleted.
+create function public._t_on(p_person uuid, p_problem text) returns jsonb
+    language sql
+as $f$
+    select coalesce(jsonb_agg(jsonb_build_object('sent', a.sent, 'tries', a.tries, 'imported', a.imported,
+                                                 'deleted', a.deleted)
+                              order by a.date, a.sent, a.tries, a.deleted), '[]'::jsonb)
+    from public.ascents a
+    where a.user_id = p_person and a.source_catalog_id = p_problem
+$f$;
+
+-- A climb logged by hand: written by the person through the API's role, so that the pin, 0002's
+-- trigger and 0012's nudge all see it as the app's own write.
+create function public._t_hand(p_person uuid, p_problem text, p_date timestamptz,
+                               p_sent boolean default true, p_tries int default 1) returns uuid
+    language plpgsql
+as $f$
+declare v_id uuid := gen_random_uuid();
+begin
+    perform public._t_as(p_person, format(
+        'insert into public.ascents (id, user_id, date, source_catalog_id, problem_name, problem_grade, voted_grade, '
+        '                            tries, stars, comment, sent, board_layout_id) '
+        'values (%L, %L, %L, %L, %L, %L, %L, %s, 2, %L, %L, 7)',
+        v_id, p_person, p_date, p_problem, 'Logged by hand', '6A', '6A', p_tries, 'my own words', p_sent));
+    return v_id;
+end $f$;
+
+-- The topics of the broadcasts recorded since the last call, in the order they were sent.
+-- Reading them forgets them.
+create function public._t_topics() returns text[]
+    language plpgsql
+as $f$
+declare v text[];
+begin
+    select coalesce(array_agg(m.topic order by m.id), '{}') into v from realtime.messages m;
+    delete from realtime.messages;
+    return v;
+end $f$;
+
+-- The id of an imported send and of a waiting climb, as this file works it out a second time:
+-- a UUIDv5 in the import's namespace over the config row's secret, the person and the entry
+-- (S16). The table owner reads the secret here. No client role can (S17).
+create function public._t_entry_id(p_person uuid, p_entry bigint) returns uuid
+    language sql
+as $f$
+    select extensions.uuid_generate_v5(
+        'ffece1de-94a8-413c-b2db-baa750045ac6'::uuid,
+        (select c.id_secret::text from public.logbook_import_config c where c.id) || '|' || p_person::text || '|' || p_entry::text)
+$f$;
+
+-- (S0) What is there: ONE function of that name, from a request id, a list of climbs and a
+-- number to jsonb. It runs with its owner's rights (it writes tables no client role may write,
+-- and the pin lets the mark through for the owner of `ascents` only), with an empty
+-- search_path, and it answers for a missing argument itself instead of returning nothing. It
+-- carries a statement timeout of its own, as a setting of the function: the API reads that
+-- setting off the function and applies it to the call, which would otherwise run under the few
+-- seconds a signed-in caller gets. PUBLIC and anon may not execute it. `authenticated` may: the
+-- import service signs in as an ordinary account, and the function itself lets one account in
+-- (S2).
+do $$
+begin
+    assert to_regprocedure('public.logbook_import_save(uuid, jsonb, integer)') is not null,
+        'FAIL: (S0) there is no public.logbook_import_save(uuid, jsonb, integer)';
+    assert (select count(*) from pg_proc p
+            where p.pronamespace = 'public'::regnamespace and p.proname = 'logbook_import_save') = 1,
+        'FAIL: (S0) there is more than one logbook_import_save';
+    assert (select pg_get_function_identity_arguments(p.oid) = 'p_job uuid, p_rows jsonb, p_left_out integer'
+                   and p.prorettype = 'jsonb'::regtype and p.provolatile = 'v' and not p.proisstrict
+            from pg_proc p where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure),
+        'FAIL: (S0) logbook_import_save is not a volatile function of (p_job uuid, p_rows jsonb, p_left_out integer) to jsonb that answers for a missing argument';
+    assert (select p.prosecdef
+                   and p.proowner = (select c.relowner from pg_class c where c.oid = 'public.ascents'::regclass)
+            from pg_proc p where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure),
+        'FAIL: (S0) logbook_import_save does not run with the rights of the owner of the logbook''s table';
+    assert (select p.proconfig = array['search_path=""', 'statement_timeout=120s']
+            from pg_proc p where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure),
+        'FAIL: (S0) the settings of logbook_import_save are not an empty search_path and a statement timeout of 120 seconds: '
+        || coalesce((select p.proconfig::text from pg_proc p
+                     where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure), '<none>');
+    assert not has_function_privilege('anon', 'public.logbook_import_save(uuid, jsonb, integer)', 'execute')
+       and not exists (select 1 from pg_proc p, aclexplode(p.proacl) a
+                       where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure and a.grantee = 0),
+        'FAIL: (S0) PUBLIC or anon holds EXECUTE on logbook_import_save';
+    assert has_function_privilege('authenticated', 'public.logbook_import_save(uuid, jsonb, integer)', 'execute'),
+        'FAIL: (S0) a signed-in account, which is what the import service is, may not execute logbook_import_save';
+
+    -- What every save below writes through: the three triggers on `ascents`, all switched on,
+    -- and 0002's unique index on the rows that are not sends.
+    assert (select array_agg(t.tgname::text order by t.tgname) from pg_trigger t
+            where t.tgrelid = 'public.ascents'::regclass and not t.tgisinternal and t.tgenabled = 'O')
+           = array['ascents_emit_activity', 'ascents_pin_imported', 'ascents_set_updated_at'],
+        'FAIL: (S0) the triggers on ascents are not 0002''s, 0012''s and the pin, all three switched on: the saves below would write around one of them';
+    assert (select i.indisunique and i.indisvalid and i.indisready and i.indpred is not null
+            from pg_index i where i.indexrelid = to_regclass('public.ascents_unsent_attempt_key')),
+        'FAIL: (S0) 0002''s unique index on the rows that are not sends is not in place';
+    raise notice 'PASS: (S0) one logbook_import_save(uuid, jsonb, integer): SECURITY DEFINER as the owner of the logbook''s table, an empty search_path, its own statement timeout of 120 seconds; closed to PUBLIC and anon, open to a signed-in caller; the three triggers on ascents and the unique index are in place for every save that follows';
+end $$;
+
+-- (S1) A save with no climbs is a finished import. The answer says ok with four zero counts,
+-- and the request row reads the same: succeeded, no stage, no code, the four counts, an ending
+-- time, and not yet seen by its person. The number the import service says it left out is
+-- passed through as it came. No climb and no waiting climb is written, the owner is told
+-- nothing (a success is silent), and the person's own screen gets its one nudge.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_q      uuid := public._t_person();
+    v_job    uuid := public._t_running(v_p);
+    v_job_q  uuid := public._t_running(v_q);
+    v_before jsonb;
+    v_got    jsonb;
+    v_row    public.logbook_import_jobs;
+    v_topics text[];
+begin
+    perform public._t_topics();
+    v_before := public._t_all();
+
+    v_got := public._t_save(v_job, '[]'::jsonb, 0);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S1) a save with no climbs did not answer ok with four zero counts: ' || v_got::text;
+    select j.* into v_row from public.logbook_import_jobs j where j.id = v_job;
+    assert v_row.status = 'succeeded' and v_row.stage is null and v_row.code is null
+       and v_row.counts = '{"added": 0, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb
+       and v_row.finished_at = now() and v_row.heartbeat_at = now() and v_row.removed_at is null and not v_row.seen,
+        'FAIL: (S1) after a save with no climbs the request row is not succeeded, without a stage, with four zero counts, ended now and not yet seen: '
+        || to_jsonb(v_row)::text;
+    v_topics := public._t_topics();
+    assert v_topics = array['logbook-import:' || v_p::text],
+        'FAIL: (S1) a save with no climbs did not send exactly the one nudge to its person''s own screen: ' || v_topics::text;
+
+    v_got := public._t_save(v_job_q, '[]'::jsonb, 4);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 0, "waiting": 0, "left_out": 4}'::jsonb,
+        'FAIL: (S1) the number left out was not passed through: ' || v_got::text;
+    assert (select j.counts = '{"added": 0, "already_there": 0, "waiting": 0, "left_out": 4}'::jsonb and j.status = 'succeeded'
+            from public.logbook_import_jobs j where j.id = v_job_q),
+        'FAIL: (S1) the request row does not carry the number left out';
+    perform public._t_topics();
+
+    assert (public._t_all() - 'jobs') = (v_before - 'jobs'),
+        'FAIL: (S1) a save with no climbs wrote a climb, a waiting climb or the config row, or posted to the owner';
+    raise notice 'PASS: (S1) a save with no climbs ends its request as succeeded with four zero counts and passes the number left out through; nothing else is written, the owner is not told, the person''s screen is nudged once';
+end $$;
+
+-- (S2) Only the import service. Everyone else is refused before a row is read: the person whose
+-- request it is, another signed-in account, a signed-in caller with no user id. anon and the
+-- service role are stopped at the grant in this harness; handed EXECUTE, as a hosted project's
+-- defaults hand it to the service role, they are refused by the function itself, having no user
+-- id. And while the config row names nobody, the account that was the import service is refused
+-- like the rest. With climbs or without, none of these calls writes anything: the request is
+-- still running afterwards, and the import service's own call then goes through.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_other  uuid := public._t_person();
+    v_prob   text := public._t_problem();
+    v_job    uuid := public._t_running(v_p);
+    v_rows   jsonb := jsonb_build_array(public._t_entry(1, 'send', v_prob, now() - interval '1 day'));
+    v_list   jsonb;
+    v_before jsonb;
+    v_got    text;
+    r        record;
+begin
+    v_before := public._t_all();
+    foreach v_list in array array[v_rows, '[]'::jsonb] loop
+        for r in select * from (values (v_p,        'the person whose request it is'),
+                                       (v_other,    'another signed-in account'),
+                                       (null::uuid, 'a signed-in caller with no user id')) as c(uid, who)
+        loop
+            v_got := public._t_save_as(r.uid, 'authenticated', v_job, v_list);
+            assert v_got = '42501: not the import service',
+                format('FAIL: (S2) %s called the save (%s climbs): %s', r.who, jsonb_array_length(v_list), v_got);
+        end loop;
+
+        v_got := public._t_save_as(null, 'anon', v_job, v_list);
+        assert v_got = '42501: permission denied for function logbook_import_save',
+            'FAIL: (S2) anon was not stopped at the grant: ' || v_got;
+        v_got := public._t_save_as(null, 'service_role', v_job, v_list);
+        assert v_got = '42501: permission denied for function logbook_import_save',
+            'FAIL: (S2) the service role, which holds no EXECUTE in this harness, was not stopped at the grant: ' || v_got;
+
+        grant execute on function public.logbook_import_save(uuid, jsonb, int) to anon, service_role;
+        v_got := public._t_save_as(null, 'anon', v_job, v_list);
+        assert v_got = '42501: not the import service',
+            'FAIL: (S2) with EXECUTE handed to it, anon was not refused by the function itself: ' || v_got;
+        v_got := public._t_save_as(null, 'service_role', v_job, v_list);
+        assert v_got = '42501: not the import service',
+            'FAIL: (S2) with EXECUTE handed to it, the service role was not refused by the function itself: ' || v_got;
+        revoke execute on function public.logbook_import_save(uuid, jsonb, int) from anon, service_role;
+
+        update public.logbook_import_config set service_user_id = null where id;
+        v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_list);
+        assert v_got = '42501: not the import service',
+            'FAIL: (S2) while the config row names nobody, the account that was the import service called the save: ' || v_got;
+        update public.logbook_import_config set service_user_id = public._t_svc() where id;
+    end loop;
+    assert public._t_all() = v_before,
+        'FAIL: (S2) a call that was refused wrote something';
+    assert not has_function_privilege('anon', 'public.logbook_import_save(uuid, jsonb, integer)', 'execute')
+       and not has_function_privilege('service_role', 'public.logbook_import_save(uuid, jsonb, integer)', 'execute'),
+        'FAIL: (S2) the test left its grants behind';
+
+    assert (select j.status = 'running' from public.logbook_import_jobs j where j.id = v_job),
+        'FAIL: (S2) the request is no longer running after the refused calls';
+    assert public._t_save(v_job, '[]'::jsonb) ->> 'result' = 'ok',
+        'FAIL: (S2) after the refused calls the import service could not save the request';
+    perform public._t_topics();
+    raise notice 'PASS: (S2) NAMED SAFETY PROPERTY (the save''s part of it): no account can change another''s climbs through the save. Its own person, another account, a caller with no user id, anon and the service role are all refused and write nothing; only the account the config row names gets through';
+end $$;
+
+-- (S3) NAMED SAFETY PROPERTY: a failed or late save writes nothing. A request that is not
+-- running is not an error either: the answer is `gone`, and the line of waiting requests is
+-- left as it is. Tried for a request that
+--   • the sweep failed because it gave no sign of life for 10 minutes (which stopped the line),
+--   • is not there at all, and for no id at all,
+--   • is still waiting to be picked up,
+--   • already succeeded: a save that is sent a second time adds nothing,
+--   • the import service failed itself,
+--   • was canceled, or expired,
+--   • went with its account, which was deleted while the request ran.
+-- Each time the save carries a send the logbook does not have, and each time every climb,
+-- waiting climb and request row is afterwards exactly as it was.
+do $$
+declare
+    v_prob   text := public._t_problem();
+    v_rows   jsonb := jsonb_build_array(public._t_entry(1, 'send', v_prob, now() - interval '1 day'),
+                                        public._t_entry(2, 'tries', v_prob, now() - interval '3 days', 2),
+                                        public._t_entry(3, 'send', null, now() - interval '2 days'));
+    v_p      uuid;
+    v_job    uuid;
+    v_before jsonb;
+    v_got    jsonb;
+    v_what   text;
+begin
+    -- The sweep first: it tidies every request row there is, so it runs before the others are made.
+    v_p := public._t_person();
+    perform public._t_hand(v_p, v_prob, now() - interval '5 days');
+    v_job := public._t_running(v_p);
+    update public.logbook_import_jobs set heartbeat_at = now() - interval '11 minutes' where id = v_job;
+    perform public.logbook_import_sweep();
+    assert (select j.status = 'failed' and j.code = 'service_error' from public.logbook_import_jobs j where j.id = v_job)
+       and (select c.line_stopped and c.stop_reason = 'silent_job' from public.logbook_import_config c),
+        'FAIL: (S3) the sweep did not fail the silent request and stop the line, so this block shows nothing';
+    v_before := public._t_all();
+    v_got := public._t_save(v_job, v_rows);
+    assert v_got = '{"result": "gone"}'::jsonb,
+        'FAIL: (S3) a save after the sweep failed the request did not answer gone: ' || v_got::text;
+    assert public._t_all() = v_before,
+        'FAIL: (S3) a save after the sweep failed the request wrote something';
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = 0
+       and (select count(*) from public.logbook_import_waiting w where w.user_id = v_p) = 0,
+        'FAIL: (S3) a save after the sweep failed the request left rows behind';
+    update public.logbook_import_config set line_stopped = false, stop_reason = null, last_sweep_at = null where id;
+
+    -- No such request, and no id.
+    v_before := public._t_all();
+    v_got := public._t_save(gen_random_uuid(), v_rows);
+    assert v_got = '{"result": "gone"}'::jsonb, 'FAIL: (S3) a save for a request that is not there did not answer gone: ' || v_got::text;
+    v_got := public._t_save(null, v_rows);
+    assert v_got = '{"result": "gone"}'::jsonb, 'FAIL: (S3) a save with no request id did not answer gone: ' || v_got::text;
+    assert public._t_all() = v_before, 'FAIL: (S3) a save for a request that is not there wrote something';
+
+    -- Waiting, ended by the import service, canceled, expired.
+    foreach v_what in array array['queued', 'failed', 'canceled', 'expired'] loop
+        v_p := public._t_person();
+        perform public._t_hand(v_p, v_prob, now() - interval '5 days');
+        v_job := gen_random_uuid();
+        insert into public.logbook_import_jobs (id, user_id, status, code, finished_at)
+        values (v_job, v_p, v_what,
+                case v_what when 'failed' then 'login_rejected' when 'canceled' then 'canceled_by_service' end,
+                case when v_what <> 'queued' then now() end);
+        v_before := public._t_all();
+        v_got := public._t_save(v_job, v_rows);
+        assert v_got = '{"result": "gone"}'::jsonb,
+            format('FAIL: (S3) a save for a request that is %s did not answer gone: %s', v_what, v_got);
+        assert public._t_all() = v_before,
+            format('FAIL: (S3) a save for a request that is %s wrote something', v_what);
+    end loop;
+
+    -- Already succeeded: the same save sent again.
+    v_p := public._t_person();
+    perform public._t_hand(v_p, v_prob, now() - interval '5 days');
+    v_job := public._t_running(v_p);
+    v_got := public._t_save(v_job, '[]'::jsonb);
+    assert v_got ->> 'result' = 'ok', 'FAIL: (S3) the first save did not go through: ' || v_got::text;
+    v_before := public._t_all();
+    v_got := public._t_save(v_job, v_rows);
+    assert v_got = '{"result": "gone"}'::jsonb,
+        'FAIL: (S3) a second save for a request that already succeeded did not answer gone: ' || v_got::text;
+    v_got := public._t_save(v_job, '[]'::jsonb);
+    assert v_got = '{"result": "gone"}'::jsonb,
+        'FAIL: (S3) a second save with no climbs for a request that already succeeded did not answer gone: ' || v_got::text;
+    assert public._t_all() = v_before,
+        'FAIL: (S3) a second save for a request that already succeeded wrote something';
+
+    -- The account was deleted while its request ran: the request row went with it.
+    v_p := public._t_person();
+    perform public._t_hand(v_p, v_prob, now() - interval '5 days');
+    v_job := public._t_running(v_p);
+    delete from auth.users where id = v_p;
+    assert not exists (select 1 from public.logbook_import_jobs j where j.id = v_job),
+        'FAIL: (S3) the request row did not go with its account, so this block shows nothing';
+    v_before := public._t_all();
+    v_got := public._t_save(v_job, v_rows);
+    assert v_got = '{"result": "gone"}'::jsonb,
+        'FAIL: (S3) a save for a request whose account was deleted did not answer gone: ' || v_got::text;
+    assert public._t_all() = v_before
+       and not exists (select 1 from public.ascents a where a.user_id = v_p)
+       and not exists (select 1 from public.logbook_import_waiting w where w.user_id = v_p),
+        'FAIL: (S3) a save for a request whose account was deleted wrote something';
+
+    assert (select not c.line_stopped and c.stop_reason is null from public.logbook_import_config c),
+        'FAIL: (S3) a save that answered gone stopped the line';
+    perform public._t_topics();
+    raise notice 'PASS: (S3) NAMED SAFETY PROPERTY: a failed or late save writes nothing. For a request the sweep failed, one that is not there, still waiting, already succeeded, failed, canceled, expired, or gone with its account, the save answers gone and every row is as it was';
+end $$;
+
+-- (S4) What the save is handed must be a list of climbs and a number that is not below zero.
+-- Anything else raises (SQLSTATE 22023), for a running request and for one that is not there
+-- alike (as the stage and the failure do for a stage or a code they do not know). Nothing is
+-- written, the request is still running, and a proper save then goes through.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_job    uuid := public._t_running(v_p);
+    v_before jsonb;
+    v_got    text;
+    v_list   jsonb;
+    v_which  uuid;
+begin
+    v_before := public._t_all();
+    foreach v_which in array array[v_job, gen_random_uuid()] loop
+        v_got := public._t_save_as(public._t_svc(), 'authenticated', v_which, null);
+        assert v_got like '22023: %', 'FAIL: (S4) a save with no list of climbs at all did not raise 22023: ' || v_got;
+        foreach v_list in array array['null'::jsonb, '{}'::jsonb, '{"entry_id": 1}'::jsonb, '"climbs"'::jsonb,
+                                      '5'::jsonb, 'true'::jsonb] loop
+            v_got := public._t_save_as(public._t_svc(), 'authenticated', v_which, v_list);
+            assert v_got like '22023: %',
+                format('FAIL: (S4) a save handed %s for its list of climbs did not raise 22023: %s', v_list, v_got);
+        end loop;
+        v_got := public._t_save_as(public._t_svc(), 'authenticated', v_which, '[]'::jsonb, null);
+        assert v_got like '22023: %', 'FAIL: (S4) a save with no number left out did not raise 22023: ' || v_got;
+        v_got := public._t_save_as(public._t_svc(), 'authenticated', v_which, '[]'::jsonb, -1);
+        assert v_got like '22023: %', 'FAIL: (S4) a save with -1 left out did not raise 22023: ' || v_got;
+    end loop;
+    assert public._t_all() = v_before, 'FAIL: (S4) a save that raised for what it was handed wrote something';
+    assert (select j.status = 'running' from public.logbook_import_jobs j where j.id = v_job),
+        'FAIL: (S4) the request is no longer running';
+    assert public._t_save(v_job, '[]'::jsonb) ->> 'result' = 'ok',
+        'FAIL: (S4) after the refused calls the import service could not save the request';
+    perform public._t_topics();
+    raise notice 'PASS: (S4) a save that is not handed a list of climbs and a number of 0 or more raises 22023 and writes nothing; the request stays running';
+end $$;
+
+-- (S5) The happy path. Three sends on problems the catalog has come in as three logbook rows
+-- that carry the mark. Each row has the catalog's name, grade and board, not what the import
+-- carried for them; the climb's own date, tries, stars and comment; the grade the person voted,
+-- or the catalog's where they voted none; it is a send, and not deleted. The counts say 3
+-- added, and the number left out is the one that was passed.
+-- The rows went through the triggers on `ascents`: the mark is on them (the pin lets the write
+-- of the table's owner through), and updated_at is this transaction's time (0002's trigger).
+-- The person reads them as their own through the API, the mark included. Nobody else does.
+do $$
+declare
+    v_p     uuid := public._t_person();
+    v_other uuid := public._t_person();
+    v_a     text := public._t_problem('6B+', 7);
+    v_b     text := public._t_problem('7A', 5);
+    v_c     text := public._t_problem('6C', 7);
+    v_job   uuid := public._t_running(v_p);
+    v_got   jsonb;
+    v_row   record;
+    v_n     int := 0;
+begin
+    perform public._t_topics();
+    v_got := public._t_save(v_job, jsonb_build_array(
+        public._t_entry(101, 'send', v_a, '2026-10-10 15:00:00+00', 2,
+                        '{"stars": 4, "comment": "what a line", "voted_grade": "6C"}'),
+        public._t_entry(102, 'send', v_b, '2026-10-11 09:30:00+00', 1,
+                        '{"stars": 0, "comment": null, "voted_grade": null}'),
+        public._t_entry(103, 'send', v_c, '2026-10-12 18:45:00+00', 7,
+                        '{"stars": 5, "comment": "", "voted_grade": ""}')), 2);
+    assert v_got = '{"result": "ok", "added": 3, "already_there": 0, "waiting": 0, "left_out": 2}'::jsonb,
+        'FAIL: (S5) three sends on catalog problems did not answer 3 added: ' || v_got::text;
+    assert (select j.status = 'succeeded' and j.stage is null
+                   and j.counts = '{"added": 3, "already_there": 0, "waiting": 0, "left_out": 2}'::jsonb
+            from public.logbook_import_jobs j where j.id = v_job),
+        'FAIL: (S5) the request row does not read succeeded with the four counts';
+    assert (select count(*) from public.ascents a where a.user_id = v_p) = 3,
+        'FAIL: (S5) the person does not have exactly three climbs';
+
+    for v_row in
+        select a.*, c.name as catalog_name, c.grade as catalog_grade, c.layout_id as catalog_board, e.*
+        from (values (v_a, '2026-10-10 15:00:00+00'::timestamptz, 2, 4, 'what a line', '6C'),
+                     (v_b, '2026-10-11 09:30:00+00'::timestamptz, 1, 0, '',            '7A'),
+                     (v_c, '2026-10-12 18:45:00+00'::timestamptz, 7, 5, '',            '6C'))
+                 as e(problem, e_date, e_tries, e_stars, e_comment, e_voted)
+        join public.catalog_problems c on c.source_catalog_id = e.problem
+        left join public.ascents a on a.user_id = v_p and a.source_catalog_id = e.problem
+    loop
+        assert v_row.id is not null, 'FAIL: (S5) a send did not come in';
+        assert v_row.imported and v_row.sent and not v_row.deleted,
+            'FAIL: (S5) an imported send is not a marked, live send';
+        assert v_row.problem_name = v_row.catalog_name and v_row.problem_name like 'Catalog name %'
+           and v_row.problem_grade = v_row.catalog_grade and v_row.board_layout_id = v_row.catalog_board,
+            format('FAIL: (S5) an imported send does not carry the catalog''s name, grade and board: %s, %s, board %s',
+                   v_row.problem_name, v_row.problem_grade, v_row.board_layout_id);
+        assert v_row.date = v_row.e_date and v_row.tries = v_row.e_tries and v_row.stars = v_row.e_stars
+           and v_row.comment = v_row.e_comment and v_row.voted_grade = v_row.e_voted,
+            format('FAIL: (S5) an imported send does not carry the climb''s date, tries, stars, comment and grade vote: %s',
+                   to_jsonb(v_row));
+        assert v_row.user_problem_id is null and v_row.updated_at = now(),
+            'FAIL: (S5) an imported send names a problem of the person''s own, or 0002''s trigger did not stamp it';
+        v_n := v_n + 1;
+    end loop;
+    assert v_n = 3, 'FAIL: (S5) the three sends were not all looked at';
+    assert (select count(distinct a.board_layout_id) from public.ascents a where a.user_id = v_p) = 2,
+        'FAIL: (S5) the sends are not on the two boards their problems are on';
+
+    assert public._t_as(v_p, 'select 1 from public.ascents where imported') = 3,
+        'FAIL: (S5) the person does not read their three imported climbs, with the mark, through the API';
+    assert public._t_as(v_other, 'select 1 from public.ascents') = 0,
+        'FAIL: (S5) another account reads the imported climbs';
+    assert public._t_topics() = array['logbook-import:' || v_p::text],
+        'FAIL: (S5) the save did not send exactly the one nudge to its person''s own screen';
+    raise notice 'PASS: (S5) three sends on catalog problems come in as three marked rows with the catalog''s name, grade and board and the climb''s own date, tries, stars, comment and grade vote; the counts say 3 added; the person reads them as their own';
+end $$;
+
+-- (S6) One climb that is not well formed, anywhere in the list, refuses the whole save: it
+-- raises, not one of the good climbs beside it is written, and the request is still running.
+-- Each of these is tried alone, first, in the middle and last among three good climbs (a send
+-- and a tries entry in the catalog, and a send that would wait):
+--   tries below 1 or missing; stars outside 0 to 5 or missing; no date; a kind that is not
+--   `send` or `tries`, or missing; no entry id; an entry id the list already has (also when the
+--   two climbs differ); a climb that would wait without its board or its angle; and a climb
+--   that would wait with NEITHER a catalog id NOR a fingerprint, an empty text counting as
+--   none. (With a catalog id and no fingerprint it waits: S7.) These raise SQLSTATE 22023.
+--   A list entry that is not a climb at all, and a value of the wrong type (a word for the
+--   tries, a number with a fraction for the stars, a date that is none): these raise too, with
+--   whatever SQLSTATE of class 22 reading them gives.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_prob   text := public._t_problem();
+    v_other  text := public._t_problem();
+    v_job    uuid := public._t_running(v_p);
+    v_day    constant timestamptz := '2026-10-10 15:00:00+00';
+    v_good   jsonb;
+    v_bad    jsonb;
+    v_list   jsonb;
+    v_before jsonb;
+    v_got    text;
+    v_at     int;
+    v_cases  int := 0;
+    r        record;
+begin
+    v_good := jsonb_build_array(public._t_entry(1, 'send', v_prob, v_day, 2),
+                                public._t_entry(2, 'tries', v_other, v_day, 3),
+                                public._t_entry(3, 'send', null, v_day, 1));
+    v_before := public._t_all();
+    for r in
+        select * from (values
+            ('tries of 0',                        public._t_entry(9, 'send', v_other, v_day, 0),                       '22023'),
+            ('tries below 0',                     public._t_entry(9, 'tries', v_prob, v_day, -3),                      '22023'),
+            ('no tries',                          public._t_entry(9, 'send', v_other, v_day) - 'tries',                '22023'),
+            ('tries that are null',               public._t_entry(9, 'send', v_other, v_day, null),                    '22023'),
+            ('stars of -1',                       public._t_entry(9, 'send', v_other, v_day, 1, '{"stars": -1}'),      '22023'),
+            ('stars of 6',                        public._t_entry(9, 'send', v_other, v_day, 1, '{"stars": 6}'),       '22023'),
+            ('no stars',                          public._t_entry(9, 'send', v_other, v_day) - 'stars',                '22023'),
+            ('no date',                           public._t_entry(9, 'send', v_other, null),                           '22023'),
+            ('a date left out',                   public._t_entry(9, 'send', v_other, v_day) - 'date',                 '22023'),
+            ('a kind that is neither',            public._t_entry(9, 'flash', v_other, v_day),                         '22023'),
+            ('a kind in capitals',                public._t_entry(9, 'SEND', v_other, v_day),                          '22023'),
+            ('an empty kind',                     public._t_entry(9, '', v_other, v_day),                              '22023'),
+            ('no kind',                           public._t_entry(9, null, v_other, v_day),                            '22023'),
+            ('no entry id',                       public._t_entry(null, 'send', v_other, v_day),                       '22023'),
+            ('an entry id the list has (same climb)',    public._t_entry(1, 'send', v_prob, v_day, 2),                 '22023'),
+            ('an entry id the list has (another climb)', public._t_entry(2, 'send', v_prob, v_day - interval '9 days'), '22023'),
+            ('a waiting climb with neither a catalog id nor a fingerprint',
+                                                  public._t_entry(9, 'send', null, v_day, 1, '{"hold_key": null}'),    '22023'),
+            ('a waiting climb with no catalog id and an empty fingerprint',
+                                                  public._t_entry(9, 'send', null, v_day, 1, '{"hold_key": ""}'),      '22023'),
+            ('a waiting climb with an empty catalog id and no fingerprint',
+                                                  public._t_entry(9, 'tries', '', v_day, 1, '{"hold_key": null}'),     '22023'),
+            ('a waiting climb with an empty catalog id and an empty fingerprint',
+                                                  public._t_entry(9, 'tries', '', v_day, 1, '{"hold_key": ""}'),       '22023'),
+            ('a waiting climb with no angle',     public._t_entry(9, 'tries', null, v_day, 1, '{"angle": null}'),      '22023'),
+            ('a waiting climb with a catalog id, no fingerprint and no angle',
+                                                  public._t_entry(9, 'send', 'not-in-the-catalog', v_day, 1, '{"hold_key": null, "angle": null}'), '22023'),
+            ('a waiting climb with no board',     public._t_entry(9, 'send', 'not-in-the-catalog', v_day, 1, '{"layout_id": null}'), '22023'),
+            ('a number in place of a climb',      '5'::jsonb,                                                          '22'),
+            ('a text in place of a climb',        '"a climb"'::jsonb,                                                  '22'),
+            ('nothing in place of a climb',       'null'::jsonb,                                                       '22'),
+            ('a list in place of a climb',        '[1, 2]'::jsonb,                                                     '22'),
+            ('a word for the tries',              public._t_entry(9, 'send', v_other, v_day) || '{"tries": "three"}',  '22'),
+            ('stars with a fraction',             public._t_entry(9, 'send', v_other, v_day) || '{"stars": 2.5}',      '22'),
+            ('a date that is none',               public._t_entry(9, 'send', v_other, v_day) || '{"date": "the day after"}', '22'),
+            ('an entry id that is no number',     public._t_entry(9, 'send', v_other, v_day) || '{"entry_id": "abc"}', '22'),
+            ('tries beyond what a row can hold',  public._t_entry(9, 'send', v_other, v_day) || '{"tries": 99999999999}', '22')
+        ) as c(what, climb, state)
+    loop
+        for v_at in 0 .. 3 loop
+            continue when v_at = 2;   -- first, after the first, and last
+            select jsonb_agg(e.v order by e.n) into v_list
+            from (select g.v, g.n * 10 as n from jsonb_array_elements(v_good) with ordinality as g(v, n)
+                  union all
+                  select r.climb, v_at * 10 + 5) e;
+            v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_list);
+            assert v_got like r.state || '%: %',
+                format('FAIL: (S6) a save with %s (placed after %s good climbs) did not raise as it should: %s', r.what, v_at, v_got);
+            assert public._t_all() = v_before,
+                format('FAIL: (S6) a save with %s wrote something', r.what);
+            v_cases := v_cases + 1;
+        end loop;
+    end loop;
+    assert v_cases = 32 * 3, 'FAIL: (S6) not every case was tried: ' || v_cases;
+    assert (select j.status = 'running' and j.stage = 'saving' and j.counts is null and j.finished_at is null
+            from public.logbook_import_jobs j where j.id = v_job),
+        'FAIL: (S6) the request is no longer running as it was';
+
+    -- The three good climbs alone go through, on the same request.
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_good);
+    assert v_got like 'answered: %' and v_got like '%"result": "ok"%',
+        'FAIL: (S6) after the refused saves the good climbs did not go through: ' || v_got;
+    perform public._t_topics();
+    raise notice 'PASS: (S6) a save with one climb that is not well formed (% kinds of it, at three places in the list) raises, writes not one of the good climbs beside it and leaves the request running', v_cases / 3;
+end $$;
+
+-- (S7) A climb on a problem the catalog does not have waits: it is counted as waiting and is
+-- not in the logbook. Three ways a problem is not there: the import service gave no catalog
+-- id; it gave one the catalog does not know; it gave one of a problem the catalog has marked
+-- deleted. The waiting row keeps what a later release needs to find the problem and to apply
+-- the same rules: the catalog id when one was given, the board, the angle, the fingerprint, the
+-- name and the foot rule of the problem, the start of the person's day, and the climb itself.
+-- A second save of the same climbs leaves every waiting row exactly as it was (no second row,
+-- nothing written again) and counts them as waiting once more. The owner's list shows them.
+do $$
+declare
+    v_p       uuid := public._t_person();
+    v_prob    text := public._t_problem();
+    v_retired text := public._t_problem();
+    v_job     uuid := public._t_running(v_p);
+    v_key     constant text := repeat('a1', 32);
+    v_rows    jsonb;
+    v_got     jsonb;
+    v_before  jsonb;
+    w         public.logbook_import_waiting;
+begin
+    update public.catalog_problems set deleted = true where source_catalog_id = v_retired;
+    v_rows := jsonb_build_array(
+        public._t_entry(201, 'send', null, '2026-10-10 15:00:00+00', 3,
+            jsonb_build_object('layout_id', 5, 'angle', 25, 'hold_key', v_key, 'name', 'Not in the catalog yet',
+                               'voted_grade', '7A+', 'stars', 4, 'comment', 'hard',
+                               'day_start', '2026-10-09 22:00:00+00', 'foot_rule', 'Feet follow hands')),
+        public._t_entry(202, 'tries', 'no-such-problem', '2026-10-11 16:20:00+00', 2,
+            '{"comment": null, "voted_grade": null, "name": null}'),
+        public._t_entry(203, 'send', v_retired, '2026-10-12 12:00:00+00'),
+        public._t_entry(204, 'send', v_prob, '2026-10-12 13:00:00+00'));
+
+    v_got := public._t_save(v_job, v_rows);
+    assert v_got = '{"result": "ok", "added": 1, "already_there": 0, "waiting": 3, "left_out": 0}'::jsonb,
+        'FAIL: (S7) one send in the catalog and three climbs that are not did not answer 1 added and 3 waiting: ' || v_got::text;
+    assert (select count(*) from public.logbook_import_waiting x where x.user_id = v_p) = 3,
+        'FAIL: (S7) the three climbs on problems the catalog lacks are not waiting';
+    assert (select count(*) from public.ascents a where a.user_id = v_p) = 1
+       and (select a.source_catalog_id = v_prob from public.ascents a where a.user_id = v_p),
+        'FAIL: (S7) a climb that waits is in the logbook as well, or the send in the catalog is not';
+
+    select x.* into w from public.logbook_import_waiting x where x.user_id = v_p and x.hold_key = v_key;
+    assert w.source_catalog_id is null and w.layout_id = 5 and w.angle = 25
+       and w.problem_name = 'Not in the catalog yet' and w.foot_rule = 'Feet follow hands'
+       and w.day_start = '2026-10-09 22:00:00+00'::timestamptz and w.created_at = now(),
+        'FAIL: (S7) a waiting climb does not keep the board, angle, fingerprint, name, foot rule and day start it came with: ' || to_jsonb(w)::text;
+    assert (w.climb - 'date') = '{"kind": "send", "tries": 3, "stars": 4, "voted_grade": "7A+", "comment": "hard"}'::jsonb
+       and (w.climb ->> 'date')::timestamptz = '2026-10-10 15:00:00+00'::timestamptz,
+        'FAIL: (S7) a waiting climb does not keep the climb itself (kind, date, tries, stars, grade vote, comment): ' || w.climb::text;
+
+    select x.* into w from public.logbook_import_waiting x where x.user_id = v_p and x.source_catalog_id = 'no-such-problem';
+    assert w.id is not null and w.layout_id = 7 and w.angle = 40 and w.hold_key = repeat('0', 64)
+       and w.problem_name = '' and w.foot_rule is null and w.day_start is null,
+        'FAIL: (S7) a climb whose catalog id the catalog does not know does not wait under that id, with an empty name where none was given: ' || to_jsonb(w)::text;
+    assert (w.climb - 'date') = '{"kind": "tries", "tries": 2, "stars": 0, "voted_grade": "", "comment": ""}'::jsonb
+       and (w.climb ->> 'date')::timestamptz = '2026-10-11 16:20:00+00'::timestamptz,
+        'FAIL: (S7) a waiting tries entry does not keep the climb itself, with empty text where none was given: ' || w.climb::text;
+
+    assert (select count(*) from public.logbook_import_waiting x where x.user_id = v_p and x.source_catalog_id = v_retired) = 1,
+        'FAIL: (S7) a climb on a problem the catalog has marked deleted does not wait under its catalog id';
+
+    assert (select m.people = 1 and m.climbs = 1 and m.problem_name = 'Not in the catalog yet'
+            from public.logbook_import_most_waited m
+            where m.layout_id = 5 and m.angle = 25 and m.hold_key = v_key),
+        'FAIL: (S7) the owner''s list does not show the waiting climb';
+
+    -- The same climbs again.
+    v_before := public._t_all() -> 'waiting';
+    v_job := public._t_running(v_p);
+    v_got := public._t_save(v_job, v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 1, "waiting": 3, "left_out": 0}'::jsonb,
+        'FAIL: (S7) a second save of the same climbs did not answer 0 added, 1 already there and 3 waiting: ' || v_got::text;
+    assert public._t_all() -> 'waiting' = v_before,
+        'FAIL: (S7) a second save of the same climbs added a waiting row or wrote one again';
+    perform public._t_topics();
+    raise notice 'PASS: (S7) a climb on a problem the catalog lacks (no id, an unknown id, a problem marked deleted) waits with its catalog id when given, its board, angle, fingerprint, name, foot rule and day start and the climb itself; it is counted as waiting, on a second save too, and never written twice';
+end $$;
+
+-- (S7b) A climb may wait with a catalog id and no fingerprint. The import service can know
+-- which problem a climb is on, by the catalog's id for it, before the catalog has that problem
+-- and without knowing its holds. Such a climb waits under its catalog id with NO fingerprint:
+-- the column is empty (null), and an empty text that came in the fingerprint's place is stored
+-- as nothing too. It is counted as waiting, and the save does not raise. Tried with the
+-- fingerprint null, left out, and an empty text, and with a problem the catalog has marked
+-- deleted.
+-- What a waiting climb may not lack is both: with neither a catalog id nor a fingerprint
+-- nothing could ever find its problem. The save refuses that as a climb that is not well
+-- formed (S6), and the table refuses such a row whoever writes it (0024's check, asserted in
+-- 0024's own case and once more here).
+-- An empty catalog id counts as none: with a fingerprint, the climb waits under that alone.
+do $$
+declare
+    v_p       uuid := public._t_person();
+    v_retired text := public._t_problem();
+    v_rows    jsonb;
+    v_got     jsonb;
+    v_before  jsonb;
+    w         public.logbook_import_waiting;
+    v_entry   bigint;
+begin
+    update public.catalog_problems set deleted = true where source_catalog_id = v_retired;
+    v_rows := jsonb_build_array(
+        public._t_entry(301, 'send', 'not-here-yet-301', '2026-10-10 15:00:00+00', 2,
+            '{"hold_key": null, "layout_id": 5, "angle": 25, "name": "Known by its id", "foot_rule": "Feet follow hands",
+              "day_start": "2026-10-09T22:00:00+00:00", "stars": 4, "comment": "waits by its id", "voted_grade": "7A"}'),
+        public._t_entry(302, 'tries', 'not-here-yet-302', '2026-10-10 16:00:00+00', 3) - 'hold_key',
+        public._t_entry(303, 'send', 'not-here-yet-303', '2026-10-10 17:00:00+00', 1, '{"hold_key": ""}'),
+        public._t_entry(304, 'send', v_retired, '2026-10-10 18:00:00+00', 1, '{"hold_key": null}'),
+        public._t_entry(305, 'send', '', '2026-10-10 19:00:00+00'));
+
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 0, "waiting": 5, "left_out": 0}'::jsonb,
+        'FAIL: (S7b) four climbs with a catalog id the catalog lacks and no fingerprint, and one with a fingerprint alone, did not answer 5 waiting: ' || v_got::text;
+    assert (select count(*) from public.logbook_import_waiting x where x.user_id = v_p) = 5
+       and not exists (select 1 from public.ascents a where a.user_id = v_p),
+        'FAIL: (S7b) the five climbs are not waiting, or one of them is in the logbook';
+
+    for v_entry in 301 .. 304 loop
+        select x.* into w from public.logbook_import_waiting x where x.id = public._t_entry_id(v_p, v_entry);
+        assert w.user_id = v_p
+           and w.source_catalog_id = case v_entry when 304 then v_retired else 'not-here-yet-' || v_entry end,
+            format('FAIL: (S7b) climb %s does not wait under its own id and the catalog id it came with: %s', v_entry, to_jsonb(w));
+        assert w.hold_key is null,
+            format('FAIL: (S7b) climb %s, which came with no fingerprint, does not wait with an empty (null) fingerprint: %L', v_entry, w.hold_key);
+    end loop;
+    select x.* into w from public.logbook_import_waiting x where x.id = public._t_entry_id(v_p, 301);
+    assert w.layout_id = 5 and w.angle = 25 and w.problem_name = 'Known by its id' and w.foot_rule = 'Feet follow hands'
+       and w.day_start = '2026-10-09 22:00:00+00'::timestamptz
+       and (w.climb - 'date') = '{"kind": "send", "tries": 2, "stars": 4, "voted_grade": "7A", "comment": "waits by its id"}'::jsonb
+       and (w.climb ->> 'date')::timestamptz = '2026-10-10 15:00:00+00'::timestamptz,
+        'FAIL: (S7b) a climb that waits by its catalog id alone does not keep its board, angle, name, foot rule, day start and the climb itself: ' || to_jsonb(w)::text;
+    select x.* into w from public.logbook_import_waiting x where x.id = public._t_entry_id(v_p, 305);
+    assert w.user_id = v_p and w.source_catalog_id is null and w.hold_key = repeat('0', 64),
+        'FAIL: (S7b) a climb that came with an empty catalog id and a fingerprint does not wait under the fingerprint alone: ' || to_jsonb(w)::text;
+
+    -- The same climbs again: they wait as they did, and are counted as waiting once more.
+    v_before := public._t_all() -> 'waiting';
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 0, "waiting": 5, "left_out": 0}'::jsonb
+       and public._t_all() -> 'waiting' = v_before,
+        'FAIL: (S7b) a second save of the same climbs did not leave the five waiting rows as they were: ' || v_got::text;
+
+    -- The table itself: a waiting row with neither is refused, whoever writes it.
+    begin
+        insert into public.logbook_import_waiting (id, user_id, layout_id, angle, climb)
+        values (gen_random_uuid(), v_p, 7, 40, '{}');
+        raise exception 'FAIL: (S7b) the waiting table took a row with neither a catalog id nor a fingerprint';
+    exception when check_violation then null;
+    end;
+    -- And the owner's list can still be read with such rows in the table.
+    assert (select count(*) from public.logbook_import_most_waited) > 0,
+        'FAIL: (S7b) the owner''s list cannot be read';
+    perform public._t_topics();
+    raise notice 'PASS: (S7b) a climb with a catalog id the catalog lacks and no fingerprint (null, left out or an empty text; also on a problem marked deleted) waits under its catalog id with an empty fingerprint, is counted as waiting and never raises; an empty catalog id counts as none; a row with neither is refused by the table';
+end $$;
+
+-- (S8) Sends the person already logged by hand. An imported send is skipped, and counted as
+-- already there, when the person has a send of that problem that they logged by hand
+--   • inside the person's own day: the 24 hours from the climb's day_start (the first moment
+--     counts, the last does not), or
+--   • within 12 hours of the climb's own time, before or after (exactly 12 hours counts).
+-- The person's day is not the UTC day. Here it starts at 22:00 UTC, as for someone two hours
+-- ahead: a send they typed in at 46 minutes past their midnight is stored on the UTC day
+-- before the imported send's, and blocks it all the same. A climb that came with no day_start
+-- has the UTC day of its own time for its day.
+-- Sends pair off one for one: of two imported sends on a day with one hand-logged send, the
+-- earlier is skipped and the later comes in.
+-- What does not block: a hand-logged send the person deleted; a hand-logged send of another
+-- problem; a hand-logged tries row of that problem (the send comes in beside it); a send of
+-- that day that an earlier import brought in; another person's send.
+-- Every climb the person logged by hand is afterwards exactly as it was.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_other  uuid := public._t_person();
+    v_job    uuid;
+    d0       constant timestamptz := '2026-10-09 22:00:00+00';   -- the person's day: from here, 24 hours
+    d1       constant timestamptz := '2026-10-10 22:00:00+00';   -- and the day after it
+    v_rows   jsonb := '[]'::jsonb;
+    v_hand   jsonb;
+    v_hand_o jsonb;
+    v_got    jsonb;
+    v_id     uuid;
+    v_added  int := 0;
+    v_there  int := 0;
+    c        record;
+begin
+    create temp table _t_s8 (
+        entry bigint primary key, what text, problem text, at timestamptz, day_start timestamptz, comes_in boolean
+    ) on commit drop;
+    insert into _t_s8 (entry, what, at, day_start, comes_in) values
+        ( 1, 'a send by hand the same day, six hours before',                     '2026-10-10 15:00:00+00', d0,   false),
+        ( 2, 'a send by hand at 46 minutes past the person''s midnight',          '2026-10-10 16:00:00+00', d0,   false),
+        ( 3, 'a send by hand one second before the person''s day began',          '2026-10-10 16:00:00+00', d0,   true),
+        ( 4, 'a send by hand at the moment the person''s day ended',              '2026-10-10 03:00:00+00', d0,   true),
+        ( 5, 'a send by hand at the first moment of the person''s day',           '2026-10-10 16:00:00+00', d0,   false),
+        ( 6, 'a send by hand eight hours before, on the day before',              '2026-10-10 23:00:00+00', d1,   false),
+        ( 7, 'a send by hand twelve hours and a second before, the day before',   '2026-10-10 23:00:00+00', d1,   true),
+        ( 8, 'a send by hand exactly twelve hours before, the day before',        '2026-10-10 23:00:00+00', d1,   false),
+        ( 9, 'a send by hand eleven hours after, on the day after',               '2026-10-11 21:00:00+00', d1,   false),
+        (10, 'a send by hand twelve hours and a second after, the day after',     '2026-10-11 21:00:00+00', d1,   true),
+        (11, 'one send by hand that day (the earlier of two imported sends)',     '2026-10-10 10:00:00+00', d0,   false),
+        (12, 'one send by hand that day (the later of two imported sends)',       '2026-10-10 14:00:00+00', d0,   true),
+        (13, 'two sends by hand that day (the first of three imported sends)',    '2026-10-10 09:00:00+00', d0,   false),
+        (14, 'two sends by hand that day (the second of three imported sends)',   '2026-10-10 11:00:00+00', d0,   false),
+        (15, 'two sends by hand that day (the third of three imported sends)',    '2026-10-10 13:00:00+00', d0,   true),
+        (16, 'a send by hand that day which the person deleted',                  '2026-10-10 15:00:00+00', d0,   true),
+        (17, 'a send by hand that day of another problem, and tries on this one', '2026-10-10 15:00:00+00', d0,   true),
+        (18, 'a send of that day which an earlier import brought in',             '2026-10-10 15:00:00+00', d0,   true),
+        (19, 'another person''s send by hand that day',                           '2026-10-10 15:00:00+00', d0,   true),
+        (20, 'no day_start, and a send by hand the same UTC day, 23 hours before', '2026-10-10 23:50:00+00', null, false),
+        (21, 'no day_start, and a send by hand on the UTC day before, 36 hours before', '2026-10-10 23:55:00+00', null, true);
+    -- One problem for each case; the two sends of 11 and 12 share one, and so do 13, 14 and 15.
+    update _t_s8 s set problem = p.problem
+    from (select g.grp, public._t_problem() as problem
+          from (select distinct case when entry in (11, 12) then 11 when entry in (13, 14, 15) then 13 else entry end as grp
+                from _t_s8) g) p
+    where p.grp = case when s.entry in (11, 12) then 11 when s.entry in (13, 14, 15) then 13 else s.entry end;
+
+    -- What the person logged by hand.
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 1),  '2026-10-10 09:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 2),  '2026-10-09 22:46:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 3),  '2026-10-09 21:59:59+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 4),  '2026-10-10 22:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 5),  '2026-10-09 22:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 6),  '2026-10-10 15:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 7),  '2026-10-10 10:59:59+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 8),  '2026-10-10 11:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 9),  '2026-10-12 08:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 10), '2026-10-12 09:00:01+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 11), '2026-10-10 12:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 13), '2026-10-10 10:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 13), '2026-10-10 20:00:00+00');
+    v_id := public._t_hand(v_p, (select problem from _t_s8 where entry = 16), '2026-10-10 09:00:00+00');
+    perform public._t_as(v_p, format('update public.ascents set deleted = true where id = %L', v_id));
+    perform public._t_hand(v_p, public._t_problem(), '2026-10-10 09:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 17), '2026-10-10 09:30:00+00', false, 4);
+    perform public._t_hand(v_other, (select problem from _t_s8 where entry = 19), '2026-10-10 09:00:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 20), '2026-10-10 00:10:00+00');
+    perform public._t_hand(v_p, (select problem from _t_s8 where entry = 21), '2026-10-09 11:50:00+00');
+    -- And what an earlier import brought in: a send of case 18's problem, that morning.
+    v_job := public._t_running(v_p);
+    v_got := public._t_save(v_job, jsonb_build_array(
+        public._t_entry(900, 'send', (select problem from _t_s8 where entry = 18), '2026-10-10 09:00:00+00', 1,
+                        jsonb_build_object('day_start', d0))));
+    assert v_got ->> 'added' = '1', 'FAIL: (S8) the earlier import did not bring its send in: ' || v_got::text;
+
+    select jsonb_agg(public._t_entry(s.entry, 'send', s.problem, s.at, 1, jsonb_build_object('day_start', s.day_start))
+                     order by s.entry desc)
+    into v_rows from _t_s8 s;
+    v_hand   := public._t_by_hand(v_p);
+    v_hand_o := public._t_by_hand(v_other);
+    assert (select count(*) from jsonb_object_keys(v_hand)) = 18,
+        'FAIL: (S8) the person does not have the 18 climbs by hand this block is built on';
+
+    v_job := public._t_running(v_p);
+    v_got := public._t_save(v_job, v_rows);
+
+    for c in select * from _t_s8 order by entry loop
+        assert c.comes_in = exists (select 1 from public.ascents a
+                                    where a.user_id = v_p and a.source_catalog_id = c.problem and a.date = c.at
+                                      and a.imported and a.sent and not a.deleted),
+            format('FAIL: (S8) an imported send, with %s: %s', c.what,
+                   case when c.comes_in then 'it did not come in' else 'it came in beside the one logged by hand' end);
+        if c.comes_in then v_added := v_added + 1; else v_there := v_there + 1; end if;
+    end loop;
+    assert v_added = 11 and v_there = 10, 'FAIL: (S8) the cases are not the 11 and 10 meant';
+    assert v_got = '{"result": "ok", "added": 11, "already_there": 10, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S8) the counts are not 11 added and 10 already there: ' || v_got::text;
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = 12,
+        'FAIL: (S8) the person does not have exactly the 11 sends of this import and the one of the earlier import';
+    assert public._t_by_hand(v_p) = v_hand and public._t_by_hand(v_other) = v_hand_o,
+        'FAIL: (S8) a climb logged by hand was written by the save';
+    perform public._t_topics();
+    raise notice 'PASS: (S8) an imported send is skipped as already there when the person logged a send of that problem by hand inside their own day (also when it is stored on the UTC day before) or within 12 hours; sends pair off one for one; a deleted send, another problem, a tries row, an earlier import''s send and another person''s send do not block; no climb logged by hand is written';
+end $$;
+
+-- (S8b) One send by hand never stands for two imported sends. The person's own day and the 12
+-- hours are two ways for an imported send to meet a send by hand, and one send by hand can
+-- meet two imported sends at once: typed in late in the evening, it is inside that day, and
+-- within 12 hours of a send of the next morning. Sends pair off one for one all the same. An
+-- imported send is passed over only when there is a send by hand of its own for it, and a
+-- send by hand is used once.
+-- The order is fixed. First by day: within a problem and a day of the person's, the imported
+-- sends in order of time pair with the sends by hand that fall in that day. Then every send by
+-- hand that is still free takes the nearest imported send that is still free and within 12
+-- hours of it; of two equally near, the earlier.
+--   A  by hand late in the evening; an imported send that day and one the next morning: the
+--      day's send is passed over, the morning's comes in.
+--   B  the mirror: by hand early in the morning; an imported send that day and one the evening
+--      before: the day's send is passed over, the evening's comes in.
+--   C  two sends by hand, an evening and the next morning, and an imported send on each of the
+--      two days: both are passed over, each for a send by hand of its own.
+--   D  by hand late in the evening; two imported sends that day and one the next morning: the
+--      first of the day is passed over, the two others come in.
+--   E  by hand in no day of an imported send, three hours after one imported send and three
+--      hours before another: the earlier is passed over, the later comes in.
+--   F  two sends by hand in no day of an imported send, both nearest to the same imported
+--      send: that one is passed over, once.
+--   G  two sends by hand late in the evening; an imported send that day and one the next
+--      morning: both are passed over. The second send by hand is not spent on the day's send,
+--      which has its own, though that one is the nearer.
+--   H  by hand in no day of an imported send, an hour and a half after one imported send and
+--      three hours before another: the nearer is passed over, the other comes in.
+-- (The days of A to D and G start at 22:00 UTC, as for someone two hours ahead. In E, F and H
+-- the days the imported sends came with leave the hours between 22:00 and 01:00 UTC to
+-- neither.)
+do $$
+declare
+    v_p     uuid := public._t_person();
+    d1      constant timestamptz := '2026-10-09 22:00:00+00';   -- the person's first day: from here, 24 hours
+    d2      constant timestamptz := '2026-10-10 22:00:00+00';   -- and their second
+    d3      constant timestamptz := '2026-10-11 01:00:00+00';   -- a day that starts three hours late (E and F)
+    v_rows  jsonb;
+    v_hand  jsonb;
+    v_got   jsonb;
+    v_added int := 0;
+    v_there int := 0;
+    c       record;
+begin
+    create temp table _t_s8b (
+        entry bigint primary key, scenario text, what text, problem text, at timestamptz, day_start timestamptz,
+        comes_in boolean
+    ) on commit drop;
+    insert into _t_s8b (entry, scenario, what, at, day_start, comes_in) values
+        ( 1, 'A', 'the send of the day the send by hand was typed in, late in the evening', '2026-10-10 17:00:00+00', d1, false),
+        ( 2, 'A', 'the send of the next morning, 8 hours 30 after the send by hand',        '2026-10-11 05:00:00+00', d2, true),
+        ( 3, 'B', 'the send of the evening before, 9 hours before the send by hand',        '2026-10-10 19:00:00+00', d1, true),
+        ( 4, 'B', 'the send of the day the send by hand was typed in, early in the morning', '2026-10-11 15:00:00+00', d2, false),
+        ( 5, 'C', 'the first day''s send, with a send by hand on each of two days',         '2026-10-10 17:00:00+00', d1, false),
+        ( 6, 'C', 'the second day''s send, with a send by hand on each of two days',        '2026-10-11 05:00:00+00', d2, false),
+        ( 7, 'D', 'the first of two sends of the day of the one send by hand',              '2026-10-10 16:00:00+00', d1, false),
+        ( 8, 'D', 'the second of two sends of the day of the one send by hand',             '2026-10-10 18:00:00+00', d1, true),
+        ( 9, 'D', 'the send of the morning after the day of the one send by hand',          '2026-10-11 05:00:00+00', d2, true),
+        (10, 'E', 'the send three hours before a send by hand that is in no imported day',  '2026-10-10 20:00:00+00', d1, false),
+        (11, 'E', 'the send three hours after that send by hand',                           '2026-10-11 02:00:00+00', d3, true),
+        (12, 'F', 'the one send that two sends by hand are both nearest to',                '2026-10-10 20:00:00+00', d1, false),
+        (13, 'G', 'the send of the day two sends by hand were typed in, late in the evening', '2026-10-10 17:00:00+00', d1, false),
+        (14, 'G', 'the send of the next morning, with a second send by hand still free',    '2026-10-11 05:00:00+00', d2, false),
+        (15, 'H', 'the send an hour and a half before a send by hand that is in no imported day', '2026-10-10 21:30:00+00', d1, false),
+        (16, 'H', 'the send three hours after that send by hand',                           '2026-10-11 02:00:00+00', d3, true);
+    update _t_s8b s set problem = p.problem
+    from (select g.scenario, public._t_problem() as problem from (select distinct scenario from _t_s8b) g) p
+    where p.scenario = s.scenario;
+
+    -- By hand.
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 1),  '2026-10-10 20:30:00+00');   -- A
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 3),  '2026-10-11 04:00:00+00');   -- B
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 5),  '2026-10-10 20:30:00+00');   -- C
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 5),  '2026-10-11 04:00:00+00');   -- C
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 7),  '2026-10-10 20:30:00+00');   -- D
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 10), '2026-10-10 23:00:00+00');   -- E
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 12), '2026-10-10 23:00:00+00');   -- F
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 12), '2026-10-10 23:30:00+00');   -- F
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 13), '2026-10-10 20:30:00+00');   -- G
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 13), '2026-10-10 21:00:00+00');   -- G
+    perform public._t_hand(v_p, (select problem from _t_s8b where entry = 15), '2026-10-10 23:00:00+00');   -- H
+
+    select jsonb_agg(public._t_entry(s.entry, 'send', s.problem, s.at, 1, jsonb_build_object('day_start', s.day_start))
+                     order by s.entry desc)
+    into v_rows from _t_s8b s;
+    v_hand := public._t_by_hand(v_p);
+    assert (select count(*) from jsonb_object_keys(v_hand)) = 11,
+        'FAIL: (S8b) the person does not have the 11 sends by hand this block is built on';
+
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+
+    for c in select * from _t_s8b order by entry loop
+        assert c.comes_in = exists (select 1 from public.ascents a
+                                    where a.user_id = v_p and a.source_catalog_id = c.problem and a.date = c.at
+                                      and a.imported and a.sent and not a.deleted),
+            format('FAIL: (S8b) %s: %s: %s', c.scenario, c.what,
+                   case when c.comes_in then 'it did not come in: one send by hand stood for two imported sends'
+                        else 'it came in beside the send by hand that is its own' end);
+        if c.comes_in then v_added := v_added + 1; else v_there := v_there + 1; end if;
+    end loop;
+    assert v_added = 6 and v_there = 10, 'FAIL: (S8b) the cases are not the 6 and 10 meant';
+    assert v_got = '{"result": "ok", "added": 6, "already_there": 10, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S8b) the counts are not 6 added and 10 already there: ' || v_got::text;
+    -- Never more imported sends passed over than there are sends by hand, problem by problem.
+    assert not exists (
+        select 1
+        from (select s.problem, count(*) filter (where not s.comes_in) as passed_over from _t_s8b s group by s.problem) i
+        join (select a.source_catalog_id, count(*) as by_hand from public.ascents a
+              where a.user_id = v_p and a.sent and not a.imported group by a.source_catalog_id) h
+          on h.source_catalog_id = i.problem
+        where i.passed_over > h.by_hand),
+        'FAIL: (S8b) this block expects more imported sends passed over than there are sends by hand';
+    assert public._t_by_hand(v_p) = v_hand, 'FAIL: (S8b) a send logged by hand was written by the save';
+
+    -- The same climbs again: the same sends are passed over, and nothing is written.
+    v_hand := public._t_all() -> 'ascents';
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 16, "waiting": 0, "left_out": 0}'::jsonb
+       and public._t_all() -> 'ascents' = v_hand,
+        'FAIL: (S8b) a second save of the same climbs paired them otherwise: ' || v_got::text;
+    perform public._t_topics();
+    raise notice 'PASS: (S8b) one send by hand never stands for two imported sends: typed in late in the evening it takes the imported send of its own day and leaves the next morning''s to come in (and the mirror); two sends by hand take one each; a second send by hand of the evening takes the next morning''s; where no day decides, the nearest within 12 hours is taken, the earlier of two equally near; and two sends by hand nearest to one imported send pass it over once';
+end $$;
+
+-- (S9) Importing again. An imported send has an id worked out from its entry, so a later save
+-- knows it. Four statements, each a transaction of its own, so that a row written again would
+-- show in its updated_at as well as in the place it is stored at:
+--   1. a save brings four sends in;
+--   2. a second save of the same climbs adds nothing and writes no row again;
+--   3. the person deletes one of the sends and edits another, and a third is taken out the way
+--      removing imported climbs takes one out: deleted, with its mark cleared and its comment
+--      blanked (the removal itself is not in this file yet; the row is set by hand here);
+--   4. a third save of the same climbs. The send the person deleted stays deleted. The one they
+--      edited keeps their edit. The one whose mark was cleared comes back under its id, live
+--      and marked, as the import carries it. The fourth is not written.
+create table public._t_s9 as
+    select p.id as person, null::jsonb as climbs, null::jsonb as before
+    from (select public._t_person() as id) p;
+do $$
+declare
+    v_p   uuid := (select person from public._t_s9);
+    v_got jsonb;
+begin
+    update public._t_s9 set climbs = jsonb_build_array(
+        public._t_entry(1, 'send', public._t_problem(), '2026-10-10 15:00:00+00', 2, '{"stars": 3, "comment": "first"}'),
+        public._t_entry(2, 'send', public._t_problem(), '2026-10-11 15:00:00+00', 3, '{"stars": 3, "comment": "second"}'),
+        public._t_entry(3, 'send', public._t_problem(), '2026-10-12 15:00:00+00', 4, '{"stars": 3, "comment": "third"}'),
+        public._t_entry(4, 'send', public._t_problem(), '2026-10-13 15:00:00+00', 5, '{"stars": 3, "comment": "fourth"}'));
+    v_got := public._t_save(public._t_running(v_p), (select climbs from public._t_s9));
+    assert v_got = '{"result": "ok", "added": 4, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S9) the first save did not add its four sends: ' || v_got::text;
+end $$;
+do $$
+declare
+    v_p      uuid := (select person from public._t_s9);
+    v_before jsonb := public._t_all();
+    v_got    jsonb;
+begin
+    assert (select max(a.updated_at) < now() from public.ascents a where a.user_id = v_p),
+        'FAIL: (S9) the first save was not made in an earlier transaction';
+    v_got := public._t_save(public._t_running(v_p), (select climbs from public._t_s9));
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 4, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S9) a second save of the same climbs did not answer 0 added and 4 already there: ' || v_got::text;
+    assert public._t_all() -> 'ascents' = v_before -> 'ascents',
+        'FAIL: (S9) a second save of the same climbs wrote a climb again';
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.updated_at >= now()) = 0,
+        'FAIL: (S9) a second save of the same climbs moved a row''s updated_at';
+    assert (select count(*) from public.ascents a where a.user_id = v_p) = 4,
+        'FAIL: (S9) a second save of the same climbs left the person with other than four climbs';
+end $$;
+do $$
+declare
+    v_p uuid := (select person from public._t_s9);
+begin
+    assert public._t_as(v_p, 'update public.ascents set deleted = true where tries = 3') = 1
+       and public._t_as(v_p, $q$update public.ascents set stars = 1, comment = 'my own note' where tries = 4$q$) = 1,
+        'FAIL: (S9) the person could not delete one imported send and edit another';
+    update public.ascents set deleted = true, imported = false, comment = '' where user_id = v_p and tries = 5;
+    update public._t_s9 set before = public._t_all();
+end $$;
+do $$
+declare
+    v_p      uuid := (select person from public._t_s9);
+    v_before jsonb := (select before from public._t_s9);
+    v_got    jsonb;
+    v_kept   int;
+begin
+    v_got := public._t_save(public._t_running(v_p), (select climbs from public._t_s9));
+    assert v_got = '{"result": "ok", "added": 1, "already_there": 3, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S9) the third save did not answer 1 added (the send whose mark was cleared) and 3 already there: ' || v_got::text;
+
+    assert (select a.deleted and a.imported and a.comment = 'second' from public.ascents a where a.user_id = v_p and a.tries = 3),
+        'FAIL: (S9) an imported send the person deleted by hand did not stay deleted';
+    assert (select not a.deleted and a.imported and a.stars = 1 and a.comment = 'my own note'
+            from public.ascents a where a.user_id = v_p and a.tries = 4),
+        'FAIL: (S9) an imported send the person edited lost the edit, or its mark';
+    assert (select not a.deleted and a.imported and a.sent and a.stars = 3 and a.comment = 'fourth'
+                   and a.updated_at = now()
+            from public.ascents a where a.user_id = v_p and a.tries = 5),
+        'FAIL: (S9) a send that was taken out with its mark cleared did not come back live, marked and as the import carries it';
+    -- The three other rows were not written: same place, same transaction, same values.
+    select count(*) into v_kept
+    from jsonb_array_elements(v_before -> 'ascents') b
+    join jsonb_array_elements(public._t_all() -> 'ascents') n on n = b
+    where b ->> 'user_id' = v_p::text;
+    assert v_kept = 3,
+        'FAIL: (S9) the third save wrote one of the three sends it had nothing to do with (' || v_kept || ' of 3 untouched)';
+    assert (select count(*) from public.ascents a where a.user_id = v_p) = 4,
+        'FAIL: (S9) the third save left the person with other than four rows: the send did not come back under its own id';
+    perform public._t_topics();
+    raise notice 'PASS: (S9) a second save of the same climbs adds nothing and writes no row again (no updated_at moves); a send the person deleted stays deleted, one they edited keeps the edit, and one that was taken out with its mark cleared comes back under its id';
+end $$;
+drop table public._t_s9;
+
+-- (S10) A tries entry on a catalog problem comes in as a marked row that is not a send: the
+-- catalog's name, grade and board, the catalog's grade for its vote (a tries row has no vote of
+-- its own), and its own date, tries, stars and comment.
+-- Its id is RANDOM. It is not worked out from the problem and the day, which would be the same
+-- for everyone, nor from the person and the entry. So two people who each have a tries entry
+-- on the same problem and the same UTC day, here even under the same entry number, both get a
+-- row of their own. And when the same entry is saved once more after the row was taken out
+-- with its mark cleared (what removing imported climbs leaves; set by hand here), it comes in
+-- as a new row under a new id, and the old row is left as it is.
+do $$
+declare
+    v_a      uuid := public._t_person();
+    v_b      uuid := public._t_person();
+    v_prob   text := public._t_problem('7A', 5);
+    v_rows   jsonb := jsonb_build_array(public._t_entry(7, 'tries', v_prob, '2026-10-10 15:00:00+00', 3,
+                                                        '{"stars": 2, "comment": "close", "voted_grade": "6A"}'));
+    v_got    jsonb;
+    v_row    public.ascents;
+    v_id_a   uuid;
+    v_id_b   uuid;
+    v_old    jsonb;
+    v_who    uuid;
+begin
+    foreach v_who in array array[v_a, v_b] loop
+        v_got := public._t_save(public._t_running(v_who), v_rows);
+        assert v_got = '{"result": "ok", "added": 1, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+            'FAIL: (S10) a tries entry on a catalog problem was not added: ' || v_got::text;
+        assert (select count(*) from public.ascents a where a.user_id = v_who) = 1,
+            'FAIL: (S10) the person does not have exactly one row after a save of one tries entry';
+        select a.* into v_row from public.ascents a where a.user_id = v_who;
+        assert not v_row.sent and v_row.imported and not v_row.deleted and v_row.source_catalog_id = v_prob
+           and v_row.problem_name = (select c.name from public.catalog_problems c where c.source_catalog_id = v_prob)
+           and v_row.problem_grade = '7A' and v_row.voted_grade = '7A' and v_row.board_layout_id = 5
+           and v_row.date = '2026-10-10 15:00:00+00'::timestamptz and v_row.tries = 3 and v_row.stars = 2
+           and v_row.comment = 'close' and v_row.user_problem_id is null and v_row.updated_at = now(),
+            'FAIL: (S10) an imported tries row is not a marked, live row that is not a send, with the catalog''s name, grade and board and its own date, tries, stars and comment: '
+            || to_jsonb(v_row)::text;
+        assert v_row.id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+            'FAIL: (S10) the id of an imported tries row is not a random (version 4) uuid: ' || v_row.id::text;
+        assert v_row.id <> public._t_entry_id(v_who, 7)
+           and v_row.id <> extensions.uuid_generate_v5('ffece1de-94a8-413c-b2db-baa750045ac6'::uuid, v_who::text || '|7'),
+            'FAIL: (S10) the id of an imported tries row is worked out from the person and the entry';
+    end loop;
+    select a.id into v_id_a from public.ascents a where a.user_id = v_a;
+    select a.id into v_id_b from public.ascents a where a.user_id = v_b;
+    assert v_id_a <> v_id_b,
+        'FAIL: (S10) two people with the same tries entry on the same problem and day did not each get a row of their own';
+
+    -- Taken out with its mark cleared, then saved once more.
+    update public.ascents set deleted = true, imported = false, comment = '' where id = v_id_a;
+    select to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text) into v_old from public.ascents a where a.id = v_id_a;
+    v_got := public._t_save(public._t_running(v_a), v_rows);
+    assert v_got = '{"result": "ok", "added": 1, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S10) after its row was taken out with the mark cleared, the tries entry was not added again: ' || v_got::text;
+    assert (select count(*) from public.ascents a where a.user_id = v_a) = 2
+       and (select to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text) from public.ascents a where a.id = v_id_a) = v_old,
+        'FAIL: (S10) the tries entry did not come in as a new row beside the old one, or the old row was written';
+    assert (select not a.sent and a.imported and not a.deleted and a.tries = 3 and a.comment = 'close'
+                   and a.id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+            from public.ascents a where a.user_id = v_a and a.id <> v_id_a),
+        'FAIL: (S10) the tries entry saved once more is not a new marked, live row under a new random id';
+    perform public._t_topics();
+    raise notice 'PASS: (S10) a tries entry comes in as a marked row that is not a send, under a random id: two people with the same entry on the same problem and day each get their own row, and the same entry saved once more after a removal gets a new id';
+end $$;
+
+-- (S11) A tries entry gives way to what the person logged by hand. It is skipped, and counted
+-- as already there, when the person has, on that problem,
+--   • any climb they logged by hand inside their own day (the 24 hours from the entry's
+--     day_start), a send or a tries row; or
+--   • a tries row they logged by hand on the same UTC day, whatever their own day says and
+--     whatever id that row has. 0002's unique index allows one live row that is not a send per
+--     person, problem and UTC day, so a second one would be more than a double: the index
+--     would refuse it, and the whole save with it. The save does not raise.
+-- (The person's day here starts at 14:00 UTC, as for someone ten hours ahead: half past
+-- midnight UTC and eleven at night UTC are one UTC day and two days of theirs.)
+-- What it does not give way to: a tries row by hand on another UTC day and outside the
+-- person's day; a send by hand on the same UTC day but outside the person's day (a send does
+-- not hold the tries row's place: the entry comes in beside it); a tries row on another
+-- problem; another person's tries row; and a tries row the person logged by hand and deleted,
+-- which is left as it is while the entry comes in as a new marked row.
+-- Every climb the person logged by hand is afterwards exactly as it was.
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_other  uuid := public._t_person();
+    d0       constant timestamptz := '2026-10-09 22:00:00+00';   -- a day that starts at 22:00 UTC
+    d14      constant timestamptz := '2026-10-10 14:00:00+00';   -- a day that starts at 14:00 UTC
+    v_hand   jsonb;
+    v_hand_o jsonb;
+    v_rows   jsonb;
+    v_got    jsonb;
+    v_id     uuid;
+    v_added  int := 0;
+    v_there  int := 0;
+    c        record;
+begin
+    create temp table _t_s11 (
+        entry bigint primary key, what text, problem text, at timestamptz, day_start timestamptz, comes_in boolean
+    ) on commit drop;
+    insert into _t_s11 (entry, what, at, day_start, comes_in) values
+        ( 1, 'a tries row by hand that day',                                         '2026-10-10 15:00:00+00', d0,  false),
+        ( 2, 'a send by hand that day',                                              '2026-10-10 15:00:00+00', d0,  false),
+        ( 3, 'a tries row by hand on the same UTC day, on another day of the person''s', '2026-10-10 23:00:00+00', d14, false),
+        ( 4, 'the same, the row by hand under an id of another make',                '2026-10-10 22:30:00+00', d14, false),
+        ( 5, 'a tries row by hand inside the person''s day, on the UTC day before',  '2026-10-10 15:00:00+00', d0,  false),
+        ( 6, 'a tries row by hand on the UTC day before, outside the person''s day', '2026-10-10 15:00:00+00', d0,  true),
+        ( 7, 'a send by hand on the same UTC day, outside the person''s day',        '2026-10-10 23:00:00+00', d14, true),
+        ( 8, 'a tries row by hand that day, on another problem',                     '2026-10-10 15:00:00+00', d0,  true),
+        ( 9, 'another person''s tries row by hand that day',                         '2026-10-10 15:00:00+00', d0,  true),
+        (10, 'a tries row by hand that day, deleted by the person',                  '2026-10-10 15:00:00+00', d0,  true);
+    update _t_s11 set problem = public._t_problem();
+
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 1), '2026-10-10 09:00:00+00', false, 4);
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 2), '2026-10-10 09:00:00+00', true, 2);
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 3), '2026-10-10 00:30:00+00', false, 4);
+    -- An id as the app made them once: worked out, not random.
+    perform public._t_as(v_p, format(
+        'insert into public.ascents (id, user_id, date, source_catalog_id, tries, sent, board_layout_id) '
+        'values (%L, %L, %L, %L, 4, false, 7)',
+        extensions.uuid_generate_v5('6ba7b810-9dad-11d1-80b4-00c04fd430c8'::uuid, 'an id of another make'),
+        v_p, '2026-10-10 01:00:00+00', (select problem from _t_s11 where entry = 4)));
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 5), '2026-10-09 22:30:00+00', false, 4);
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 6), '2026-10-09 21:00:00+00', false, 4);
+    perform public._t_hand(v_p, (select problem from _t_s11 where entry = 7), '2026-10-10 00:30:00+00', true, 2);
+    perform public._t_hand(v_p, public._t_problem(), '2026-10-10 09:00:00+00', false, 4);
+    perform public._t_hand(v_other, (select problem from _t_s11 where entry = 9), '2026-10-10 09:00:00+00', false, 4);
+    v_id := public._t_hand(v_p, (select problem from _t_s11 where entry = 10), '2026-10-10 09:00:00+00', false, 4);
+    perform public._t_as(v_p, format('update public.ascents set deleted = true where id = %L', v_id));
+
+    select jsonb_agg(public._t_entry(s.entry, 'tries', s.problem, s.at, 3, jsonb_build_object('day_start', s.day_start))
+                     order by s.entry)
+    into v_rows from _t_s11 s;
+    v_hand   := public._t_by_hand(v_p);
+    v_hand_o := public._t_by_hand(v_other);
+    assert (select count(*) from jsonb_object_keys(v_hand)) = 9,
+        'FAIL: (S11) the person does not have the 9 climbs by hand this block is built on';
+
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+
+    for c in select * from _t_s11 order by entry loop
+        assert c.comes_in = exists (select 1 from public.ascents a
+                                    where a.user_id = v_p and a.source_catalog_id = c.problem and a.date = c.at
+                                      and a.imported and not a.sent and not a.deleted and a.tries = 3),
+            format('FAIL: (S11) a tries entry, with %s: %s', c.what,
+                   case when c.comes_in then 'it did not come in' else 'it came in beside what the person logged by hand' end);
+        if c.comes_in then v_added := v_added + 1; else v_there := v_there + 1; end if;
+    end loop;
+    assert v_added = 5 and v_there = 5, 'FAIL: (S11) the cases are not the 5 and 5 meant';
+    assert v_got = '{"result": "ok", "added": 5, "already_there": 5, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S11) the counts are not 5 added and 5 already there: ' || v_got::text;
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = 5,
+        'FAIL: (S11) the person does not have exactly the 5 tries rows of this import';
+    assert public._t_by_hand(v_p) = v_hand and public._t_by_hand(v_other) = v_hand_o,
+        'FAIL: (S11) a climb logged by hand was written by the save';
+    perform public._t_topics();
+    raise notice 'PASS: (S11) a tries entry is skipped as already there when the person logged anything of that problem by hand inside their own day, or a tries row on the same UTC day whatever its id; the save never runs into the unique index; a row on another day, a send outside the person''s day, another problem, another person and a deleted row do not block; no climb logged by hand is written';
+end $$;
+
+-- (S12) A tries entry that was imported before. Its row has a random id, so a later save cannot
+-- know it by its id: it finds it by what it is, the person's row on that problem and UTC day
+-- that is not a send.
+--   • The same entry saved again is already there, and nothing is written.
+--   • An imported tries row the person deleted by hand stays deleted, and no new row comes in.
+--     The deleted row still carries its mark. That is what tells it from a row the person
+--     logged themselves and deleted, which does not block (S11), and from one that was taken
+--     out with its mark cleared, after which the entry comes in anew (S10).
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_one    text := public._t_problem();
+    v_two    text := public._t_problem();
+    v_rows   jsonb := jsonb_build_array(public._t_entry(1, 'tries', v_one, '2026-10-10 15:00:00+00', 3),
+                                        public._t_entry(2, 'tries', v_two, '2026-10-10 16:00:00+00', 4));
+    v_before jsonb;
+    v_got    jsonb;
+begin
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 2, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S12) the first save did not add its two tries rows: ' || v_got::text;
+
+    v_before := public._t_all() -> 'ascents';
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 2, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S12) a second save of the same tries entries did not answer 0 added and 2 already there: ' || v_got::text;
+    assert public._t_all() -> 'ascents' = v_before,
+        'FAIL: (S12) a second save of the same tries entries wrote a climb';
+
+    assert public._t_as(v_p, format('update public.ascents set deleted = true where source_catalog_id = %L', v_two)) = 1,
+        'FAIL: (S12) the person could not delete their imported tries row';
+    assert public._t_on(v_p, v_two) = '[{"sent": false, "tries": 4, "imported": true, "deleted": true}]'::jsonb,
+        'FAIL: (S12) a tries row the person deleted by hand did not keep its mark, so this block shows nothing';
+    v_before := public._t_all() -> 'ascents';
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 2, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S12) after the person deleted an imported tries row, a save of the same entries did not answer 0 added and 2 already there: ' || v_got::text;
+    assert public._t_on(v_p, v_two) = '[{"sent": false, "tries": 4, "imported": true, "deleted": true}]'::jsonb,
+        'FAIL: (S12) an imported tries row the person deleted did not stay deleted, or a new row came in beside it: ' || public._t_on(v_p, v_two)::text;
+    assert public._t_all() -> 'ascents' = v_before,
+        'FAIL: (S12) a save after the person deleted an imported tries row wrote a climb';
+    perform public._t_topics();
+    raise notice 'PASS: (S12) a tries entry imported before is found by person, problem and UTC day: saved again it is already there and nothing is written; an imported tries row the person deleted stays deleted and no new row comes in';
+end $$;
+
+-- (S13) Several tries entries of one problem on one UTC day, in one save, are ONE logbook row
+-- with the tries added up. (The unique index allows one such row; two would be refused, and the
+-- save with them.) The row has the date, stars and comment of the earliest entry, by time and
+-- then by entry number, whatever the order of the list. Entries of one problem on two UTC days
+-- are two rows, one second apart or not, and so are entries of two problems on one day.
+-- The counts still add up to the climbs that were sent: one added for the day's row, and the
+-- entries folded into it counted as already there.
+do $$
+declare
+    v_p    uuid := public._t_person();
+    v_a    text := public._t_problem();
+    v_b    text := public._t_problem();
+    v_c    text := public._t_problem();
+    v_d    text := public._t_problem();
+    v_got  jsonb;
+begin
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(2, 'tries', v_a, '2026-10-10 17:00:00+00', 3, '{"stars": 4, "comment": "later"}'),
+        public._t_entry(1, 'tries', v_a, '2026-10-10 15:00:00+00', 2, '{"stars": 1, "comment": "first go"}'),
+        public._t_entry(5, 'tries', v_b, '2026-10-11 00:00:00+00', 4),
+        public._t_entry(4, 'tries', v_b, '2026-10-10 23:59:59+00', 2),
+        public._t_entry(3, 'tries', v_b, '2026-10-10 08:00:00+00', 1),
+        public._t_entry(6, 'tries', v_c, '2026-10-10 15:00:00+00', 5),
+        public._t_entry(8, 'tries', v_d, '2026-10-10 12:00:00+00', 1, '{"stars": 5, "comment": "entry 8"}'),
+        public._t_entry(7, 'tries', v_d, '2026-10-10 12:00:00+00', 6, '{"stars": 2, "comment": "entry 7"}')));
+    assert public._t_on(v_p, v_a) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S13) two tries entries of one problem on one UTC day are not one row with the tries added up: ' || public._t_on(v_p, v_a)::text;
+    assert (select a.date = '2026-10-10 15:00:00+00'::timestamptz and a.stars = 1 and a.comment = 'first go'
+            from public.ascents a where a.user_id = v_p and a.source_catalog_id = v_a),
+        'FAIL: (S13) the day''s row does not carry the date, stars and comment of the earliest entry';
+    assert public._t_on(v_p, v_b) = '[{"sent": false, "tries": 3, "imported": true, "deleted": false},
+                                      {"sent": false, "tries": 4, "imported": true, "deleted": false}]'::jsonb
+       and (select array_agg(a.date order by a.date) from public.ascents a where a.user_id = v_p and a.source_catalog_id = v_b)
+           = array['2026-10-10 08:00:00+00'::timestamptz, '2026-10-11 00:00:00+00'::timestamptz],
+        'FAIL: (S13) tries entries of one problem on two UTC days are not two rows, each with its own day''s tries: ' || public._t_on(v_p, v_b)::text;
+    assert public._t_on(v_p, v_c) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S13) a single tries entry was changed by the folding: ' || public._t_on(v_p, v_c)::text;
+    assert public._t_on(v_p, v_d) = '[{"sent": false, "tries": 7, "imported": true, "deleted": false}]'::jsonb
+       and (select a.stars = 2 and a.comment = 'entry 7' from public.ascents a where a.user_id = v_p and a.source_catalog_id = v_d),
+        'FAIL: (S13) of two entries at the same moment, the row does not carry what the lower entry number has';
+    assert v_got = '{"result": "ok", "added": 5, "already_there": 3, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S13) eight tries entries that make five rows did not answer 5 added and 3 already there: ' || v_got::text;
+    perform public._t_topics();
+    raise notice 'PASS: (S13) tries entries of one problem on one UTC day in one save are one row with the tries added up and the earliest entry''s date, stars and comment; other days and other problems keep rows of their own; the counts add up to the climbs sent';
+end $$;
+
+-- (S14) Importing in the middle of a day, and again later. A tries row an import made still
+-- carries the mark as long as the person has not changed its tries, and while it does, a later
+-- save keeps it in step with the import:
+--   A  the day's total grew from 3 to 5: the row reads 5.
+--   B  the row reads 5 and the import now says 4: it stays 5. It is never lowered.
+--   C  the same total again: nothing is written.
+--   F  the person gave the row stars and a comment, which leaves the mark on: the row is
+--      raised to the new total, and keeps their stars and their comment.
+-- Once the person adds a try by hand the row is their own (the pin takes the mark off), and the
+-- import leaves it alone: the entry is skipped as already there, whatever total it carries.
+--   D  the person's write left the row inside the entry's day;
+--   E  the person's write left it outside that day, on the same UTC day.
+-- An entry that meets its row is counted as already there, raised or not: no climb was added.
+do $$
+declare
+    v_p     uuid := public._t_person();
+    v_a     text := public._t_problem();
+    v_b     text := public._t_problem();
+    v_c     text := public._t_problem();
+    v_d     text := public._t_problem();
+    v_e     text := public._t_problem();
+    v_f     text := public._t_problem();
+    d0      constant jsonb := '{"day_start": "2026-10-09T22:00:00+00:00"}';
+    d14     constant jsonb := '{"day_start": "2026-10-10T14:00:00+00:00"}';
+    v_at    constant timestamptz := '2026-10-10 15:00:00+00';
+    v_late  constant timestamptz := '2026-10-10 23:00:00+00';
+    v_got   jsonb;
+    v_ctid  jsonb;
+    v_hand  jsonb;
+    v_moved text[];
+begin
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'tries', v_a, v_at, 3, d0), public._t_entry(2, 'tries', v_b, v_at, 5, d0),
+        public._t_entry(3, 'tries', v_c, v_at, 3, d0), public._t_entry(4, 'tries', v_d, v_at, 3, d0),
+        public._t_entry(5, 'tries', v_e, v_late, 3, d14), public._t_entry(6, 'tries', v_f, v_at, 3, d0)));
+    assert v_got ->> 'added' = '6', 'FAIL: (S14) the first save did not add its six tries rows: ' || v_got::text;
+
+    -- The person, through the API: a try more on D and on E, stars and a comment on F.
+    assert public._t_as(v_p, format($q$update public.ascents set tries = 6, date = '2026-10-10 16:30:00+00' where source_catalog_id = %L$q$, v_d)) = 1
+       and public._t_as(v_p, format($q$update public.ascents set tries = 6, date = '2026-10-10 02:00:00+00' where source_catalog_id = %L$q$, v_e)) = 1
+       and public._t_as(v_p, format($q$update public.ascents set stars = 5, comment = 'my note' where source_catalog_id = %L$q$, v_f)) = 1,
+        'FAIL: (S14) the person could not change their imported tries rows';
+    assert public._t_on(v_p, v_d) = '[{"sent": false, "tries": 6, "imported": false, "deleted": false}]'::jsonb
+       and public._t_on(v_p, v_e) = '[{"sent": false, "tries": 6, "imported": false, "deleted": false}]'::jsonb
+       and public._t_on(v_p, v_f) = '[{"sent": false, "tries": 3, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S14) the pin did not take the mark off the two rows the person added a try to, or took it off the one they only annotated: this block shows nothing';
+
+    select jsonb_object_agg(a.source_catalog_id, a.ctid::text) into v_ctid from public.ascents a where a.user_id = v_p;
+    v_hand := public._t_by_hand(v_p);
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'tries', v_a, v_at, 5, d0), public._t_entry(2, 'tries', v_b, v_at, 4, d0),
+        public._t_entry(3, 'tries', v_c, v_at, 3, d0), public._t_entry(4, 'tries', v_d, v_at, 4, d0),
+        public._t_entry(5, 'tries', v_e, v_late, 9, d14), public._t_entry(6, 'tries', v_f, v_at, 7, d0)));
+
+    assert public._t_on(v_p, v_a) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S14) A: an imported tries row of 3 was not raised to the day''s new total of 5: ' || public._t_on(v_p, v_a)::text;
+    assert public._t_on(v_p, v_b) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S14) B: an imported tries row of 5 did not stay 5 when the import said 4: ' || public._t_on(v_p, v_b)::text;
+    assert public._t_on(v_p, v_c) = '[{"sent": false, "tries": 3, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S14) C: an imported tries row changed though the total did not: ' || public._t_on(v_p, v_c)::text;
+    assert public._t_on(v_p, v_d) = '[{"sent": false, "tries": 6, "imported": false, "deleted": false}]'::jsonb,
+        'FAIL: (S14) D: a tries row the person raised by hand to 6 did not stay 6 and their own: ' || public._t_on(v_p, v_d)::text;
+    assert public._t_on(v_p, v_e) = '[{"sent": false, "tries": 6, "imported": false, "deleted": false}]'::jsonb,
+        'FAIL: (S14) E: a tries row the person raised by hand to 6 did not stay 6 and their own when the import said 9: ' || public._t_on(v_p, v_e)::text;
+    assert public._t_on(v_p, v_f) = '[{"sent": false, "tries": 7, "imported": true, "deleted": false}]'::jsonb
+       and (select a.stars = 5 and a.comment = 'my note' and a.date = v_at
+            from public.ascents a where a.user_id = v_p and a.source_catalog_id = v_f),
+        'FAIL: (S14) F: an imported tries row the person annotated was not raised to 7, or lost their stars and comment';
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 6, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S14) six tries entries that met their rows did not answer 0 added and 6 already there: ' || v_got::text;
+
+    -- Only the two rows that were raised were written.
+    select array_agg(w.row_name order by w.row_name)
+    into v_moved
+    from (select case a.source_catalog_id when v_a then 'A' when v_b then 'B' when v_c then 'C'
+                                          when v_d then 'D' when v_e then 'E' when v_f then 'F' end as row_name
+          from public.ascents a
+          where a.user_id = v_p and a.ctid::text <> v_ctid ->> a.source_catalog_id) w;
+    assert v_moved = array['A', 'F'],
+        'FAIL: (S14) the rows the second save wrote are not exactly the two it raised: ' || coalesce(v_moved::text, 'none');
+    assert public._t_by_hand(v_p) = v_hand,
+        'FAIL: (S14) a tries row the person had made their own was written by the save';
+    assert (select count(*) from public.ascents a where a.user_id = v_p) = 6,
+        'FAIL: (S14) the second save left the person with other than six rows';
+    perform public._t_topics();
+    raise notice 'PASS: (S14) a tries row that still has the mark is raised to the import''s new total (3 to 5), never lowered (5 stays 5 at 4) and keeps the person''s stars and comment; a row the person added a try to is their own: the entry is skipped as already there and the row stays 6';
+end $$;
+
+-- (S14b) What a save does to a tries row an import made depends on what the import carries for
+-- that problem and day, and not on what the person logged by hand beside it. The person logs a
+-- send by hand on a day that has an imported tries row of 3. A later save carries 5 tries for
+-- that day: no climb is added (the entry is already there), the import's own row reads 5, and
+-- the send the person logged is not written.
+do $$
+declare
+    v_p    uuid := public._t_person();
+    v_prob text := public._t_problem();
+    d0     constant jsonb := '{"day_start": "2026-10-09T22:00:00+00:00"}';
+    v_hand jsonb;
+    v_got  jsonb;
+begin
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'tries', v_prob, '2026-10-10 15:00:00+00', 3, d0)));
+    assert v_got ->> 'added' = '1', 'FAIL: (S14b) the first save did not add its tries row: ' || v_got::text;
+    perform public._t_hand(v_p, v_prob, '2026-10-10 18:00:00+00', true, 2);
+    v_hand := public._t_by_hand(v_p);
+
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'tries', v_prob, '2026-10-10 15:00:00+00', 5, d0)));
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 1, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S14b) the tries entry was not counted as already there: ' || v_got::text;
+    assert public._t_on(v_p, v_prob) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false},
+                                         {"sent": true, "tries": 2, "imported": false, "deleted": false}]'::jsonb,
+        'FAIL: (S14b) beside a send the person logged by hand, the import''s own tries row was not raised from 3 to 5: '
+        || public._t_on(v_p, v_prob)::text;
+    assert public._t_by_hand(v_p) = v_hand, 'FAIL: (S14b) the send the person logged by hand was written by the save';
+    perform public._t_topics();
+    raise notice 'PASS: (S14b) an imported tries row follows the import''s total also on a day the person logged a send by hand: it is raised from 3 to 5, no climb is added, and the person''s send is not written';
+end $$;
+
+-- (S15) The day got a send. An import in the middle of a day brought a tries row of 3; later
+-- the person sent the problem, in 2 more tries. The next save carries the send, and the tries
+-- row the import made gives way to it, so that the day ends as if it had been imported once,
+-- at its end:
+--   A  the send arrives with the day's tries folded in (5): the tries row is deleted, keeping
+--      its mark, and the send comes in with 5 tries.
+--   B  the list carries the tries entry (3) and the send (2) as two climbs: the save folds them
+--      itself, and the result is the same, a send with 5.
+--   C  the person added a try by hand in between, so the tries row is their own (6 tries, no
+--      mark): the send comes in beside it, and their row is not written.
+--   D  the person logged the send by hand too: the import's send is skipped as already there,
+--      and the import's tries row is taken out all the same.
+--   E  a send of the same problem on another UTC day, and a send of another problem that day,
+--      leave the tries row alone.
+-- A third save of the same climbs changes nothing. And should a later save carry the day's
+-- tries entry again without the send, the deleted tries row stays deleted: it still has its
+-- mark.
+do $$
+declare
+    v_p    uuid := public._t_person();
+    v_a    text := public._t_problem();
+    v_b    text := public._t_problem();
+    v_c    text := public._t_problem();
+    v_d    text := public._t_problem();
+    v_e    text := public._t_problem();
+    v_e2   text := public._t_problem();
+    d0     constant jsonb := '{"day_start": "2026-10-09T22:00:00+00:00"}';
+    d1     constant jsonb := '{"day_start": "2026-10-10T22:00:00+00:00"}';
+    v_noon constant timestamptz := '2026-10-10 15:00:00+00';
+    v_eve  constant timestamptz := '2026-10-10 17:00:00+00';
+    v_list jsonb;
+    v_got  jsonb;
+    v_hand jsonb;
+    v_all  jsonb;
+begin
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'tries', v_a, v_noon, 3, d0), public._t_entry(2, 'tries', v_b, v_noon, 3, d0),
+        public._t_entry(3, 'tries', v_c, v_noon, 3, d0), public._t_entry(4, 'tries', v_d, v_noon, 3, d0),
+        public._t_entry(5, 'tries', v_e, v_noon, 3, d0)));
+    assert v_got ->> 'added' = '5', 'FAIL: (S15) the first save did not add its five tries rows: ' || v_got::text;
+
+    assert public._t_as(v_p, format($q$update public.ascents set tries = 6, date = '2026-10-10 16:30:00+00' where source_catalog_id = %L$q$, v_c)) = 1,
+        'FAIL: (S15) the person could not add a try to their imported tries row';
+    perform public._t_hand(v_p, v_d, '2026-10-10 18:00:00+00', true, 2);
+    v_hand := public._t_by_hand(v_p);
+    assert (select count(*) from jsonb_object_keys(v_hand)) = 2,
+        'FAIL: (S15) the person does not have the two climbs of their own this block is built on';
+
+    v_list := jsonb_build_array(
+        public._t_entry(11, 'send', v_a, v_eve, 5, d0),
+        public._t_entry(12, 'send', v_b, v_eve, 2, d0), public._t_entry(2, 'tries', v_b, v_noon, 3, d0),
+        public._t_entry(13, 'send', v_c, v_eve, 5, d0),
+        public._t_entry(14, 'send', v_d, v_eve, 5, d0),
+        public._t_entry(15, 'send', v_e, '2026-10-11 15:00:00+00', 1, d1),
+        public._t_entry(16, 'send', v_e2, v_eve, 1, d0));
+    v_got := public._t_save(public._t_running(v_p), v_list);
+
+    assert public._t_on(v_p, v_a) = '[{"sent": false, "tries": 3, "imported": true, "deleted": true},
+                                      {"sent": true, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S15) A: when the send arrived with the day''s tries folded in, the import''s tries row was not deleted with its mark kept, or the send does not carry 5: '
+        || public._t_on(v_p, v_a)::text;
+    assert public._t_on(v_p, v_b) = '[{"sent": false, "tries": 3, "imported": true, "deleted": true},
+                                      {"sent": true, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S15) B: a tries entry of 3 and a send in 2 for one day did not end as a deleted tries row and a send with 5: '
+        || public._t_on(v_p, v_b)::text;
+    assert public._t_on(v_p, v_c) = '[{"sent": false, "tries": 6, "imported": false, "deleted": false},
+                                      {"sent": true, "tries": 5, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S15) C: the send did not come in beside the tries row the person had made their own: '
+        || public._t_on(v_p, v_c)::text;
+    assert public._t_on(v_p, v_d) = '[{"sent": false, "tries": 3, "imported": true, "deleted": true},
+                                      {"sent": true, "tries": 2, "imported": false, "deleted": false}]'::jsonb,
+        'FAIL: (S15) D: with the send logged by hand too, the import''s send was not skipped, or its tries row was not taken out: '
+        || public._t_on(v_p, v_d)::text;
+    assert public._t_on(v_p, v_e) = '[{"sent": false, "tries": 3, "imported": true, "deleted": false},
+                                      {"sent": true, "tries": 1, "imported": true, "deleted": false}]'::jsonb
+       and public._t_on(v_p, v_e2) = '[{"sent": true, "tries": 1, "imported": true, "deleted": false}]'::jsonb,
+        'FAIL: (S15) E: a send on another UTC day, or of another problem, touched the tries row: ' || public._t_on(v_p, v_e)::text;
+    assert v_got = '{"result": "ok", "added": 5, "already_there": 2, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S15) the counts are not 5 added and 2 already there: ' || v_got::text;
+    assert public._t_by_hand(v_p) = v_hand, 'FAIL: (S15) a climb of the person''s own was written by the save';
+
+    -- The same climbs once more: nothing changes.
+    v_all := public._t_all() -> 'ascents';
+    v_got := public._t_save(public._t_running(v_p), v_list);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 7, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S15) a third save of the same climbs did not answer 0 added and 7 already there: ' || v_got::text;
+    assert public._t_all() -> 'ascents' = v_all, 'FAIL: (S15) a third save of the same climbs wrote a climb';
+
+    -- The day's tries entry alone, without the send: the deleted row stays deleted.
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(public._t_entry(1, 'tries', v_a, v_noon, 4, d0)));
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 1, "waiting": 0, "left_out": 0}'::jsonb
+       and public._t_all() -> 'ascents' = v_all,
+        'FAIL: (S15) a tries entry for a day whose tries row gave way to a send brought a tries row back: ' || v_got::text;
+    perform public._t_topics();
+    raise notice 'PASS: (S15) when the day gets a send, the tries row the import made is deleted (keeping its mark) and the send carries the folded total of 5, whether the import service folded or the save did; a row the person made their own stays beside the send; a send the person logged by hand too still takes the import''s tries row out; other days and problems are left alone';
+end $$;
+
+-- (S16) The ids of imported sends and of waiting climbs. Such an id is a UUIDv5, in the
+-- import's own namespace, over three things: the config row's secret, the person and the
+-- entry. So
+--   • the same entry of the same person has the same id every time: that is how a second save
+--     knows the rows of the first;
+--   • the same entry number gives two people two ids, and two entries give one person two;
+--   • it is NOT the id the person and the entry alone give. Without the secret, anyone who
+--     knows an account id could work such ids out, try to insert under them, and learn from
+--     the refusals which entries that person has imported;
+--   • under another secret the same entry has yet another id, and a save would then add a send
+--     it brought in before a second time. Shown here inside a block that is undone, and the
+--     reason the secret is never changed.
+do $$
+declare
+    c_ns      constant uuid := 'ffece1de-94a8-413c-b2db-baa750045ac6';
+    v_a       uuid := public._t_person();
+    v_b       uuid := public._t_person();
+    v_prob    text := public._t_problem();
+    v_rows    jsonb := jsonb_build_array(public._t_entry(41, 'send', v_prob, '2026-10-10 15:00:00+00'),
+                                         public._t_entry(42, 'send', null, '2026-10-10 16:00:00+00'),
+                                         public._t_entry(43, 'tries', null, '2026-10-11 16:00:00+00'));
+    v_secret  uuid := (select c.id_secret from public.logbook_import_config c);
+    v_got     jsonb;
+    v_send_a  uuid;
+    v_wait_a  uuid[];
+    v_new     uuid;
+    v_who     uuid;
+begin
+    foreach v_who in array array[v_a, v_b] loop
+        v_got := public._t_save(public._t_running(v_who), v_rows);
+        assert v_got = '{"result": "ok", "added": 1, "already_there": 0, "waiting": 2, "left_out": 0}'::jsonb,
+            'FAIL: (S16) the save did not add one send and park two climbs: ' || v_got::text;
+        assert (select a.id = public._t_entry_id(v_who, 41) from public.ascents a where a.user_id = v_who),
+            'FAIL: (S16) the id of an imported send is not the UUIDv5 over the secret, the person and the entry';
+        assert (select array_agg(w.id order by w.climb ->> 'kind') from public.logbook_import_waiting w where w.user_id = v_who)
+               = array[public._t_entry_id(v_who, 42), public._t_entry_id(v_who, 43)],
+            'FAIL: (S16) the ids of waiting climbs (a send and a tries entry) are not the UUIDv5 over the secret, the person and the entry';
+        assert (select a.id <> extensions.uuid_generate_v5(c_ns, v_who::text || '|41') from public.ascents a where a.user_id = v_who)
+           and not exists (select 1 from public.logbook_import_waiting w
+                           where w.user_id = v_who
+                             and w.id in (extensions.uuid_generate_v5(c_ns, v_who::text || '|42'),
+                                          extensions.uuid_generate_v5(c_ns, v_who::text || '|43'))),
+            'FAIL: (S16) the id of an imported send or of a waiting climb is the one the person and the entry alone give: it can be worked out without the secret';
+        assert (select a.id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                from public.ascents a where a.user_id = v_who),
+            'FAIL: (S16) the id of an imported send is not a UUIDv5';
+    end loop;
+    select a.id into v_send_a from public.ascents a where a.user_id = v_a;
+    select array_agg(w.id order by w.id) into v_wait_a from public.logbook_import_waiting w where w.user_id = v_a;
+    assert not exists (select 1 from public.ascents a where a.user_id = v_b and a.id = v_send_a)
+       and not exists (select 1 from public.logbook_import_waiting w where w.user_id = v_b and w.id = any (v_wait_a))
+       and v_wait_a[1] <> v_wait_a[2] and v_send_a <> all (v_wait_a),
+        'FAIL: (S16) two people, or two entries, share an id';
+
+    -- The same climbs again: the same ids, and nothing new.
+    v_got := public._t_save(public._t_running(v_a), v_rows);
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 1, "waiting": 2, "left_out": 0}'::jsonb,
+        'FAIL: (S16) a second save of the same climbs did not know its rows: ' || v_got::text;
+    assert (select array_agg(a.id) from public.ascents a where a.user_id = v_a) = array[v_send_a]
+       and (select array_agg(w.id order by w.id) from public.logbook_import_waiting w where w.user_id = v_a) = v_wait_a,
+        'FAIL: (S16) a second save of the same climbs gave a row another id';
+
+    -- Another secret, inside a block that is undone.
+    begin
+        update public.logbook_import_config set id_secret = gen_random_uuid() where id;
+        v_got := public._t_save(public._t_running(v_a), v_rows);
+        select a.id into v_new from public.ascents a where a.user_id = v_a and a.id <> v_send_a;
+        assert v_got ->> 'added' = '1' and v_new is not null
+           and (select count(*) from public.ascents a where a.user_id = v_a and a.source_catalog_id = v_prob and not a.deleted) = 2
+           and (select count(*) from public.logbook_import_waiting w where w.user_id = v_a) = 4,
+            'FAIL: (S16) under another secret the save still knew the rows of the earlier one, so the id does not depend on the secret: ' || v_got::text;
+        assert v_new = public._t_entry_id(v_a, 41) and v_new <> v_send_a
+           and v_new <> extensions.uuid_generate_v5(c_ns, v_a::text || '|41'),
+            'FAIL: (S16) under another secret the same entry does not have the id that secret gives';
+        raise exception 'undo' using errcode = 'T0025';
+    exception when sqlstate 'T0025' then null;
+    end;
+    assert (select c.id_secret from public.logbook_import_config c) = v_secret
+       and (select array_agg(a.id) from public.ascents a where a.user_id = v_a) = array[v_send_a]
+       and public._t_entry_id(v_a, 41) = v_send_a,
+        'FAIL: (S16) the block that changed the secret was not undone';
+    perform public._t_topics();
+    raise notice 'PASS: (S16) an imported send and a waiting climb have a UUIDv5 over the secret, the person and the entry: the same on every save, different for another person or entry, not the id the person and the entry alone give, and different again under another secret';
+end $$;
+
+-- Two readers of a function's source, the ones 0024's assertion file reads its functions with
+-- (each case has a database of its own, so they are made again here).
+-- _t_code_only(source): the source in lower case with its comments taken out and every string
+-- literal emptied, so that only statements are left.
+create function public._t_code_only(p_src text) returns text
+    language plpgsql immutable
+as $f$
+declare
+    v_out text := '';
+    v_len constant int := length(p_src);
+    i int := 1;
+    v_end int;
+    v_tag text;
+begin
+    while i <= v_len loop
+        if substr(p_src, i, 2) = '--' then                      -- a comment, to the end of its line
+            v_end := position(E'\n' in substr(p_src, i));
+            exit when v_end = 0;
+            i := i + v_end - 1;
+        elsif substr(p_src, i, 2) = '/*' then                   -- a comment between marks
+            v_end := position('*/' in substr(p_src, i + 2));
+            exit when v_end = 0;
+            i := i + 2 + v_end + 1;
+            v_out := v_out || ' ';
+        elsif substr(p_src, i, 1) = '''' then                   -- a string; two quotes inside it are one
+            i := i + 1;
+            while i <= v_len loop
+                if substr(p_src, i, 2) = '''''' then
+                    i := i + 2;
+                elsif substr(p_src, i, 1) = '''' then
+                    i := i + 1;
+                    exit;
+                else
+                    i := i + 1;
+                end if;
+            end loop;
+            v_out := v_out || '''''';
+        elsif substr(p_src, i, 1) = '$' and substr(p_src, i, 64) ~ '^\$[A-Za-z_]*\$' then   -- a dollar-quoted string
+            v_tag := substring(substr(p_src, i, 64) from '^\$[A-Za-z_]*\$');
+            v_end := position(v_tag in substr(p_src, i + length(v_tag)));
+            exit when v_end = 0;
+            i := i + length(v_tag) + v_end - 1 + length(v_tag);
+            v_out := v_out || '''''';
+        else
+            v_out := v_out || substr(p_src, i, 1);
+            i := i + 1;
+        end if;
+    end loop;
+    return lower(v_out);
+end $f$;
+
+-- _t_dml(source): how many DELETE and UPDATE statements the source has, and those among them
+-- that have no WHERE of their own. A statement runs from its DELETE FROM or its UPDATE to the
+-- semicolon that ends it, or to the bracket that closes the WITH part it sits in. Only a WHERE
+-- at that statement's own level counts: one inside a subquery, or one that belongs to another
+-- part of a WITH statement, does not. FOR UPDATE and ON CONFLICT DO UPDATE are not statements.
+create function public._t_dml(p_src text, out statements int, out without_where text[])
+    language plpgsql immutable
+as $f$
+declare
+    v_tok text[];
+    v_n int;
+    i int; j int;
+    v_depth int;
+    v_where boolean;
+begin
+    statements := 0;
+    without_where := '{}';
+    select array_agg(m.tok[1] order by m.ord) into v_tok
+    from regexp_matches(public._t_code_only(p_src), '([a-z_][a-z0-9_$.]*|[();])', 'g') with ordinality as m(tok, ord);
+    v_n := coalesce(array_length(v_tok, 1), 0);
+    for i in 1 .. v_n loop
+        if (v_tok[i] = 'delete' and v_tok[i + 1] is not distinct from 'from')
+           or (v_tok[i] = 'update' and (i = 1 or v_tok[i - 1] not in ('for', 'key', 'do'))) then
+            statements := statements + 1;
+            v_depth := 0;
+            v_where := false;
+            j := i + 1;
+            while j <= v_n loop
+                if v_tok[j] = '(' then
+                    v_depth := v_depth + 1;
+                elsif v_tok[j] = ')' then
+                    v_depth := v_depth - 1;
+                    exit when v_depth < 0;
+                elsif v_tok[j] = ';' and v_depth = 0 then
+                    exit;
+                elsif v_tok[j] = 'where' and v_depth = 0 then
+                    v_where := true;
+                end if;
+                j := j + 1;
+            end loop;
+            if not v_where then
+                without_where := without_where || array_to_string(v_tok[i : least(j, v_n)], ' ');
+            end if;
+        end if;
+    end loop;
+end $f$;
+
+-- _t_try(account, statement): runs one statement as that signed-in account and hands back
+-- 'answered: <its one value, as text>', or '<SQLSTATE>: <message>' when it raised.
+create function public._t_try(p_uid uuid, p_sql text) returns text
+    language plpgsql
+as $f$
+declare v text; v_state text; v_msg text;
+begin
+    perform set_config('test.uid', coalesce(p_uid::text, ''), true);
+    set local role authenticated;
+    begin
+        execute p_sql into v;
+    exception when others then
+        get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+        reset role;
+        perform set_config('test.uid', '', true);
+        return v_state || ': ' || v_msg;
+    end;
+    reset role;
+    perform set_config('test.uid', '', true);
+    return 'answered: ' || coalesce(v, 'null');
+end $f$;
+
+-- (S17) The secret stays where it is.
+--   (a) No client role can read it: the config table is closed to anon and to a signed-in
+--       person, the import service's account included (it is an ordinary signed-in account),
+--       and so is that one column. No view shows it, and the table is in no publication.
+--   (b) No function a person or the import service may call hands it back. Every one of them
+--       is called here, by a person and by the import service: the four for a person, the
+--       seven of the import service, and the save. The secret is in no answer and no error,
+--       in no request row, in no broadcast and in nothing that was posted to the owner. (All
+--       of it runs inside a block that is undone.)
+--   (c) In the source: of every function in the public schema only the save reads the column,
+--       and no function that touches the config table reads a whole row of it.
+do $$
+declare
+    v_secret  text := (select c.id_secret::text from public.logbook_import_config c);
+    v_p       uuid := public._t_person();
+    v_q       uuid := public._t_person();
+    v_svc     constant uuid := public._t_svc();
+    v_prob    text := public._t_problem();
+    v_sealed  constant text := rpad('', 683, 'U2VhbGVk') || '=';
+    v_job1    constant uuid := gen_random_uuid();
+    v_job2    constant uuid := gen_random_uuid();
+    v_job3    constant uuid := gen_random_uuid();
+    v_said    text := '';
+    v_role    text;
+    v_who     uuid;
+    v_sql     text;
+    v_got     text;
+    v_names   text[];
+    f         record;
+begin
+    -- (a)
+    foreach v_role in array array['anon', 'authenticated'] loop
+        assert not has_table_privilege(v_role, 'public.logbook_import_config', 'select')
+           and not has_column_privilege(v_role, 'public.logbook_import_config', 'id_secret', 'select')
+           and not has_any_column_privilege(v_role, 'public.logbook_import_config', 'select, insert, update, references'),
+            format('FAIL: (S17a) %s holds a privilege on the config table or on its id_secret column', v_role);
+    end loop;
+    foreach v_who in array array[v_p, v_svc, null::uuid] loop
+        foreach v_sql in array array['select c.id_secret::text from public.logbook_import_config c',
+                                     'select to_jsonb(c)::text from public.logbook_import_config c',
+                                     'select count(*)::text from public.logbook_import_config c where c.id_secret is not null'] loop
+            v_got := public._t_try(v_who, v_sql);
+            assert v_got = '42501: permission denied for table logbook_import_config',
+                format('FAIL: (S17a) a signed-in caller (%s) was not refused on the config table: %s',
+                       case when v_who = v_svc then 'the import service''s account' when v_who is null then 'no user id' else 'a person' end,
+                       left(v_got, 60));
+        end loop;
+    end loop;
+    set local role anon;
+    begin
+        perform c.id_secret from public.logbook_import_config c;
+        raise exception 'FAIL: (S17a) anon read the id secret';
+    exception when insufficient_privilege then null;
+    end;
+    reset role;
+    assert not exists (select 1 from pg_views v where v.schemaname = 'public' and v.definition ~* 'id_secret'),
+        'FAIL: (S17a) a view in the public schema shows the id secret';
+    assert not exists (select 1 from pg_publication_tables t where t.schemaname = 'public' and t.tablename = 'logbook_import_config'),
+        'FAIL: (S17a) the config table is in a publication';
+
+    -- (b)
+    begin
+        insert into public.profiles (id, display_name) values (v_p, 'S17 one'), (v_q, 'S17 two');
+        insert into public.logbook_import_access (user_id) values (v_p), (v_q);
+        update public.logbook_import_config
+           set enabled = true, last_sweep_at = now(), key_id = 'key-1', webhook_url = 'https://example.test/s17'
+         where id;
+
+        -- A person, the four functions that are theirs.
+        v_said := v_said || public._t_try(v_p, 'select public.logbook_import_overview()::text')
+                         || public._t_try(v_p, format('select public.request_logbook_import(%L, %L, %L)::text', v_job1, 'key-1', v_sealed))
+                         || public._t_try(v_p, 'select public.logbook_import_overview()::text')
+                         || public._t_try(v_p, format('select public.cancel_logbook_import(%L)::text', v_job1))
+                         || public._t_try(v_p, format('select public.logbook_import_mark_seen(%L)::text', v_job1))
+                         || public._t_try(v_p, format('select public.request_logbook_import(%L, %L, %L)::text', v_job2, 'key-1', v_sealed))
+                         || public._t_try(v_q, format('select public.request_logbook_import(%L, %L, %L)::text', v_job3, 'key-1', v_sealed));
+        -- (Both requests were made in this one transaction, at the same moment. The first is
+        -- made a minute older, so that it is the one a pickup hands over first.)
+        update public.logbook_import_jobs set created_at = now() - interval '1 minute' where id = v_job2;
+        -- A person and the import service, the eight functions that are the service's.
+        foreach v_who in array array[v_p, v_svc] loop
+            v_said := v_said
+                || public._t_try(v_who, 'select public.logbook_import_peek()::text')
+                || public._t_try(v_who, 'select coalesce(jsonb_agg(to_jsonb(c)), ''[]''::jsonb)::text from public.logbook_import_claim() c')
+                || public._t_try(v_who, format('select public.logbook_import_stage(%L, %L)::text', v_job2, 'saving'))
+                || public._t_try(v_who, format('select public.logbook_import_save(%L, %L::jsonb, 0)::text', v_job2, '[{"tries": 0}]'))
+                || public._t_try(v_who, format('select public.logbook_import_save(%L, %L::jsonb, 0)::text', v_job2,
+                       jsonb_build_array(public._t_entry(1, 'send', v_prob, '2026-10-10 15:00:00+00'),
+                                         public._t_entry(2, 'tries', null, '2026-10-10 16:00:00+00'))))
+                || public._t_try(v_who, format('select public.logbook_import_save(%L, %L::jsonb, 0)::text', v_job2, '[]'))
+                || public._t_try(v_who, 'select coalesce(jsonb_agg(to_jsonb(c)), ''[]''::jsonb)::text from public.logbook_import_claim() c')
+                || public._t_try(v_who, format('select public.logbook_import_fail(%L, %L)::text', v_job3, 'service_error'))
+                || public._t_try(v_who, 'select public.logbook_import_peek()::text')
+                || public._t_try(v_who, 'select public.logbook_import_stop_line(''test'')::text')
+                || public._t_try(v_who, 'select public.logbook_import_resume_line()::text')
+                || public._t_try(v_who, 'select public.logbook_import_emergency_stop()::text')
+                || public._t_try(v_who, 'select public.logbook_import_overview()::text');
+        end loop;
+        -- What the calls left behind.
+        v_said := v_said
+            || (select coalesce(string_agg(to_jsonb(j)::text, ' '), '') from public.logbook_import_jobs j where j.user_id in (v_p, v_q))
+            || (select coalesce(string_agg(to_jsonb(m)::text, ' '), '') from realtime.messages m)
+            || (select coalesce(string_agg(to_jsonb(n)::text, ' '), '') from net._test_calls n)
+            || (select coalesce(string_agg(to_jsonb(a)::text, ' '), '') from public.ascents a where a.user_id = v_p)
+            || (select coalesce(string_agg(to_jsonb(w)::text, ' '), '') from public.logbook_import_waiting w where w.user_id = v_p);
+        raise exception 'undo' using errcode = 'T0025';
+    exception when sqlstate 'T0025' then null;
+    end;
+    -- The calls did run: a request was accepted, a pickup handed over, a save went through and
+    -- one was refused for its climbs, a failure was posted to the owner, and a person was refused.
+    foreach v_got in array array[
+        '%"available": true%', '%answered: {"result": "ok"}%', '%"sealed": "U2VhbGVk%', '%"added": 1%', '%"waiting": 1%',
+        '%22023: logbook_import_save: a climb in the list is not well formed%', '%answered: {"result": "gone"}%',
+        '%logbook_import_service_error%', '%42501: not the import service%', '%logbook-import:%', '%"logins_deleted"%'
+    ] loop
+        assert v_said like v_got,
+            'FAIL: (S17b) the calls whose answers are searched did not all run, so the search shows little: nothing like ' || v_got;
+    end loop;
+    assert position(lower(v_secret) in lower(v_said)) = 0
+       and position(replace(lower(v_secret), '-', '') in lower(v_said)) = 0,
+        'FAIL: (S17b) the id secret is in an answer, an error, a request row, a broadcast or a post to the owner';
+    assert (select c.id_secret::text from public.logbook_import_config c) = v_secret
+       and not exists (select 1 from public.logbook_import_jobs j where j.user_id in (v_p, v_q)),
+        'FAIL: (S17b) the block of calls was not undone';
+
+    -- (c)
+    select array_agg(p.proname::text order by p.proname) into v_names
+    from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.proname !~ '^_t_'
+      and public._t_code_only(p.prosrc) ~ 'id_secret';
+    assert v_names = array['logbook_import_save'],
+        'FAIL: (S17c) the functions that read the id secret are not the save alone: ' || coalesce(v_names::text, 'none');
+    for f in
+        select p.proname::text as name, public._t_code_only(p.prosrc) as code
+        from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.proname !~ '^_t_'
+          and public._t_code_only(p.prosrc) ~ 'logbook_import_config'
+    loop
+        assert f.code !~ 'logbook_import_config\s*(;|%)' and f.code !~ 'select\s+\*' and f.code !~ '[a-z_]\.\*'
+           and f.code !~ 'returning\s+\*',
+            format('FAIL: (S17c) %s reads a whole row where it touches the config table (a variable of the row''s type, select *, alias.* or returning *)', f.name);
+    end loop;
+    perform public._t_topics();
+    raise notice 'PASS: (S17) NAMED SAFETY PROPERTY: the id secret cannot be read by anon, a signed-in person or the import service''s account; no answer, error, request row, broadcast or owner post of the twelve callable functions contains it; and in the source only the save reads it';
+end $$;
+
+-- (S18) An id that is taken. The id of a send and of a waiting climb is worked out, so a row
+-- could be there under it already and belong to another account: put there on purpose, or by
+-- a chance beyond measure (nobody can work the id out without the secret). An insert would
+-- pass such a climb over in silence, since it leaves a row under its id alone. The save refuses
+-- instead, whole: it raises, writes nothing, and the request stays running. Tried with another
+-- account's row under the id of
+--   • one of this save's sends: a live climb, a deleted climb without the mark (the one kind
+--     of row a save writes into), and a waiting climb;
+--   • one of this save's waiting climbs: a waiting climb, and a climb.
+-- The person's OWN row under the id is no clash: that is the entry, imported before.
+do $$
+declare
+    v_a      uuid := public._t_person();
+    v_b      uuid := public._t_person();
+    v_prob   text := public._t_problem();
+    v_job    uuid := public._t_running(v_a);
+    v_rows   jsonb := jsonb_build_array(public._t_entry(51, 'send', v_prob, '2026-10-10 15:00:00+00'),
+                                        public._t_entry(52, 'send', null, '2026-10-10 16:00:00+00'),
+                                        public._t_entry(53, 'send', public._t_problem(), '2026-10-10 17:00:00+00'));
+    v_send   uuid := public._t_entry_id(v_a, 51);
+    v_wait   uuid := public._t_entry_id(v_a, 52);
+    v_before jsonb;
+    v_got    text;
+    v_case   text;
+begin
+    foreach v_case in array array['a live climb under a send''s id', 'a deleted climb without the mark under a send''s id',
+                                  'a waiting climb under a send''s id', 'a waiting climb under a waiting climb''s id',
+                                  'a climb under a waiting climb''s id'] loop
+        begin
+            if v_case like '%a waiting climb under%' then
+                insert into public.logbook_import_waiting (id, user_id, layout_id, angle, hold_key, climb)
+                values (case when v_case like '%send%' then v_send else v_wait end, v_b, 7, 40, repeat('0', 64), '{}');
+            else
+                insert into public.ascents (id, user_id, date, source_catalog_id, comment, deleted)
+                values (case when v_case like '%send%' then v_send else v_wait end, v_b, '2026-01-01 12:00:00+00',
+                        'another-problem', 'the other account''s own', v_case like '%deleted%');
+            end if;
+            v_before := public._t_all();
+            v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_rows);
+            assert v_got = 'P0001: logbook_import_save: an id is taken by another account',
+                format('FAIL: (S18) with another account''s %s, the save did not refuse: %s', v_case, v_got);
+            assert public._t_all() = v_before,
+                format('FAIL: (S18) with another account''s %s, the refused save wrote something', v_case);
+            raise exception 'undo' using errcode = 'T0025';
+        exception when sqlstate 'T0025' then null;
+        end;
+    end loop;
+    assert (select j.status = 'running' from public.logbook_import_jobs j where j.id = v_job)
+       and not exists (select 1 from public.ascents a where a.user_id in (v_a, v_b))
+       and not exists (select 1 from public.logbook_import_waiting w where w.user_id in (v_a, v_b)),
+        'FAIL: (S18) the request is no longer running, or a row was left behind';
+
+    -- Nothing in the way: the save goes through. And again: the person's own rows are no clash.
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_rows);
+    assert v_got::text like 'answered: %' and v_got like '%"added": 2%' and v_got like '%"waiting": 1%',
+        'FAIL: (S18) with nothing in the way the save did not go through: ' || v_got;
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', public._t_running(v_a), v_rows);
+    assert v_got like 'answered: %' and v_got like '%"added": 0%' and v_got like '%"already_there": 2%' and v_got like '%"waiting": 1%',
+        'FAIL: (S18) the person''s own rows under the ids were taken for a clash: ' || v_got;
+    perform public._t_topics();
+    raise notice 'PASS: (S18) NAMED SAFETY PROPERTY (the save''s part of it): no account can change another''s climbs through the save. Another account''s climb or waiting climb under the id of one of the save''s sends or waiting climbs refuses the whole save: it raises, writes nothing and leaves the request running; the person''s own earlier rows are no clash';
+end $$;
+
+-- (S19) A save and the person's live sessions. 0012's trigger sends one broadcast for every
+-- climb written. A save writes many, so it sets the quiet flag, and afterwards sends the
+-- board's nudge itself: once for each board it wrote a climb on, whatever the number of
+-- climbs. The person is in four live sessions: two on board 7, one on board 5, one on board 3.
+--   1. 30 sends on board 7, 20 on board 5 and a climb that waits (board 3): three broadcasts,
+--      one in each session on boards 7 and 5, and none on board 3 (a waiting climb is not in
+--      the logbook). Not 80.
+--   2. the same climbs again: nothing is written, nothing is sent.
+--   3. a tries entry on board 3: one broadcast there.
+--   4. the same entry with more tries (the row is raised): one broadcast there.
+--   5. a send for that day which the person logged by hand as well (the send is skipped, the
+--      import's tries row is taken out): one broadcast there.
+--   6. a save with no climbs: nothing is sent.
+-- Each broadcast is 0012's own, word for word: the session's topic, the event
+-- `ascents-changed`, the person as author, private. And the person's own writes nudge as
+-- before: between the saves here, and in the transaction after them, where nothing is left of
+-- the flag.
+create table public._t_s19 as
+    select p.id as person, public._t_session(p.id, 7) as s7a, public._t_session(p.id, 7) as s7b,
+           public._t_session(p.id, 5) as s5, public._t_session(p.id, 3) as s3
+    from (select public._t_person() as id) p;
+do $$
+declare
+    v_p     uuid := (select person from public._t_s19);
+    s       public._t_s19 := (select t from public._t_s19 t);
+    v_p3    text := public._t_problem('6A', 3);
+    v_rows  jsonb;
+    v_tries jsonb;
+    v_got   jsonb;
+    v_sent  jsonb;
+    v_want  jsonb;
+begin
+    select jsonb_agg(public._t_entry(g, 'send', public._t_problem('6B', case when g <= 30 then 7 else 5 end),
+                                     '2026-10-10 15:00:00+00'::timestamptz + g * interval '1 minute'))
+    into v_rows from generate_series(1, 50) g;
+    v_rows := v_rows || jsonb_build_array(public._t_entry(51, 'send', null, '2026-10-10 15:00:00+00', 1, '{"layout_id": 3}'));
+    perform public._t_nudges();
+
+    -- 1.
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert v_got = '{"result": "ok", "added": 50, "already_there": 0, "waiting": 1, "left_out": 0}'::jsonb,
+        'FAIL: (S19) the save did not add its 50 sends and park one climb: ' || v_got::text;
+    select coalesce(jsonb_agg(n order by n ->> 'topic'), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    select jsonb_agg(w.n order by w.n ->> 'topic') into v_want
+    from (select public._t_one_nudge(v_p, x.id) -> 0 as n from unnest(array[s.s7a, s.s7b, s.s5]) as x(id)) w;
+    assert v_sent = v_want,
+        format('FAIL: (S19) a save of 30 sends on board 7 and 20 on board 5 recorded %s session broadcasts, not exactly one in each of the three sessions on those boards: %s',
+               jsonb_array_length(v_sent), left(v_sent::text, 300));
+
+    -- 2.
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_got ->> 'added' = '0' and v_sent = '[]'::jsonb,
+        'FAIL: (S19) a second save of the same climbs, which wrote nothing, sent a session broadcast: ' || left(v_sent::text, 300);
+
+    -- 3. to 5.: board 3, one broadcast each time.
+    v_want := public._t_one_nudge(v_p, s.s3);
+    v_tries := jsonb_build_array(public._t_entry(61, 'tries', v_p3, '2026-10-11 15:00:00+00', 3));
+    v_got := public._t_save(public._t_running(v_p), v_tries);
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_got ->> 'added' = '1' and v_sent = v_want,
+        'FAIL: (S19) a save that added a tries row on board 3 did not send exactly one broadcast there: ' || left(v_sent::text, 300);
+
+    v_tries := jsonb_build_array(public._t_entry(61, 'tries', v_p3, '2026-10-11 15:00:00+00', 5));
+    v_got := public._t_save(public._t_running(v_p), v_tries);
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert public._t_on(v_p, v_p3) = '[{"sent": false, "tries": 5, "imported": true, "deleted": false}]'::jsonb and v_sent = v_want,
+        'FAIL: (S19) a save that raised a tries row on board 3 did not send exactly one broadcast there: ' || left(v_sent::text, 300);
+
+    -- The person logs the send by hand. (The flag of the saves above is still set in this one
+    -- transaction, which is a thing of this test: through the API a save is a transaction of
+    -- its own. It is cleared here, so that the person's write is what it would be.)
+    perform set_config('logbook_import.quiet', '', true);
+    perform public._t_as(v_p, format(
+        $q$insert into public.ascents (id, user_id, date, source_catalog_id, sent, board_layout_id)
+           values (gen_random_uuid(), %L, '2026-10-11 18:00:00+00', %L, true, 3)$q$, v_p, v_p3));
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_sent = v_want, 'FAIL: (S19) a climb the person logged by hand between two saves did not nudge once: ' || left(v_sent::text, 300);
+
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(62, 'send', v_p3, '2026-10-11 17:00:00+00', 5)));
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_got ->> 'added' = '0' and v_got ->> 'already_there' = '1'
+       and public._t_on(v_p, v_p3) = '[{"sent": false, "tries": 5, "imported": true, "deleted": true},
+                                       {"sent": true, "tries": 1, "imported": false, "deleted": false}]'::jsonb
+       and v_sent = v_want,
+        'FAIL: (S19) a save that only took a tries row out on board 3 did not send exactly one broadcast there: ' || left(v_sent::text, 300);
+
+    -- 6.
+    v_got := public._t_save(public._t_running(v_p), '[]'::jsonb);
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_sent = '[]'::jsonb, 'FAIL: (S19) a save with no climbs sent a session broadcast: ' || left(v_sent::text, 300);
+end $$;
+do $$
+declare
+    v_p    uuid := (select person from public._t_s19);
+    v_sent jsonb;
+begin
+    assert coalesce(current_setting('logbook_import.quiet', true), '') = '',
+        'FAIL: (S19) the quiet flag outlived the transaction of the saves: ' || current_setting('logbook_import.quiet', true);
+    perform public._t_as(v_p, format(
+        $q$insert into public.ascents (id, user_id, date, source_catalog_id, sent, board_layout_id)
+           values (gen_random_uuid(), %L, now(), 's19-by-hand', true, 5)$q$, v_p));
+    v_sent := public._t_nudges();
+    assert v_sent = public._t_one_nudge(v_p, (select s5 from public._t_s19)),
+        'FAIL: (S19) in the transaction after the saves, a climb logged by hand did not nudge its session once: ' || left(v_sent::text, 300);
+    raise notice 'PASS: (S19) a save sends one session broadcast for each board it wrote a climb on (50 sends on two boards: one in each of three sessions, not 80), 0012''s own broadcast word for word; nothing when it wrote nothing or only parked a climb; one for a tries row added, raised or taken out; and the person''s own writes nudge as before, between the saves and after them';
+end $$;
+drop table public._t_s19;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (S20) to (S22) The save beside other calls, over real connections.
+-- Everything above ran one call at a time. Here connection ONE stops in the middle of something
+-- (an open transaction) while connection TWO runs the save. dblink ships with Postgres
+-- (contrib); the connections are plain local ones. A connection is the table owner until it is
+-- told to be a signed-in account.
+create function public._t_connect() returns void
+    language plpgsql
+as $f$
+declare
+    v_conninfo constant text := format('host=%s port=%s dbname=%s user=%s',
+        split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'),
+        current_database(), session_user);
+    v_conn text;
+begin
+    foreach v_conn in array array['one', 'two'] loop
+        if not (v_conn = any (coalesce(dblink_get_connections(), '{}'))) then
+            perform dblink_connect(v_conn, v_conninfo);
+        end if;
+        perform dblink_exec(v_conn, 'reset role');
+        perform dblink_exec(v_conn, $q$set test.uid = ''$q$);
+        -- Nothing here should wait for long. A call that would wait for ever fails after 20
+        -- seconds instead of hanging the run.
+        perform dblink_exec(v_conn, $q$set statement_timeout = '20s'$q$);
+    end loop;
+end $f$;
+
+-- Makes a connection a signed-in account.
+create function public._t_be(p_conn text, p_uid uuid) returns void
+    language plpgsql
+as $f$
+begin
+    perform dblink_exec(p_conn, 'set role authenticated');
+    perform dblink_exec(p_conn, format('set test.uid = %L', p_uid::text));
+end $f$;
+
+-- Waits until the statement sent on TWO is queued behind a lock of one of the given kinds.
+-- Fails when TWO finishes without ever waiting (it was not held back), and after 10 seconds.
+create function public._t_until_two_waits(p_kinds text[]) returns void
+    language plpgsql
+as $f$
+declare i int;
+begin
+    for i in 1 .. 400 loop
+        if exists (select 1 from pg_locks l where not l.granted and l.locktype = any (p_kinds)) then
+            return;
+        end if;
+        if dblink_is_busy('two') = 0 then
+            raise exception 'FAIL: the call on the second connection did not wait: it ran alongside the open transaction';
+        end if;
+        perform pg_sleep(0.025);
+    end loop;
+    raise exception 'FAIL: the call on the second connection neither finished nor waited behind a lock of kind %', p_kinds;
+end $f$;
+
+-- What the statement sent on TWO came back with: 'answered: <its one jsonb value>', or
+-- 'error: <the message>'.
+create function public._t_two_answer() returns text
+    language plpgsql
+as $f$
+declare v jsonb; v_error text;
+begin
+    select t.v into v from dblink_get_result('two', false) as t(v jsonb);
+    v_error := dblink_error_message('two');
+    perform * from dblink_get_result('two', false) as t(v jsonb);   -- drained, so TWO can be used again
+    if v_error is not null and v_error <> 'OK' then
+        return 'error: ' || v_error;
+    end if;
+    return 'answered: ' || coalesce(v::text, 'null');
+end $f$;
+
+-- What a race needs must be COMMITTED before it starts: the other connections see nothing the
+-- block that runs them has not committed. So the people, their climbs and their requests are
+-- made here, in statements of their own.
+create table public._t_s20 as
+    select p.person, public._t_running(p.person) as job, public._t_problem() as problem, null::jsonb as climbs
+    from (select public._t_person() as person from generate_series(1, 7)) p;
+alter table public._t_s20 add column n int generated always as identity;
+update public._t_s20 set climbs = jsonb_build_array(
+    public._t_entry(1, 'send', problem, '2026-10-10 15:00:00+00', 2),
+    public._t_entry(2, 'tries', public._t_problem(), '2026-10-10 16:00:00+00', 3),
+    public._t_entry(3, 'send', null, '2026-10-10 17:00:00+00'));
+
+-- (S20) The person's lock comes first. Every call a person makes takes one lock for that
+-- person before anything else, and so does the save, BEFORE it touches a request row: two
+-- callers can then never hold the lock and a row in opposite order, and the save can never run
+-- in between the steps of another call for the same person (the removal of imported climbs and
+-- the release of waiting climbs will take the same lock).
+--   (a) ONE holds the person's lock. The save on TWO waits for it. While it waits it has
+--       locked no request row and has not come near the logbook: another caller can still take
+--       the request row. When ONE lets go, the save goes through.
+--   (b) The same with a real call as the holder: the person's overview, open on ONE.
+--   (c) A lock held for ANOTHER person does not hold the save back.
+--   (d) A save for a request that has ended does not wait for anything: it answers `gone`.
+do $$
+declare
+    r       public._t_s20;
+    v_other uuid := (select person from public._t_s20 where n = 5);
+    v_pid   int;
+    v_free  boolean;
+    v_got   text;
+    v_how   text;
+begin
+    perform public._t_connect();
+    foreach v_how in array array['the bare lock', 'the person''s overview'] loop
+        select t.* into r from public._t_s20 t where t.n = case v_how when 'the bare lock' then 1 else 2 end;
+        perform public._t_connect();
+        perform public._t_be('two', public._t_svc());
+        select t.pid into v_pid from dblink('two', 'select pg_backend_pid()') as t(pid int);
+        perform dblink_exec('one', 'begin');
+        if v_how = 'the bare lock' then
+            perform * from dblink('one', format('select public.logbook_import_lock_person(%L)::text', r.person)) as t(x text);
+        else
+            perform public._t_be('one', r.person);
+            perform * from dblink('one', 'select public.logbook_import_overview()') as t(x jsonb);
+        end if;
+
+        perform dblink_send_query('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs));
+        begin
+            perform public._t_until_two_waits(array['advisory']);
+        exception when others then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (S20) with % held on another connection, the save did not wait for the person''s lock: %', v_how, sqlerrm;
+        end;
+
+        -- While it waits: nothing of the request rows or of the logbook is locked by it.
+        assert not exists (select 1 from pg_locks l
+                           where l.pid = v_pid and l.locktype = 'relation'
+                             and l.relation = 'public.logbook_import_jobs'::regclass
+                             and l.mode <> 'AccessShareLock')
+           and not exists (select 1 from pg_locks l
+                           where l.pid = v_pid and l.locktype = 'relation'
+                             and l.relation in ('public.ascents'::regclass, 'public.logbook_import_waiting'::regclass)),
+            format('FAIL: (S20) waiting for the person''s lock (%s), the save already holds a lock on the request rows or on the logbook', v_how);
+        begin
+            perform 1 from public.logbook_import_jobs j where j.id = r.job for update nowait;
+            raise exception 'undo' using errcode = 'T0025';
+        exception
+            when sqlstate 'T0025' then v_free := true;
+            when lock_not_available then v_free := false;
+        end;
+        assert v_free,
+            format('FAIL: (S20) waiting for the person''s lock (%s), the save already holds the request row', v_how);
+        assert (select j.status = 'running' from public.logbook_import_jobs j where j.id = r.job)
+           and not exists (select 1 from public.ascents a where a.user_id = r.person),
+            'FAIL: (S20) the save wrote before it had the person''s lock';
+
+        perform dblink_exec('one', 'commit');
+        v_got := public._t_two_answer();
+        assert v_got like 'answered: %' and v_got::text like '%"result": "ok"%' and v_got like '%"added": 2%' and v_got like '%"waiting": 1%',
+            format('FAIL: (S20) once %s was let go, the save did not go through: %s', v_how, v_got);
+    end loop;
+
+    -- (c) Another person's lock is no concern of this save.
+    select t.* into r from public._t_s20 t where t.n = 3;
+    perform public._t_connect();
+    perform public._t_be('two', public._t_svc());
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format('select public.logbook_import_lock_person(%L)::text', v_other)) as t(x text);
+    begin
+        select 'answered: ' || t.v::text into v_got
+        from dblink('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs)) as t(v jsonb);
+    -- (A wait ends in the 20 seconds' time limit of the connection. `others` does not take in
+    -- a cancelled statement, so that is named.)
+    exception when query_canceled or others then
+        perform dblink_exec('one', 'rollback');
+        raise exception 'FAIL: (S20) the save waited for a lock held for another person, or failed: %', sqlerrm;
+    end;
+    perform dblink_exec('one', 'commit');
+    assert v_got like '%"result": "ok"%', 'FAIL: (S20) beside another person''s lock the save did not go through: ' || v_got;
+
+    -- (d) A save for a request that is not running answers `gone` at once: it does not wait
+    -- for the person's lock first. (The request of (a) has succeeded; its person's lock is held.)
+    select t.* into r from public._t_s20 t where t.n = 1;
+    perform public._t_connect();
+    perform public._t_be('two', public._t_svc());
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format('select public.logbook_import_lock_person(%L)::text', r.person)) as t(x text);
+    begin
+        select 'answered: ' || t.v::text into v_got
+        from dblink('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs)) as t(v jsonb);
+    exception when query_canceled or others then
+        perform dblink_exec('one', 'rollback');
+        raise exception 'FAIL: (S20) a save for a request that has ended waited for the person''s lock, or failed: %', sqlerrm;
+    end;
+    perform dblink_exec('one', 'commit');
+    assert v_got = 'answered: {"result": "gone"}',
+        'FAIL: (S20) a save for a request that has ended did not answer gone: ' || v_got;
+    perform public._t_topics();
+    raise notice 'PASS: (S20) the save takes the person''s lock before it touches a request row: it waits while the lock is held (bare, and by the person''s own overview), holding nothing of the request rows or the logbook meanwhile, and goes through when the lock is let go; another person''s lock does not hold it back, and a save for a request that has ended answers gone without waiting';
+end $$;
+
+-- (S21) The same save sent twice at once. A save can arrive a second time while the first is
+-- still running: its answer may have been lost on the way. The second waits for the first.
+--   (a) The first commits: the second answers gone and adds nothing. The climbs are there
+--       once, and the request row carries the first save's counts.
+--   (b) The first is rolled back (it failed, or its connection was lost): the second finds the
+--       request still running and saves everything itself.
+do $$
+declare
+    r       public._t_s20;
+    v_first jsonb;
+    v_got   text;
+    v_ends  text;
+begin
+    foreach v_ends in array array['commit', 'rollback'] loop
+        select t.* into r from public._t_s20 t where t.n = case v_ends when 'commit' then 4 else 6 end;
+        perform public._t_connect();
+        perform public._t_be('one', public._t_svc());
+        perform public._t_be('two', public._t_svc());
+        perform dblink_exec('one', 'begin');
+        select t.v into v_first
+        from dblink('one', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs)) as t(v jsonb);
+        assert v_first = '{"result": "ok", "added": 2, "already_there": 0, "waiting": 1, "left_out": 0}'::jsonb,
+            'FAIL: (S21) the first of the two saves did not go through: ' || v_first::text;
+        perform dblink_send_query('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs));
+        begin
+            perform public._t_until_two_waits(array['advisory', 'transactionid', 'tuple']);
+        exception when others then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (S21) the second of two saves at once did not wait for the first: %', sqlerrm;
+        end;
+        perform dblink_exec('one', v_ends);
+        v_got := public._t_two_answer();
+
+        if v_ends = 'commit' then
+            assert v_got = 'answered: {"result": "gone"}',
+                'FAIL: (S21) after the first save committed, the second did not answer gone: ' || v_got;
+        else
+            assert v_got like 'answered: %' and v_got like '%"result": "ok"%' and v_got like '%"added": 2%' and v_got like '%"waiting": 1%',
+                'FAIL: (S21) after the first save was rolled back, the second did not save everything itself: ' || v_got;
+        end if;
+        assert (select count(*) from public.ascents a where a.user_id = r.person) = 2
+           and (select count(*) from public.logbook_import_waiting w where w.user_id = r.person) = 1
+           and (select j.status = 'succeeded'
+                       and j.counts = '{"added": 2, "already_there": 0, "waiting": 1, "left_out": 0}'::jsonb
+                from public.logbook_import_jobs j where j.id = r.job),
+            format('FAIL: (S21) after two saves at once (the first ended in a %s) the climbs are not there exactly once, or the request row does not carry the counts of the save that went through', v_ends);
+    end loop;
+    perform public._t_topics();
+    raise notice 'PASS: (S21) of the same save sent twice at once, the second waits: when the first commits it answers gone and adds nothing; when the first is rolled back it saves everything itself. Either way the climbs are there once';
+end $$;
+
+-- (S22) A try logged by hand at the very moment of the save. The person logs a try on a
+-- problem and day for which the save carries a tries entry, and their write is not committed
+-- yet when the save looks: the save cannot see it. 0002's unique index would then refuse the
+-- save's row, and the whole save with it. It does not: the save waits for the person's write,
+--   (a) and when that commits, counts the entry as already there, leaving the person's row as
+--       it is;
+--   (b) and when that is rolled back, adds its row.
+do $$
+declare
+    r      public._t_s20;
+    v_rows jsonb;
+    v_hand uuid;
+    v_got  text;
+    v_ends text;
+begin
+    foreach v_ends in array array['commit', 'rollback'] loop
+        select t.* into r from public._t_s20 t where t.n = case v_ends when 'commit' then 5 else 7 end;
+        v_rows := jsonb_build_array(public._t_entry(9, 'tries', r.problem, '2026-10-10 15:00:00+00', 3));
+        v_hand := gen_random_uuid();
+        perform public._t_connect();
+        perform public._t_be('one', r.person);
+        perform public._t_be('two', public._t_svc());
+        perform dblink_exec('one', 'begin');
+        perform dblink_exec('one', format(
+            $q$insert into public.ascents (id, user_id, date, source_catalog_id, tries, sent, board_layout_id)
+               values (%L, %L, '2026-10-10 09:00:00+00', %L, 4, false, 7)$q$, v_hand, r.person, r.problem));
+        perform dblink_send_query('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, v_rows));
+        begin
+            perform public._t_until_two_waits(array['transactionid', 'tuple', 'spectoken']);
+        exception when others then
+            perform dblink_exec('one', 'rollback');
+            raise exception 'FAIL: (S22) the save did not meet the person''s uncommitted row: %', sqlerrm;
+        end;
+        perform dblink_exec('one', v_ends);
+        v_got := public._t_two_answer();
+
+        if v_ends = 'commit' then
+            assert v_got = 'answered: {"added": 0, "result": "ok", "waiting": 0, "left_out": 0, "already_there": 1}',
+                'FAIL: (S22) a try logged by hand at the moment of the save: the save did not count its entry as already there: ' || v_got;
+            assert public._t_on(r.person, r.problem) = '[{"sent": false, "tries": 4, "imported": false, "deleted": false}]'::jsonb
+               and (select a.id = v_hand from public.ascents a where a.user_id = r.person),
+                'FAIL: (S22) the person''s own row is not the one row of that problem and day, as they wrote it';
+        else
+            assert v_got = 'answered: {"added": 1, "result": "ok", "waiting": 0, "left_out": 0, "already_there": 0}',
+                'FAIL: (S22) after the person''s write was rolled back, the save did not add its row: ' || v_got;
+            assert public._t_on(r.person, r.problem) = '[{"sent": false, "tries": 3, "imported": true, "deleted": false}]'::jsonb,
+                'FAIL: (S22) after the person''s write was rolled back, the import''s row is not the one row of that problem and day';
+        end if;
+        assert (select j.status = 'succeeded' from public.logbook_import_jobs j where j.id = r.job),
+            'FAIL: (S22) the request did not end as succeeded';
+    end loop;
+    perform dblink_disconnect('one');
+    perform dblink_disconnect('two');
+    perform public._t_topics();
+    raise notice 'PASS: (S22) a try the person logs by hand at the very moment of the save never makes the save fail on the unique index: the save waits for their write, then counts its entry as already there (their row is left as it is) or, if their write was undone, adds its row';
+end $$;
+drop table public._t_s20;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (S23) NAMED SAFETY PROPERTY: a climb logged by hand is byte-for-byte unchanged by a save.
+-- The blocks above show it rule by rule. This one shows it at a size and in combinations nobody
+-- wrote down: a logbook of about a hundred climbs by hand and an import of 150 climbs, both made
+-- up from a fixed seed, on the same thirty problems over the same six days, so that the two
+-- meet in every way the rules know (sends and tries on one day, several entries a day, days of
+-- the person's that are not UTC days, deleted climbs, climbs that wait).
+-- After a first save, after the same save again, after the person has changed imported climbs
+-- by hand (more tries, which makes a row their own; deleted; brought back; given stars), and
+-- after a third save with grown totals and some fifty more sends, and that save again:
+--   • every climb of the person's that does not carry the mark is exactly as it was: every
+--     column, the place the row is stored at, the transaction that wrote it;
+--   • the save did not raise, on the unique index or anything else;
+--   • added, already there and waiting add up to the climbs that were sent, and left out is the
+--     number that was passed;
+--   • what was added is what is new in the logbook, and what waits is what the catalog lacks;
+--   • no tries row of the import is left on a problem and day for which the import has a send;
+--   • the same save a second time writes nothing at all.
+-- (The climbs here carry a number at the end of their comment, the one they were made up
+-- under. What the person does below is chosen by that number and never by chance over the
+-- order rows happen to be read in, so that every run does the same.)
+create function public._t_n(p_comment text) returns int
+    language sql immutable
+as $f$ select case when p_comment ~ ' [0-9]+$' then split_part(p_comment, ' ', 2)::int end $f$;
+
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_probs  text[];
+    v_list   jsonb;
+    v_more   jsonb;
+    v_hand   jsonb;
+    v_all    jsonb;
+    v_got    jsonb;
+    v_live   bigint;
+    v_n      int;
+    v_edits  bigint[];
+    v_first  jsonb;
+    v_third  jsonb;
+    v_tries  bigint;
+    v_out    bigint;
+begin
+    perform setseed(0.25);
+    select array_agg(public._t_problem('6B', case when g <= 2 then 5 else 7 end)) into v_probs from generate_series(1, 30) g;
+
+    -- The logbook by hand, written by the person through the API's role. A tries row that would
+    -- be a second one for its problem and UTC day is left out, as the unique index has it.
+    v_n := public._t_as(v_p, format($q$
+        insert into public.ascents (id, user_id, date, source_catalog_id, problem_name, problem_grade, voted_grade,
+                                    tries, stars, comment, sent, board_layout_id)
+        select gen_random_uuid(), %L, h.at, h.problem, 'By hand', '6A', '6A', h.tries, h.stars, 'mine ' || h.n, h.sent, 7
+        from (select g as n,
+                     (%L::text[])[1 + floor(random() * 30)::int] as problem,
+                     '2026-10-08 00:00:00+00'::timestamptz + floor(random() * 8640) * interval '1 minute' as at,
+                     1 + floor(random() * 6)::int as tries,
+                     floor(random() * 6)::int as stars,
+                     random() < 0.55 as sent
+              from generate_series(1, 110) g) h
+        on conflict do nothing$q$, v_p, v_probs));
+    assert v_n between 90 and 110, 'FAIL: (S23) the logbook by hand was not written: ' || v_n;
+    v_n := public._t_as(v_p, 'update public.ascents set deleted = true where public._t_n(comment) % 5 = 0');
+    assert v_n > 5, 'FAIL: (S23) the person deleted too few climbs for this block to show much: ' || v_n;
+    -- A climb on a problem of the person's own, which no import touches.
+    perform public._t_as(v_p, format(
+        $q$insert into public.ascents (id, user_id, date, tries, sent) values (gen_random_uuid(), %L, '2026-10-10 12:00:00+00', 2, false)$q$, v_p));
+
+    -- The import: sends and tries entries, one in ten on a problem the catalog lacks. A third
+    -- come with no day_start, a third with the day of someone two hours ahead of UTC, a third
+    -- with the day of someone ten hours ahead.
+    select jsonb_agg(public._t_entry(e.n, e.kind, e.problem, e.at, e.tries,
+               jsonb_build_object(
+                   'stars', e.stars, 'comment', 'imported ' || e.n,
+                   'hold_key', encode(sha256(convert_to('s23 problem ' || (e.n % 5), 'UTF8')), 'hex'),
+                   'day_start', case when e.ahead = 0 then null
+                                     else (date_trunc('day', (e.at at time zone 'utc') + e.ahead * interval '1 hour')
+                                           - e.ahead * interval '1 hour') at time zone 'utc' end))
+           order by e.n)
+    into v_list
+    from (select g as n,
+                 case when random() < 0.55 then 'send' else 'tries' end as kind,
+                 case when random() < 0.9 then v_probs[1 + floor(random() * 30)::int] end as problem,
+                 '2026-10-08 00:00:00+00'::timestamptz + floor(random() * 8640) * interval '1 minute' as at,
+                 1 + floor(random() * 6)::int as tries,
+                 floor(random() * 6)::int as stars,
+                 (array[0, 2, 10])[1 + floor(random() * 3)::int] as ahead
+          from generate_series(1, 150) g) e;
+
+    -- The first save.
+    v_hand := public._t_by_hand(v_p);
+    v_got := public._t_save(public._t_running(v_p), v_list, 3);
+    assert public._t_by_hand(v_p) = v_hand,
+        'FAIL: (S23) the first save wrote a climb the person logged by hand';
+    assert (v_got ->> 'added')::int + (v_got ->> 'already_there')::int + (v_got ->> 'waiting')::int = 150
+       and v_got ->> 'left_out' = '3' and v_got ->> 'result' = 'ok',
+        'FAIL: (S23) the counts of the first save do not add up to the 150 climbs sent, with 3 left out: ' || v_got::text;
+    assert (v_got ->> 'added')::int >= 20 and (v_got ->> 'already_there')::int >= 20 and (v_got ->> 'waiting')::int >= 5,
+        'FAIL: (S23) the first save did not add, skip and park enough climbs for this block to show much: ' || v_got::text;
+    select count(*) into v_live from public.ascents a where a.user_id = v_p and a.imported and not a.deleted;
+    assert v_live = (v_got ->> 'added')::int
+       and (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = v_live,
+        format('FAIL: (S23) the first save says %s added, and the logbook has %s new climbs', v_got ->> 'added', v_live);
+    assert (select count(*) from public.logbook_import_waiting w where w.user_id = v_p) = (v_got ->> 'waiting')::int
+       and (v_got ->> 'waiting')::int = (select count(*) from jsonb_array_elements(v_list) e where e ->> 'source_catalog_id' is null),
+        'FAIL: (S23) what waits is not exactly the climbs on problems the catalog lacks';
+    assert not exists (
+        select 1 from public.ascents a
+        join jsonb_array_elements(v_list) e
+          on e ->> 'kind' = 'send' and e ->> 'source_catalog_id' = a.source_catalog_id
+         and ((e ->> 'date')::timestamptz at time zone 'utc')::date = (a.date at time zone 'utc')::date
+        where a.user_id = v_p and a.imported and not a.sent and not a.deleted),
+        'FAIL: (S23) a tries row of the import is left on a problem and day for which the import has a send';
+
+    v_first := v_got;
+    select count(*) into v_tries from public.ascents a where a.user_id = v_p and a.imported and not a.sent and not a.deleted;
+    assert v_tries >= 8, 'FAIL: (S23) the first save added too few tries rows for this block to show much: ' || v_tries;
+
+    -- The same save again.
+    v_all := public._t_all();
+    v_got := public._t_save(public._t_running(v_p), v_list, 3);
+    assert v_got ->> 'added' = '0' and (v_got ->> 'already_there')::int + (v_got ->> 'waiting')::int = 150,
+        'FAIL: (S23) the same save again added a climb: ' || v_got::text;
+    assert public._t_all() -> 'ascents' = v_all -> 'ascents' and public._t_all() -> 'waiting' = v_all -> 'waiting',
+        'FAIL: (S23) the same save again wrote a climb or a waiting climb';
+
+    -- The person, through the API: more tries on some imported tries rows (those are their own
+    -- from then on), some imported climbs deleted, one deleted send brought back (their own
+    -- too), stars on some, and a few new climbs.
+    v_edits := array[
+        public._t_as(v_p, 'update public.ascents set tries = tries + 2
+                           where imported and not sent and not deleted and public._t_n(comment) % 2 = 0'),
+        public._t_as(v_p, 'update public.ascents set deleted = true
+                           where imported and not deleted and public._t_n(comment) % 4 = 1'),
+        public._t_as(v_p, 'update public.ascents set deleted = false
+                           where id = (select id from public.ascents where imported and sent and deleted
+                                       order by public._t_n(comment) limit 1)'),
+        public._t_as(v_p, 'update public.ascents set stars = 5
+                           where imported and not deleted and public._t_n(comment) % 5 = 2')];
+    assert v_edits[1] >= 2 and v_edits[2] >= 3 and v_edits[3] = 1 and v_edits[4] >= 3,
+        'FAIL: (S23) the person did not change enough of their imported climbs for this block to show much (more tries, deleted, brought back, stars): '
+        || v_edits::text;
+    perform public._t_hand(v_p, v_probs[1 + g % 30], '2026-10-09 06:00:00+00'::timestamptz + g * interval '7 hours', true)
+    from generate_series(1, 6) g;
+
+    -- The third save: totals that grew, 30 more sends on the same problems and days, and a send
+    -- for most of the days that have a tries row, the import's own and the person's alike.
+    select jsonb_agg(case when e ->> 'kind' = 'tries' and random() < 0.5
+                          then e || jsonb_build_object('tries', (e ->> 'tries')::int + 1 + floor(random() * 3)::int)
+                          else e end order by (e ->> 'entry_id')::int)
+    into v_more from jsonb_array_elements(v_list) e;
+    select v_more || jsonb_agg(public._t_entry(1000 + g, 'send', v_probs[1 + floor(random() * 30)::int],
+                                               '2026-10-08 00:00:00+00'::timestamptz + floor(random() * 8640) * interval '1 minute',
+                                               1 + floor(random() * 9)::int))
+    into v_more from generate_series(1, 30) g;
+    select v_more || jsonb_agg(public._t_entry(2000 + t.n, 'send', t.source_catalog_id, t.date + interval '20 minutes', t.tries + 2)),
+           count(*)
+    into v_more, v_n
+    from (select a.source_catalog_id, a.date, a.tries,
+                 row_number() over (order by a.imported, public._t_n(a.comment)) as n
+          from public.ascents a
+          where a.user_id = v_p and not a.sent and not a.deleted and a.source_catalog_id = any (v_probs)
+            and public._t_n(a.comment) % 10 < 7) t;
+    assert v_n >= 10, 'FAIL: (S23) too few days with a tries row got a send for this block to show much: ' || v_n;
+
+    v_hand := public._t_by_hand(v_p);
+    select count(*) into v_live from public.ascents a where a.user_id = v_p and a.imported;
+    v_got := public._t_save(public._t_running(v_p), v_more, 0);
+    assert public._t_by_hand(v_p) = v_hand,
+        'FAIL: (S23) the third save wrote a climb the person logged by hand, or one they had made their own';
+    assert (v_got ->> 'added')::int + (v_got ->> 'already_there')::int + (v_got ->> 'waiting')::int = jsonb_array_length(v_more)
+       and jsonb_array_length(v_more) >= 190 and v_got ->> 'left_out' = '0',
+        format('FAIL: (S23) the counts of the third save do not add up to the %s climbs sent: %s', jsonb_array_length(v_more), v_got);
+    assert (v_got ->> 'added')::int >= 5
+       and (select count(*) from public.ascents a where a.user_id = v_p and a.imported) = v_live + (v_got ->> 'added')::int,
+        'FAIL: (S23) what the third save says it added is not what is new among the imported climbs: ' || v_got::text;
+    assert not exists (
+        select 1 from public.ascents a
+        join jsonb_array_elements(v_more) e
+          on e ->> 'kind' = 'send' and e ->> 'source_catalog_id' = a.source_catalog_id
+         and ((e ->> 'date')::timestamptz at time zone 'utc')::date = (a.date at time zone 'utc')::date
+        where a.user_id = v_p and a.imported and not a.sent and not a.deleted),
+        'FAIL: (S23) after the third save a tries row of the import is left on a problem and day for which the import has a send';
+
+    v_third := v_got;
+    select count(*) into v_out from public.ascents a where a.user_id = v_p and a.imported and not a.sent and a.deleted;
+    assert v_out >= 3, 'FAIL: (S23) too few tries rows of the import gave way to a send for this block to show much: ' || v_out;
+
+    v_all := public._t_all();
+    v_got := public._t_save(public._t_running(v_p), v_more, 0);
+    assert v_got ->> 'added' = '0'
+       and public._t_all() -> 'ascents' = v_all -> 'ascents' and public._t_all() -> 'waiting' = v_all -> 'waiting',
+        'FAIL: (S23) the third save sent again wrote something: ' || v_got::text;
+    perform public._t_topics();
+    raise notice 'PASS: (S23) NAMED SAFETY PROPERTY: a climb logged by hand is byte-for-byte unchanged by a save. Over a made-up logbook of % climbs without the mark and two imports (% climbs: % added, % already there, % waiting, % of the added tries rows; then % climbs: % added, % already there, with % deleted tries rows of the import behind it), no unmarked row was written, no save raised, the counts added up, and every save sent a second time wrote nothing',
+        (select count(*) from jsonb_object_keys(v_hand)), jsonb_array_length(v_list), v_first ->> 'added', v_first ->> 'already_there',
+        v_first ->> 'waiting', v_tries, jsonb_array_length(v_more), v_third ->> 'added', v_third ->> 'already_there', v_out;
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- (S24) One import from end to end, and a second one, through the functions as they are meant
+-- to be used together: the person's request, the import service's pickup and stages, the save,
+-- and the person's overview. Every step is a statement of its own here, as every call is a
+-- transaction of its own through the API, so the times in the rows are real.
+--   The person has one send they logged by hand, typed in at 46 minutes past their own
+--   midnight (they are two hours ahead of UTC, so it is stored on the UTC day before).
+--   The import carries six climbs: that same send (already there); three more sends, two of
+--   them with a comment; a tries entry; and a send on a problem the catalog lacks. One further
+--   climb was left out by the import service.
+--   First import:  4 added, 1 already there, 1 waiting, 1 left out.
+--   Second import: 0 added, 5 already there, 1 waiting, 1 left out, and no row is written.
+create function public._t_ask(p_uid uuid, p_sql text) returns jsonb
+    language plpgsql
+as $f$
+declare v jsonb;
+begin
+    perform set_config('test.uid', coalesce(p_uid::text, ''), true);
+    set local role authenticated;
+    execute p_sql into v;
+    reset role;
+    perform set_config('test.uid', '', true);
+    return v;
+end $f$;
+
+create table public._t_s24 as
+    select p.id as person, gen_random_uuid() as job1, gen_random_uuid() as job2,
+           public._t_problem() as hand_problem, null::uuid as by_hand, null::jsonb as climbs,
+           null::jsonb as hand_before, null::jsonb as all_before, null::timestamptz as newest_before
+    from (select public._t_person() as id) p;
+insert into public.profiles (id, display_name) select person, 'End to end' from public._t_s24;
+insert into public.logbook_import_access (user_id) select person from public._t_s24;
+update public.logbook_import_config set enabled = true, last_sweep_at = now(), key_id = 'key-1' where id;
+
+-- The person: their own send, then the request.
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    update public._t_s24
+       set by_hand = public._t_hand(s.person, s.hand_problem, '2026-10-09 22:46:00+00', true, 7),
+           climbs = jsonb_build_array(
+               public._t_entry(1, 'send', s.hand_problem, '2026-10-10 16:00:00+00', 4, '{"day_start": "2026-10-09T22:00:00+00:00", "comment": "from the import"}'),
+               public._t_entry(2, 'send', public._t_problem(), '2026-10-10 16:10:00+00', 1, '{"day_start": "2026-10-09T22:00:00+00:00", "comment": "flashed"}'),
+               public._t_entry(3, 'send', public._t_problem(), '2026-10-11 16:00:00+00', 2, '{"day_start": "2026-10-10T22:00:00+00:00"}'),
+               public._t_entry(4, 'send', public._t_problem(), '2026-10-12 16:00:00+00', 6, '{"day_start": "2026-10-11T22:00:00+00:00", "comment": "at last"}'),
+               public._t_entry(5, 'tries', public._t_problem(), '2026-10-12 17:00:00+00', 3, '{"day_start": "2026-10-11T22:00:00+00:00"}'),
+               public._t_entry(6, 'send', null, '2026-10-12 18:00:00+00', 2, '{"day_start": "2026-10-11T22:00:00+00:00", "name": "Not in the catalog"}'));
+    v_got := public._t_ask(s.person, 'select public.logbook_import_overview()');
+    assert v_got @> '{"available": true, "open_job": null, "imported_count": 0, "waiting_count": 0}'::jsonb,
+        'FAIL: (S24) before the import the overview does not say available with nothing imported: ' || v_got::text;
+    v_got := public._t_ask(s.person, format('select public.request_logbook_import(%L, %L, %L)',
+                                            s.job1, 'key-1', rpad('', 683, 'U2VhbGVk') || '='));
+    assert v_got = '{"result": "ok"}'::jsonb, 'FAIL: (S24) the request was not accepted: ' || v_got::text;
+end $$;
+-- The import service: the pickup and the stages.
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    v_got := public._t_ask(public._t_svc(), 'select coalesce(jsonb_agg(to_jsonb(c)), ''[]''::jsonb) from public.logbook_import_claim() c');
+    assert jsonb_array_length(v_got) = 1 and v_got -> 0 ->> 'job_id' = s.job1::text and v_got -> 0 ->> 'user_id' = s.person::text,
+        'FAIL: (S24) the pickup did not hand the request over: ' || left(v_got::text, 200);
+    assert public._t_ask(public._t_svc(), format('select public.logbook_import_stage(%L, %L)', s.job1, 'reading')) = '{"result": "ok"}'::jsonb
+       and public._t_ask(public._t_svc(), format('select public.logbook_import_stage(%L, %L)', s.job1, 'saving')) = '{"result": "ok"}'::jsonb,
+        'FAIL: (S24) the stages were not accepted';
+    update public._t_s24 set hand_before = public._t_by_hand(s.person);
+end $$;
+-- The save.
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    v_got := public._t_ask(public._t_svc(), format('select public.logbook_import_save(%L, %L::jsonb, 1)', s.job1, s.climbs));
+    assert v_got = '{"result": "ok", "added": 4, "already_there": 1, "waiting": 1, "left_out": 1}'::jsonb,
+        'FAIL: (S24) the first import did not answer 4 added, 1 already there, 1 waiting, 1 left out: ' || v_got::text;
+    assert (select j.status = 'succeeded' and j.stage is null and j.finished_at = now() and not j.seen
+                   and j.counts = '{"added": 4, "already_there": 1, "waiting": 1, "left_out": 1}'::jsonb
+            from public.logbook_import_jobs j where j.id = s.job1),
+        'FAIL: (S24) the request row does not read succeeded with the four counts';
+    assert public._t_by_hand(s.person) = s.hand_before
+       and (select a.tries = 7 and a.stars = 2 and a.comment = 'my own words' and a.problem_name = 'Logged by hand'
+                   and not a.imported and a.updated_at < now()
+            from public.ascents a where a.id = s.by_hand),
+        'FAIL: (S24) the send the person logged by hand was written by the import';
+    assert (select count(*) filter (where a.sent) = 3 and count(*) filter (where not a.sent) = 1
+                   and count(*) filter (where a.comment <> '') = 2 and count(*) = 4
+            from public.ascents a where a.user_id = s.person and a.imported and not a.deleted),
+        'FAIL: (S24) the logbook does not hold the import''s three sends and one tries row, two of them with a comment';
+    assert (select count(*) = 1 and min(w.problem_name) = 'Not in the catalog' from public.logbook_import_waiting w where w.user_id = s.person),
+        'FAIL: (S24) the climb on a problem the catalog lacks does not wait';
+    -- A save that comes late answers gone.
+    v_got := public._t_ask(public._t_svc(), format('select public.logbook_import_save(%L, %L::jsonb, 1)', s.job1, s.climbs));
+    assert v_got = '{"result": "gone"}'::jsonb, 'FAIL: (S24) a late save did not answer gone: ' || v_got::text;
+end $$;
+-- The person looks, and asks again.
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    v_got := public._t_ask(s.person, 'select public.logbook_import_overview()');
+    assert v_got @> '{"open_job": null, "imported_count": 4, "waiting_count": 1}'::jsonb
+       and v_got -> 'unseen' @> jsonb_build_object('id', s.job1, 'status', 'succeeded', 'seen', false,
+               'counts', '{"added": 4, "already_there": 1, "waiting": 1, "left_out": 1}'::jsonb)
+       and jsonb_array_length(v_got -> 'past_imports') = 1,
+        'FAIL: (S24) after the import the overview does not show it: 4 imported, 1 waiting, the request not yet seen with its counts: ' || v_got::text;
+    v_got := public._t_ask(s.person, format('select public.request_logbook_import(%L, %L, %L)',
+                                            s.job2, 'key-1', rpad('', 683, 'U2VhbGVk') || '='));
+    assert v_got = '{"result": "ok"}'::jsonb, 'FAIL: (S24) the second request was not accepted: ' || v_got::text;
+end $$;
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    v_got := public._t_ask(public._t_svc(), 'select coalesce(jsonb_agg(to_jsonb(c)), ''[]''::jsonb) from public.logbook_import_claim() c');
+    assert v_got -> 0 ->> 'job_id' = s.job2::text, 'FAIL: (S24) the second pickup did not hand the second request over';
+    update public._t_s24
+       set all_before = public._t_all(),
+           newest_before = (select max(a.updated_at) from public.ascents a where a.user_id = s.person);
+end $$;
+-- The second save, of the same climbs.
+do $$
+declare
+    s     public._t_s24 := (select t from public._t_s24 t);
+    v_got jsonb;
+begin
+    assert s.newest_before < now(), 'FAIL: (S24) the second save does not run in a later transaction than the first';
+    v_got := public._t_ask(public._t_svc(), format('select public.logbook_import_save(%L, %L::jsonb, 1)', s.job2, s.climbs));
+    assert v_got = '{"result": "ok", "added": 0, "already_there": 5, "waiting": 1, "left_out": 1}'::jsonb,
+        'FAIL: (S24) the second import did not answer 0 added, 5 already there, 1 waiting, 1 left out: ' || v_got::text;
+    assert (select count(*) from public.ascents a where a.user_id = s.person and a.updated_at > s.newest_before) = 0,
+        'FAIL: (S24) the second import touched a climb (its updated_at moved)';
+    assert public._t_all() -> 'ascents' = s.all_before -> 'ascents' and public._t_all() -> 'waiting' = s.all_before -> 'waiting',
+        'FAIL: (S24) the second import wrote a climb or a waiting climb';
+    v_got := public._t_ask(s.person, 'select public.logbook_import_overview()');
+    assert v_got @> '{"open_job": null, "imported_count": 4, "waiting_count": 1}'::jsonb
+       and jsonb_array_length(v_got -> 'past_imports') = 2
+       and v_got -> 'unseen' @> jsonb_build_object('id', s.job2, 'counts', '{"added": 0, "already_there": 5, "waiting": 1, "left_out": 1}'::jsonb),
+        'FAIL: (S24) after the second import the overview does not show 4 imported, 1 waiting and two past imports: ' || v_got::text;
+    raise notice 'PASS: (S24) one import from end to end (request, pickup, stages, save, overview): 4 added, 1 already there, 1 waiting, 1 left out, the send the person logged by hand untouched; a late save answers gone; a second import of the same climbs adds 0 and writes no row';
+end $$;
+update public.logbook_import_config set enabled = false, last_sweep_at = null, key_id = '' where id;
+delete from realtime.messages;
+drop table public._t_s24;
+
+-- (S25) No DELETE and no UPDATE without a WHERE in the save. A hosted project refuses such a
+-- statement on the connections the API uses, and that reaches the statements inside a function
+-- called over the API, as the save is. This image has no such rule, so the source is read, as
+-- the database stores it, with the reader of 0024's assertion file. The reader is first tried
+-- on statements whose answer is known, and it must find every statement of the save: the eight
+-- that update or delete (five on the list of climbs the save works on, two on the logbook, one
+-- on the request row).
+do $$
+declare
+    r record;
+begin
+    select * into r from public._t_dml(
+        'update t set a = 1; delete from t where true; with x as (delete from t returning *) select 1 from x where true; '
+        'insert into t values (1) on conflict (id) do update set a = 2; perform 1 from t for update; '
+        'with d as (select 1), u as (update t set a = 1 from d where t.id = 1) delete from t using d;');
+    assert r.statements = 5 and r.without_where = array['update t set a ;', 'delete from t returning )', 'delete from t using d ;'],
+        'FAIL: (S25) the reader does not find the statements without a WHERE in a text whose answer is known: '
+        || r.statements || ' ' || r.without_where::text;
+
+    select * into r from public._t_dml((select p.prosrc from pg_proc p
+                                        where p.oid = 'public.logbook_import_save(uuid, jsonb, integer)'::regprocedure));
+    assert r.statements = 8,
+        'FAIL: (S25) the reader found ' || r.statements || ' UPDATE and DELETE statements in the save, not the 8 it has: either the function changed (then change this number) or the reader misses some';
+    assert r.without_where = '{}',
+        'FAIL: (S25) the save has a DELETE or an UPDATE without a WHERE, which a hosted project refuses over the API: ' || r.without_where::text;
+
+    -- The other functions of this file have none at all.
+    for r in
+        select p.proname::text as name, d.statements
+        from pg_proc p, public._t_dml(p.prosrc) d
+        where p.pronamespace = 'public'::regnamespace
+          and p.proname in ('ascents_pin_imported', 'logbook_import_quiet_nudges', 'ascents_emit_activity', 'catalog_hold_key')
+    loop
+        assert r.statements = 0, format('FAIL: (S25) %s has an UPDATE or a DELETE: look at its WHERE, and name it in this block', r.name);
+    end loop;
+    raise notice 'PASS: (S25) every UPDATE and DELETE of the save (8 statements) has a WHERE of its own, so none is refused where a hosted project refuses a statement without one';
+end $$;
+
+-- (S26) Only at READ COMMITTED. The save takes a lock and then decides on what it reads, which
+-- is sound only when a statement sees what was committed while it waited. Under a frozen
+-- snapshot it raises instead, as the other functions of the import service do, and writes
+-- nothing. (Everyone else is still told that they are not the import service.)
+begin isolation level repeatable read;
+do $$
+declare
+    v_p      uuid := public._t_person();
+    v_job    uuid := public._t_running(v_p);
+    v_rows   jsonb := jsonb_build_array(public._t_entry(1, 'send', public._t_problem(), '2026-10-10 15:00:00+00'));
+    v_before jsonb := public._t_all();
+    v_got    text;
+begin
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, v_rows);
+    assert v_got = '25000: the logbook import must run at READ COMMITTED isolation, not repeatable read',
+        'FAIL: (S26) the import service ran the save at REPEATABLE READ: ' || v_got;
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', v_job, '[]'::jsonb);
+    assert v_got = '25000: the logbook import must run at READ COMMITTED isolation, not repeatable read',
+        'FAIL: (S26) the import service ran a save with no climbs at REPEATABLE READ: ' || v_got;
+    v_got := public._t_save_as(v_p, 'authenticated', v_job, v_rows);
+    assert v_got = '42501: not the import service',
+        'FAIL: (S26) a person calling the save at REPEATABLE READ was told: ' || v_got;
+    assert public._t_all() = v_before, 'FAIL: (S26) a save refused for its isolation level wrote something';
+    raise notice 'PASS: (S26) above READ COMMITTED the save raises instead of deciding on a frozen snapshot, and writes nothing';
+end $$;
+rollback;
+
+-- (S27) Where 0022 has been applied, no client role may run emit_ascent_activity(): it takes
+-- EXECUTE from PUBLIC, anon and authenticated. The import service's account is a client role's
+-- account, and the save must still send the board's nudge. It does: it calls the helper as its
+-- own owner. (0022 is not in this chain. Its revoke is made here, inside a transaction that is
+-- rolled back.)
+begin;
+revoke all on function public.emit_ascent_activity(uuid, int) from public, anon, authenticated;
+do $$
+declare
+    v_p    uuid := public._t_person();
+    v_s    uuid := public._t_session(v_p, 7);
+    v_sent jsonb;
+    v_got  text;
+begin
+    v_got := public._t_try(public._t_svc(), format('select public.emit_ascent_activity(%L, 7)::text', v_p));
+    assert v_got = '42501: permission denied for function emit_ascent_activity',
+        'FAIL: (S27) with 0022''s revoke in place the import service''s account still runs emit_ascent_activity() itself, so this block shows nothing: ' || v_got;
+    perform public._t_nudges();
+    v_got := public._t_save_as(public._t_svc(), 'authenticated', public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'send', public._t_problem(), '2026-10-10 15:00:00+00'),
+        public._t_entry(2, 'send', public._t_problem(), '2026-10-10 16:00:00+00')));
+    assert v_got like 'answered: %' and v_got like '%"added": 2%',
+        'FAIL: (S27) with emit_ascent_activity() closed to client roles the save did not go through: ' || v_got;
+    select coalesce(jsonb_agg(n), '[]'::jsonb) into v_sent
+    from jsonb_array_elements(public._t_nudges()) n where n ->> 'topic' like 'session:%';
+    assert v_sent = public._t_one_nudge(v_p, v_s),
+        'FAIL: (S27) with emit_ascent_activity() closed to client roles the save did not send the board''s one nudge: ' || left(v_sent::text, 300);
+    raise notice 'PASS: (S27) with emit_ascent_activity() closed to every client role, as 0022 leaves it, the save still sends the board''s one nudge';
+end $$;
+rollback;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (B) The back-out. The migration's manual steps end with two statements for the day a logbook

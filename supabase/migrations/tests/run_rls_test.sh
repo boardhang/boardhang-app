@@ -996,6 +996,9 @@ run_case "$HERE/0024_logbook_import_jobs_rls.sql" \
 
 # 0025: the part of the logbook import that writes climbs. Same chain, then 0024, 0025, 0024,
 # 0025: 0025 needs 0024, and both say they are safe to run on top of themselves and each other.
+# Between the two rounds, 0025_logbook_import_save_between_runs.sql (not a migration) saves one
+# import and keeps a picture of it and of the config row's id secret, so that the second round
+# runs on a database in use, and the assertions start by comparing.
 run_case "$HERE/0025_logbook_import_save_rls.sql" \
   "$HERE/stub_default_privileges.sql" \
   "$HERE/../0002_logbook_sync.sql" \
@@ -1007,6 +1010,7 @@ run_case "$HERE/0025_logbook_import_save_rls.sql" \
   "$HERE/stub_cron.sql" \
   "$HERE/../0024_logbook_import_jobs.sql" \
   "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/0025_logbook_import_save_between_runs.sql" \
   "$HERE/../0024_logbook_import_jobs.sql" \
   "$HERE/../0025_logbook_import_save.sql"
 
