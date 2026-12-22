@@ -1,6 +1,6 @@
 // The persistent app shell — the root route's chrome, rendered for every route:
-// a pinned three-slot header (environment-banner slot / navbar with the account
-// menu / optional SessionPill slot), the routed <Outlet/>, and the bottom
+// a pinned three-slot header (environment-banner slot / navbar with the board name
+// and the account menu / optional SessionPill slot), the routed <Outlet/>, and the bottom
 // Navigation. The header is a frosted `position: sticky` bar at the top of the
 // scroll region, so content scrolls under it and blurs through; it lifts a shadow
 // once scrolled.
@@ -10,19 +10,22 @@
 // router-aware seam (plan §6.4): it owns
 //   • the debounced local-input → `?q` writer (replace, so typing doesn't stack history),
 //   • the URL→input resync (Back / deep-link / board-switch change `?q` under us),
-//   • which home tab the collapsed catalog nav shows (origin), and
-//   • dropping a pending `?q` write when the board changes.
+//   • which tab the collapsed catalog nav shows (origin),
+//   • dropping a pending `?q` write when the board changes, and
+//   • keeping the catalog and the active board in step (useFollowActiveBoard).
 // Navigation itself stays fully prop-driven.
 
-import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
-import { useMatchRoute, useNavigate, useSearch } from '@tanstack/react-router'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
+import { useLocation, useMatchRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import { AccountMenu } from '../auth/AccountMenu'
 import { BottomSlotContext } from './bottomSlot'
 import { HeaderFilterSlotContext } from './headerFilterSlot'
 import { HeaderSessionSlotContext } from './headerSessionSlot'
 import { useBoardStore } from '../board/boardStore'
 import { catalogNavTarget } from '../catalog/catalogNav'
-import { Navigation, type NavView } from './Navigation'
+import { BoardsDrawer } from '../boards/BoardsDrawer'
+import { useFollowActiveBoard } from '../boards/useFollowActiveBoard'
+import { Navigation, type HomeTab, type NavTarget, type NavView } from './Navigation'
 import { Toaster } from '@/components/ui/sonner'
 import { BleBrowserBanner } from './BleBrowserBanner'
 import { InstallBanner } from './InstallBanner'
@@ -52,15 +55,22 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const urlQuery = onCatalog ? (search.q ?? '') : ''
 
   const onLists = matchRoute({ to: '/lists' }) !== false || matchRoute({ to: '/lists/$listId' }) !== false
+  // Home is the current tab on `/` and on the first-run page (Home before a board is
+  // added). Every other route (add and edit, join, the logbook import) belongs to no tab.
+  const onHome = matchRoute({ to: '/' }) !== false || matchRoute({ to: '/boards' }) !== false
   const view: NavView = onCatalog
     ? 'catalog'
-    : matchRoute({ to: '/logbook' })
-      ? 'logbook'
-      : matchRoute({ to: '/settings' })
-        ? 'settings'
-        : onLists
-          ? 'lists'
-          : 'boards'
+    : onHome
+      ? 'home'
+        : matchRoute({ to: '/logbook' })
+          ? 'logbook'
+          : matchRoute({ to: '/settings' })
+            ? 'settings'
+            : onLists
+              ? 'lists'
+              : 'none'
+
+  useFollowActiveBoard()
 
   // Rehydrate any active collaboration session once on app start (R11): restores the pill +
   // per-member chip selections from localStorage, retiring a locally-expired one (KTD-12).
@@ -96,10 +106,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [headerFilterSlot, setHeaderFilterSlot] = useState<HTMLDivElement | null>(null)
   const [headerSessionSlot, setHeaderSessionSlot] = useState<HTMLDivElement | null>(null)
 
-  // The home tab shown on the collapsed catalog nav — the last home screen visited.
-  const [origin, setOrigin] = useState<'boards' | 'logbook' | 'settings'>('boards')
+  // The tab shown on the collapsed catalog nav — the last of these screens visited.
+  const [origin, setOrigin] = useState<HomeTab>('home')
   useEffect(() => {
-    if (view === 'boards' || view === 'logbook' || view === 'settings') setOrigin(view)
+    if (view === 'home' || view === 'logbook' || view === 'lists' || view === 'settings') setOrigin(view)
   }, [view])
 
   // ── Search field: local input + debounced write + resync ────────────────────
@@ -162,17 +172,25 @@ export function AppLayout({ children }: { children: ReactNode }) {
     setScrolled((prev) => (prev === next ? prev : next))
   }
 
-  const go = (next: NavView) => {
-    if (next === 'boards') void navigate({ to: '/boards' })
+  // Every route renders in this one scroll container, so the browser would carry one
+  // page's offset into the next (clamped to its height): the add page opened from a
+  // scrolled catalog would start below its heading. A new page starts at the top; a
+  // search-only change (typing a query, opening a problem) keeps the offset.
+  const scrollRef = useRef<HTMLElement>(null)
+  const pathname = useLocation({ select: (l) => l.pathname })
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [pathname])
+
+  const go = (next: NavTarget) => {
+    if (next === 'home') void navigate({ to: '/' })
     else if (next === 'logbook') void navigate({ to: '/logbook' })
     else if (next === 'settings') void navigate({ to: '/settings' })
     else if (next === 'lists') void navigate({ to: '/lists' })
     else {
-      // Search button → the active board's catalog (falls back to the MRU front).
-      const board = addedBoards.some((b) => b.layoutId === activeBoard.layoutId)
-        ? activeBoard
-        : addedBoards[0]
-      if (board) void navigate(catalogNavTarget(board))
+      // Search button → the active board's catalog (with any board added, the store's
+      // active board is one of them).
+      if (addedBoards.length > 0) void navigate(catalogNavTarget(activeBoard))
     }
   }
 
@@ -181,7 +199,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       <HeaderFilterSlotContext.Provider value={headerFilterSlot}>
       <HeaderSessionSlotContext.Provider value={headerSessionSlot}>
       <div className="app-shell">
-        <main className="app-scroll overflow-x-hidden" onScroll={onScroll}>
+        <main ref={scrollRef} className="app-scroll overflow-x-hidden" onScroll={onScroll}>
           <header
             className={cn(
               // Frosted glass: a translucent background + backdrop blur so the
@@ -200,9 +218,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <InstallBanner />
               <FullscreenTipBanner />
             </div>
-            {/* Navbar — avatar / login, right-aligned. */}
-            <div className="flex items-center justify-end gap-2">
-              <AccountMenu />
+            {/* Navbar — the active board's name (opens the boards drawer) on the left,
+                avatar / login on the right. The name truncates; the account button
+                never shrinks. With no board added the left side is empty. */}
+            <div className="flex items-center justify-between gap-2">
+              <BoardsDrawer />
+              <div className="ml-auto shrink-0">
+                <AccountMenu />
+              </div>
             </div>
             {/* Bottom slot — the collab SessionPill when a session is active, except
                 on the catalog where SessionBar owns that surface. Collapses when empty. */}

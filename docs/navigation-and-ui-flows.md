@@ -123,9 +123,11 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 **Route tree:**
 
 ```
-/                        → redirect: no added boards → /boards, else the last-active
-                           board's catalog (URL built from the localStorage seed)
-/boards                  → MyBoards
+/                        → HomeScreen (the Home tab); no added boards → redirect to /boards
+/boards                  → FirstBoard (first-run page); with a board added → redirect to /
+/boards/add              → AddBoardPick  (add a board, step 1: which board)
+/boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
+/boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 /logbook                 → LogbookScreen
 /settings                → SettingsScreen (global; appearance/theme, climb previews,
                            catalog cache, logbook export/import, site links; plus the
@@ -133,10 +135,99 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 /board/$layoutId/catalog → CatalogScreen  (search params below)
 ```
 
-The bottom bar (`web/src/shell/Navigation.tsx`) is four tabs: three home tabs clustered left
-(`Boards`, `Logbook`, `Settings`) and `Search` pinned rightmost — `[Boards] [Logbook] [Settings]
-… [Search]`. On the catalog the bar collapses to just the **origin** (the last home screen
-visited, now including Settings) plus the live search field: e.g. `[Settings] [search…]`.
+The bottom bar (`web/src/shell/Navigation.tsx`) has four tabs clustered left (`Home`,
+`Logbook`, `Lists`, `Settings`) and `Search` pinned rightmost —
+`[Home] [Logbook] [Lists] [Settings] … [Search]`. On the catalog the bar collapses to the one
+tab you came from plus the live search field, which takes the rest of the width:
+`[origin] [search…]`. The origin is the last of Home, Logbook, Lists and Settings visited, and
+Home until one has been. Boards have no tab. Home is the current tab on `/` and on the
+first-run page; a screen that belongs to no tab (the add and edit pages, the join route, the
+logbook import) highlights none.
+
+**Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
+bottom:
+
+- **The active board's card:** its picture (installed hold sets, the same height on every
+  board), full name, the setup line the add page uses (`40° · all hold sets` or
+  `25° · 3 of 7 hold sets`, `setupSummary`), a "Browse problems" line and an arrow. The
+  whole card opens its catalog (via `catalogNavTarget`). While the board has unseen new
+  benchmarks at its angle (`unseenCount`, the raw count the drawer's tile mark uses), an amber
+  chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
+  catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
+- **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
+  active or when there is nothing to resume. As in the drawer, a tapped row stays up reading
+  "Resuming…" while the server checks it, and a session that has ended gives way to "That
+  session has ended." Each row carries its members' avatars, fetched
+  for the listed sessions in one batch (`sessions/sessionRosters.ts`). Up to three members
+  it reads "Anna, Leo and you" over the
+  board name; past three, the session's name over "7 climbers · <board>" with three avatars
+  and "+4" (`home/resumeRowText.ts`). No start time.
+- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
+  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
+- **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
+  up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
+  without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
+  device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. A
+  "View more" link under the rows opens the Logbook. With
+  nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in
+  `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
+  there are climbs on other boards) and its Import from MoonBoard button. That appears
+  only once the logbook has loaded, and stays up while Home reloads it; while it first
+  loads, or if it fails to, the section shows nothing.
+
+Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
+Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in
+button that opens the sign-in dialog.
+
+**Boards (`web/src/boards/`).** The active board's full name sits at the left of the header on
+every screen (`BoardsDrawer`, mounted in `AppLayout`), and is the one place to switch, add and
+manage boards. It renders nothing while no board is added.
+
+- **The drawer** slides up from the bottom over any screen. It is shell state, not a route, so
+  it never changes the URL and adds no history entry (browser Back leaves the screen behind
+  it). Top to bottom: the "That session has ended." notice, "Resume session" rows, the added
+  boards as picture tiles three per row (`BoardTile`: picture with the board's hold sets, short
+  name, angle), and a dashed "Add a board" tile (hidden once every registry board is added).
+- **Tiles.** Tapping an inactive tile makes that board active and keeps the drawer open;
+  tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog, or,
+  on that catalog already, only closes the drawer, so the search stays and no entry is added. The
+  pencil in a tile's corner opens that board's edit page. A tile shows an amber
+  sparkle in its top-left corner when its board has unseen new benchmarks, the active one included. Tile order is frozen while the drawer is open
+  (activating a board moves it to the front of the stored order) and re-read on the next open.
+- **Closing.** The drawer closes on a route change to anything that is not a catalog, on the
+  active tile, and once a tapped session to resume turns out to be live. A catalog-to-catalog
+  change keeps it open. While the tap is being checked the row reads "Resuming…"; a session
+  that has ended keeps the drawer open, the row gone and "That session has ended." on top.
+- **Back reopens it.** The drawer remembers the history entry it was on when its add tile or
+  a pencil sent the user away. Coming Back to that entry reopens the drawer. The memory is
+  dropped once the user lands anywhere outside `/boards/…` (a board was added or removed, a
+  tab was tapped), so a later Back onto that entry shows the bare screen.
+- **The catalog follows the active board, and the other way round**
+  (`useFollowActiveBoard`). When the active board changes while another board's catalog is
+  showing, the shell replaces the route with the new active board's catalog. When a catalog
+  route shows an added board that is not active (browser Back onto an older entry, a shared
+  problem link, "Add this board" on a preview), that board becomes active. So the header never
+  names a different board than the catalog shows. Two cases are left alone: the preview of a
+  board that is not added never becomes active by being shown (the header keeps naming the
+  active board), and nothing happens on a route that is not a catalog. The active board is one
+  value per browser profile, so a switch made in another tab also moves this tab's catalog. When the routed board already is the active one nothing happens, which
+  leaves `?problem`, `?q` and the filters untouched.
+- **Adding** is two full pages. `/boards/add` ("Which board?") lists every registry board;
+  one that is already added says "You have this one" and opens its edit page.
+  `/boards/add/$layoutId` ("How is it set up?") holds the angle and hold sets as a draft,
+  starting from the store's values for that board, with an "Add board" bar docked in the
+  shell's bottom slot. Nothing is stored until that button is pressed; it then adds the
+  board, stores the setup, makes the board active and replaces the step with its catalog.
+  The whole flow is one history entry: step 2 opens in step 1's place, and its back arrow
+  puts step 1 back there. So Back from the new catalog leaves the flow, to wherever it was
+  opened from, and browser Back from step 2 leaves it too.
+- **Editing** is `/boards/$layoutId/edit`: the same angle and hold-set controls
+  (`BoardSetupFields`), each change written to `boardStore` at once, with no Save. Editing
+  does not make a board active. "Remove board" asks first on the page itself; confirming
+  removes the board and goes to `/` (Home for the next board, or the first-run page).
+- **First run.** With no board added, `/` lands on `/boards`: any session to resume from
+  another device, one card with one "Add a board" button, and the "Join a session" row. Home also moves there if the last board goes while it is
+  showing (removed in another tab). With a board added, `/boards` redirects to `/`.
 
 **Climb previews:** `web/src/catalog/previewsStore.ts` holds four independent per-surface
 toggles (`showClimbPreviews.catalog|logbook|lists|lastOpened` localStorage keys, all default on;
@@ -161,9 +252,12 @@ the Bluetooth diagnostics log (`ble.diag.v1`, written only while the lab is on).
 setting disconnects the board first. What the lab changes in the Bluetooth client is in
 [ble-hardware.md](ble-hardware.md); nothing else in the app reads these keys.
 
-Guards (route `beforeLoad`): an unknown `layoutId` (not in the board registry) bounces to `/boards`;
-a registry-valid but **un-added** board renders a read-only preview with an "Add this board" CTA
-(it does *not* bounce). Auth stays a header modal, not a route.
+Guards (route `beforeLoad`): on the catalog, an unknown `layoutId` (not in the board registry)
+bounces to `/boards`, which lands on Home or the first-run page; a
+registry-valid but **un-added** board renders a read-only preview with an "Add this board" CTA
+(it does *not* bounce). `/boards/add/$layoutId` sends an unknown id to `/boards/add` and an
+already-added board to its edit page; `/boards/$layoutId/edit` sends a board that is not added
+to `/boards/add/$layoutId`. Auth stays a header modal, not a route.
 
 **Catalog search params** (`web/src/catalog/catalogSearch.ts`) — the whole catalog view state:
 `q` (search), `grade` (ordinal `min-max` into `FONT_GRADES`, both bounds floored at 6A+ —
@@ -191,12 +285,16 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
 **Load-bearing rules:**
 
 - **URL, not localStorage, is truth for explicit routes.** Per-`(board,angle)` filters live in
-  localStorage only as a **cold-launch seed** (`web/src/catalog/filterSeed.ts`) — the sole reader is
-  the bare-`/` redirect. `CatalogScreen` writes the seed through on every filter change but never
+  localStorage only as a **cold-launch seed** (`web/src/catalog/filterSeed.ts`) — read only by
+  `catalogNavTarget`, which builds the catalog URL that Home, the boards drawer and the Search tab
+  open. `CatalogScreen` writes the seed through on every filter change but never
   renders from it. There is no `searchStore`; the transient search query rides `?q`.
 - **`AppLayout`** (`web/src/shell/AppLayout.tsx`) is the router-aware shell that owns the persistent
   search field: a debounced (`replace`) `?q` writer, the URL→input resync (Back/deep-link/board
   switch), and dropping a pending write on board switch. `Navigation` is fully prop-driven.
+  Every route renders in its one `.app-scroll` container, so it resets that container to the top
+  when the pathname changes (a search-only change such as `?q` or `?problem` keeps the offset).
+  There is no scroll restoration: Back also lands at the top.
 - **Sticky header**: the account chrome is a frosted `position: sticky` bar (first child of the
   `.app-scroll` container, so content scrolls under it and blurs through — `bg-background/50` +
   `backdrop-blur`, with an opaque `@supports` fallback where blur is unsupported; a hairline border
@@ -216,7 +314,18 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   session pill) sits at `z-40` — above in-page floating chrome such as the catalog's
   sticky FAB cluster (`z-30`), below portaled overlays (drawers/dialogs/popovers, `z-50`).
 - **Angle** comes from `?angle` (never a fresh `getAngle()` in render); `CatalogScreen` mirrors the
-  resolved angle back into `boardStore` so `/boards` stays coherent with a deep link.
+  resolved angle back into `boardStore` so the boards drawer and the edit page stay coherent
+  with a deep link. One exception: an angle the user just set, on the board's edit page or by
+  adding the board, beats the URL. Browser Back from the edit page, or after adding a board
+  whose catalog was shown earlier at another angle (its preview, say), lands on a catalog
+  entry that still carries the older `?angle`, and mirroring it would undo that choice. So the
+  edit page and the add flow mark the board in memory (`web/src/boards/angleEdited.ts`) and
+  the catalog, finding the mark with a differing URL angle, replaces its URL with the stored
+  angle instead. The mark lasts for the page load, so
+  every older catalog entry for that board is corrected as Back reaches it; a pasted or shared
+  link is a fresh page load and its `?angle` still wins. The catalog route remounts when its
+  board or angle changes (`remountDeps`), so a switch never renders one slab's problems under
+  another.
 - **Problem drawer**: opening pushes history (Back closes it), paging/swiping `replace`s (URL tracks
   the current problem). A deep-linked problem resolves against the **full slab**, so it opens even
   when the active filters exclude it (prev/next then disable). The drawer's beta strip caps at 4
@@ -268,13 +377,13 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   `isStandalone()`.
 - **New-benchmark surfaces** (`web/src/catalog/benchmarkNewsStore.ts`) — a public-read events
   table (`benchmark_events`, migration 0018) drives three UI surfaces off the same source:
-  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, a small dot on
-  every other added board's `MyBoards` row, and the `?newSince=<iso>` deep-link view that
+  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, an amber sparkle on
+  each such board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
   renders only problems promoted after that timestamp. The device-local watermark (one per
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
-  uninstalled hold sets) all advance the watermark, which drops the banner + dot in the same
+  uninstalled hold sets) all advance the watermark, which drops the banner + tile mark in the same
   frame. `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the
