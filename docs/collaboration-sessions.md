@@ -233,8 +233,8 @@ and the join RPC unchanged.
   scanning — always visible on the chooser — which also makes it the natural fallback when the
   camera is denied or the decoder can't load offline (scanning drops back to the chooser, which
   explains what failed). "Start your own session" sits below an "or" divider. `ScanToJoin`
-  takes an optional `onStart`/`starting`/`canStart`: the catalog's `+` button passes it; the "Scan
-  a QR code" row (`boards/ScanQrRow.tsx`, via `ScanToJoinButton`, shown on the first-run page)
+  takes an optional `onStart`/`starting`/`canStart`: the catalog's `+` button passes it; the "Join
+  a session" row (`sessions/JoinSessionRow.tsx`, via `ScanToJoinButton`, shown on Home and on the first-run page)
   omits it and is join-only, since there's no board context to host in.
   The row is hidden while a session is active. Joining works signed-out (`JoinSession`
   owns sign-in); only hosting needs an account.

@@ -79,18 +79,18 @@ describe('FirstBoard', () => {
     expect(h.navigate).toHaveBeenCalledWith({ to: '/boards/add' })
   })
 
-  it('shows the scan row below the card', () => {
+  it('shows the "Join a session" row below the card', () => {
     render(<FirstBoard />)
-    const scan = screen.getByRole('button', { name: /Scan a QR code/ })
-    expect(scan).toHaveTextContent('Join a session a friend started')
+    const scan = screen.getByRole('button', { name: /Join a session/ })
+    expect(scan).toHaveTextContent('Scan a friend\'s QR code or paste their link')
     const add = screen.getByRole('button', { name: 'Add a board' })
     expect(add.compareDocumentPosition(scan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('hides the scan row while a session is active', () => {
+  it('hides the "Join a session" row while a session is active', () => {
     h.activeSession = { id: 'S1', boardLayoutId: 7 }
     render(<FirstBoard />)
-    expect(screen.queryByRole('button', { name: /Scan a QR code/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Join a session/ })).toBeNull()
   })
 })
 
@@ -128,7 +128,7 @@ describe('FirstBoard — resume session', () => {
     expect(h.navigateToSessionBoard).not.toHaveBeenCalled()
     // Back to no session: the page offers its usual two ways in again.
     expect(screen.getByRole('button', { name: 'Add a board' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Scan a QR code/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Join a session/ })).toBeInTheDocument()
   })
 
   it('shows no resume section when there is nothing to resume', async () => {

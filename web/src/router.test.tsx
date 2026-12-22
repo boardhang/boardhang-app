@@ -68,7 +68,7 @@ describe('Home at /', () => {
     // No board yet: the header names none, and the page carries the one add button.
     expect(screen.queryByRole('button', { name: /, boards$/ })).toBeNull()
     expect(screen.getAllByRole('button', { name: 'Add a board' })).toHaveLength(1)
-    expect(screen.getByRole('button', { name: /Scan a QR code/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Join a session/ })).toBeInTheDocument()
   })
 
   it('shows Home once a board is added, with the Home tab current', async () => {

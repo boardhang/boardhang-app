@@ -1,18 +1,18 @@
 // The first-run page, shown at /boards while no board is added: any session to resume
-// from another device, one card with one "Add a board" button, and the scan row for
-// joining a friend's session. The header shows no board name here, because there is no
+// from another device, one card with one "Add a board" button, and the "Join a session"
+// row for joining a friend's session. The header shows no board name here, because there is no
 // board yet, so the boards drawer (the other place resume rows live) cannot be opened.
 
 import { useNavigate } from '@tanstack/react-router'
 import { SquarePlus } from 'lucide-react'
 import { useSessions } from '../sessions/sessionsStore'
+import { JoinSessionRow } from '../sessions/JoinSessionRow'
 import { ResumeSessionsSection } from '../sessions/ResumeSessionsSection'
 import { Button } from '@/components/ui/button'
-import { ScanQrRow } from './ScanQrRow'
 
 export function FirstBoard() {
   const navigate = useNavigate()
-  // Joining a session is a no-session action, so the scan row hides once one is active.
+  // Joining a session is a no-session action, so the join row hides once one is active.
   // Signed-out users still see it: the join route owns sign-in.
   const { activeSession } = useSessions()
 
@@ -32,7 +32,7 @@ export function FirstBoard() {
           Add a board
         </Button>
       </div>
-      {!activeSession && <ScanQrRow />}
+      {!activeSession && <JoinSessionRow />}
     </div>
   )
 }

@@ -162,6 +162,8 @@ bottom:
   it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
+- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
+  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil, following
   the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
@@ -224,7 +226,7 @@ manage boards. It renders nothing while no board is added.
   does not make a board active. "Remove board" asks first on the page itself; confirming
   removes the board and goes to `/` (Home for the next board, or the first-run page).
 - **First run.** With no board added, `/` lands on `/boards`: any session to resume from
-  another device, one card with one "Add a board" button, and the scan row. Home also moves there if the last board goes while it is
+  another device, one card with one "Add a board" button, and the "Join a session" row. Home also moves there if the last board goes while it is
   showing (removed in another tab). With a board added, `/boards` redirects to `/`.
 
 **Climb previews:** `web/src/catalog/previewsStore.ts` holds four independent per-surface

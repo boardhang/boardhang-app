@@ -273,6 +273,30 @@ describe('HomeScreen — resume session', () => {
   })
 })
 
+describe('HomeScreen — join a session', () => {
+  it('shows the "Join a session" row between the board card and Last session', () => {
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    const join = screen.getByRole('button', { name: /Join a session/ })
+    const card = screen.getByRole('button', { name: 'Browse problems' })
+    const last = screen.getByRole('heading', { name: /^Last session/ })
+    expect(card.compareDocumentPosition(join) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(join.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows it signed out too', () => {
+    h.status = 'signedOut'
+    render(<HomeScreen />)
+    expect(screen.getByRole('button', { name: /Join a session/ })).toBeInTheDocument()
+  })
+
+  it('hides it while a session is active', () => {
+    h.activeSession = session('s0')
+    render(<HomeScreen />)
+    expect(screen.queryByRole('button', { name: /Join a session/ })).toBeNull()
+  })
+})
+
 describe('HomeScreen — last session', () => {
   it('lists the newest day on this board, at most three climbs', () => {
     h.ascents = [

@@ -5,6 +5,7 @@
 //   of its "Browse problems" line;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
+// • the "Join a session" row, for a session a friend started (hidden while one is active);
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
 //   state (`NoAscents`).
@@ -40,6 +41,7 @@ import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
 import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
+import { JoinSessionRow } from '../sessions/JoinSessionRow'
 import { MemberAvatar } from '../sessions/MemberAvatar'
 import { useSessionRosters } from '../sessions/sessionRosters'
 import { useSessions } from '../sessions/sessionsStore'
@@ -65,6 +67,9 @@ export function HomeScreen() {
   const navigate = useNavigate()
   const { addedBoards, activeBoard } = useBoardStore()
   const noBoards = addedBoards.length === 0
+  // Joining is for when no session is active. Signed out it still shows: the join route
+  // owns sign-in.
+  const { activeSession } = useSessions()
   // The route sends a visit with no boards to the first-run page, but the last board can
   // also go while Home is showing (removed in another tab): follow it there.
   useEffect(() => {
@@ -78,6 +83,7 @@ export function HomeScreen() {
     <div className="flex flex-1 flex-col gap-5 pt-1">
       <BoardCard board={board} />
       <ResumeSessions />
+      {!activeSession && <JoinSessionRow />}
       <LastSessionOrSignIn board={board} />
     </div>
   )

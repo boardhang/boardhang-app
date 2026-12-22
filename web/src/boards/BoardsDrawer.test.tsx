@@ -298,10 +298,10 @@ describe('BoardsDrawer — new-benchmark marks', () => {
 })
 
 describe('BoardsDrawer — no join entry', () => {
-  it('has no "Scan a QR code" row', async () => {
+  it('has no "Join a session" row', async () => {
     addBoard(3)
     await openDrawer()
-    expect(drawer().queryByRole('button', { name: /Scan a QR code/ })).toBeNull()
+    expect(drawer().queryByRole('button', { name: /Join a session/ })).toBeNull()
   })
 })
 
