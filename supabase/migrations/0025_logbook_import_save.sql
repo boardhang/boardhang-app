@@ -141,7 +141,9 @@
 --         The request was running. Its climbs are saved, and the request has ended as
 --         succeeded, with the same four counts in its row.
 --           added          climbs that are new in the logbook
---           already_there  climbs the logbook had: logged by hand, or imported before
+--           already_there  climbs the logbook had: logged by hand, or imported before. (And
+--                          a climb that is left out because another account holds its id:
+--                          THE IDS.)
 --           waiting        climbs on a problem the catalog does not have (they wait). A
 --                          send imported before is not among them: rule 3.
 --           left_out       p_left_out, as it came
@@ -155,10 +157,9 @@
 --         because the answer to the first was lost, ends this way.
 --   It raises SQLSTATE 22023 when p_rows is not a list, when p_left_out is missing or below
 --   zero, and when a climb in the list is not well formed (below); a value of the wrong type
---   raises with the SQLSTATE Postgres gives it, which is of class 22 as well. It raises when
---   an id it worked out belongs to another account (THE IDS). Whenever it raises, nothing is
---   written and the request is still running: what becomes of it is the import service's to
---   say.
+--   raises with the SQLSTATE Postgres gives it, which is of class 22 as well. Whenever it
+--   raises, nothing is written and the request is still running: what becomes of it is the
+--   import service's to say.
 --
 --   A climb is an object with these keys. A key that is left out counts as null.
 --     entry_id           whole number, required. The import service's number for the entry
@@ -193,8 +194,9 @@
 --   1. All or nothing. A save is one transaction. Whatever makes it raise undoes all of it.
 --   2. It never writes what the person logged. A climb without the mark is the person's own:
 --      logged by hand, or made their own by a later write (THE MARK). A save writes no column
---      of such a row. What it may change is a tries row an import made and the person has not
---      changed since: rules 6 and 7.
+--      of such a row. What it may change has the mark: a tries row an import made, which it
+--      raises or takes out (rules 6 and 7), and an imported send, of which it raises the
+--      tries and nothing else (rule 6).
 --   3. In the catalog, or waiting. A climb whose source_catalog_id is a problem the catalog
 --      has, and has not marked deleted, goes to the logbook under the catalog's name, grade
 --      and board. Every other climb waits in logbook_import_waiting, with the catalog id it
@@ -209,6 +211,7 @@
 --      it comes in, or it is passed over. And a send that the logbook holds already under
 --      its id (rule 8) is not made to wait when the catalog has marked its problem deleted
 --      since. It counts as already there.
+--      No climb waits under an id that another account holds (THE IDS).
 --   4. A day's tries belong together. The logbook holds one row that is not a send per
 --      person, problem and UTC day: the app keeps the day's tries on that row, and 0002's
 --      unique index refuses a second. So the climbs of a list that share a problem and a UTC
@@ -240,12 +243,23 @@
 --      logged by hand and have not deleted inside the person's own day; and when they have a
 --      row that is not a send on the same UTC day, whatever their own day says (rule 4's one
 --      row).
---   6. A tries row an import made follows the import, as long as it has the mark. A tries
---      entry for its problem and UTC day raises its tries to the entry's when those are more,
---      and never lowers them; its date, stars and comment stay, also where the person has
---      changed them. The entry itself is not a new climb. Once the person changes the tries,
---      the row is theirs (THE MARK) and rule 5 applies. And a tries row an import made that
---      the person DELETED stays deleted: its entry is passed over.
+--   6. What an import made follows the import, as long as it has the mark.
+--      A tries row an import made: a tries entry for its problem and UTC day raises its tries
+--      to the entry's when those are more, and never lowers them; its date, stars and comment
+--      stay, also where the person has changed them. The entry itself is not a new climb.
+--      Once the person changes the tries, the row is theirs (THE MARK) and rule 5 applies.
+--      And a tries row an import made that the person DELETED stays deleted: its entry is
+--      passed over.
+--      An imported send: its entry raises its tries in the same way, to the entry's when
+--      those are more, and never lowers them. The send is found by its id, and is raised only
+--      while it is live, still a send and still marked. The entry's tries are those that
+--      rule 4 leaves, so the tries entries of the day that are folded into the entry count
+--      toward them. Nothing else of the row changes, and the entry counts as already there.
+--      A send keeps its mark when the person edits it (THE MARK), so a number of tries they
+--      typed on an imported send gives way to a higher one. Not raised: a send logged by
+--      hand, and an imported send the person has deleted, switched to not sent, or made
+--      their own by bringing it back. And nothing lowers a send: tries that an earlier save
+--      folded into it stay there when a later list folds them elsewhere.
 --   7. The day got a send. Where the list has a send for a problem and UTC day, the live
 --      tries row an import made for that day is deleted, and keeps its mark: the send carries
 --      the day's tries (rule 4). That is so whether the send comes in or is passed over under
@@ -257,19 +271,22 @@
 --      an entry's id came in as a send, and the person has switched it to not sent since:
 --      rule 8 leaves it as it is.
 --   8. What comes in. A send comes in under the id worked out from its entry (THE IDS). When
---      a row is there under that id, it is that entry, imported before, and it is left
---      exactly as it is: live, edited by the person, or deleted by the person. (The function
---      calls such a send held.) One kind of row is written into: a deleted row WITHOUT the
---      mark, which is what removing imported climbs leaves behind. It comes back live and
---      marked, as the import carries it.
+--      a row of the person is there under that id, it is that entry, imported before, and it
+--      stays: live, edited by the person, or deleted by the person. (The function calls such
+--      a send held.) Nothing of it is written but the tries of a live send, which rule 6 may
+--      raise. One kind of row is written into as a whole: a deleted row WITHOUT the mark,
+--      which is what removing imported climbs leaves behind. It comes back live and marked,
+--      as the import carries it. Under an id that another account holds, nothing comes in
+--      (THE IDS).
 --      A tries entry comes in as a new row under a random id.
 --      Every row that comes in carries the mark, and the grade vote of a tries row is the
 --      catalog's grade (a tries row has no vote of its own).
 --   9. The counts. `added` is the rows of rule 8, and `waiting` the climbs that wait under
 --      rule 3, those that waited already included. Every other climb is `already_there`,
---      whichever rule passed it over: an entry folded under rule 4 is one, and so is a send
---      that is held while the catalog has marked its problem deleted. So the three counts
---      add up to the climbs in the list.
+--      whichever rule passed it over: an entry folded under rule 4 is one, and so are a send
+--      that is held while the catalog has marked its problem deleted, and a climb that is
+--      left out because another account holds its id. So the three counts add up to the
+--      climbs in the list.
 --  10. One nudge per board. The save sets the quiet flag, and when it is done calls
 --      emit_ascent_activity() once for each board on which it wrote a climb. The person's own
 --      screen hears of the request's ending from 0024's trigger on the request row.
@@ -290,8 +307,20 @@
 --   NEVER CHANGE IT. Under another secret a save would not know the sends of the saves before
 --   it, and would add every one of them again. It sits in the table, so every copy of the
 --   database carries it; a database made anew gets one of its own.
---   Should a row under such an id belong to ANOTHER account all the same, the save refuses,
---   whole. An insert would have passed that climb over in silence.
+--   AN ID THAT IS TAKEN. Should another account hold a row under such an id all the same, as
+--   a climb or as a waiting climb, that one climb is left out: nothing of it is written, the
+--   other account's row is not touched, the rest of the list is saved, and the save does not
+--   raise. The climb counts as already there, so the counts still add up. The save looks for
+--   such ids when it starts, and a climb it finds leaves the list before any rule looks at
+--   it. What another account takes after that look meets the same rule where the rows are
+--   written: a send is not brought in under an id that another account holds, and a climb is
+--   not made to wait under one.
+--   Only the person can arrange such a clash, because nobody else can work the id out: they
+--   free the id of one of their imported climbs and take it under a second account. Refusing
+--   the whole save would protect nobody. It would give that one person a way to stop the
+--   import for everyone, as often as they like: the request of a save that raises stays
+--   running, and both ways 0024 has of ending such a request (a reported service error, and
+--   failing it for its silence) stop the line.
 --   A tries row gets a RANDOM id, as the app's own tries rows do. An id worked out from the
 --   problem and the day would be the same for everyone, so that a second person's row would
 --   collide with the first's. A later save finds a tries row by what it is instead: the
@@ -320,27 +349,31 @@
 --   2. It cannot be aimed. The logbook it writes is that of the request's person, read from
 --      the request row: the caller names a request and nothing else. The request must be
 --      running, and only a pickup makes it so.
---   3. Its locks come in one order: first the lock of the request's person (0024's, which
+--   3. It writes that person's rows and nobody else's. Every statement that changes or
+--      deletes a climb or a waiting climb names the person, and so does the one that writes
+--      into a row it finds under a send's id. Under an id that another account holds,
+--      nothing is written at all, whenever that account took it (THE IDS).
+--   4. Its locks come in one order: first the lock of the request's person (0024's, which
 --      every call of that person takes, and the pickup), then the request row. Under the
 --      person's lock the request is looked at again, so of two saves at once the second
 --      finds the request ended and answers `gone`. The request row is held to the end: the
 --      tidy passes over a row that is held, and a stage or a failure that is reported
 --      meanwhile waits, and then finds the request ended. The release of waiting climbs and
 --      the removal of imported climbs will take the same person's lock first.
---   4. It writes as the owner of the logbook's table and through that table's triggers, not
+--   5. It writes as the owner of the logbook's table and through that table's triggers, not
 --      around them: the pin lets the owner's mark through, 0002's trigger stamps updated_at,
 --      and 0012's is quiet for this one transaction.
---   5. The unique index never ends a save. The climbs are folded (rule 4), a row that is
+--   6. The unique index never ends a save. The climbs are folded (rule 4), a row that is
 --      there is looked for first (rules 5 and 6), and should the person log a try in the
 --      very moment between the look and the insert, the insert passes that climb over
 --      instead of failing.
---   6. A caller decides nothing but values. Every climb is read into typed columns, there is
+--   7. A caller decides nothing but values. Every climb is read into typed columns, there is
 --      no dynamic SQL, the function is SECURITY DEFINER with an empty search_path, and every
 --      object is schema-qualified. Every UPDATE and DELETE has a WHERE clause, which a
 --      hosted project demands on the connections the API uses.
---   7. Only at READ COMMITTED (the check is 0024's): it locks, and then decides on what it
+--   8. Only at READ COMMITTED (the check is 0024's): it locks, and then decides on what it
 --      reads.
---   8. It has a time limit of its own: see the function.
+--   9. It has a time limit of its own: see the function.
 --   What it does not rule out: an account that is deleted in the very moment its import is
 --   saved. Each of the two can then wait for a row the other holds, and Postgres ends one of
 --   them with a deadlock error after a second. Nothing is half-written either way. A save
@@ -582,7 +615,9 @@ comment on column public.logbook_import_config.id_secret is
 -- (The first lines drop the one an earlier save in the same transaction left; through the API
 -- there is never one.) It holds the climbs in typed columns, each beside its catalog problem
 -- where the catalog has one. `held` says that a send is in the logbook already under its own
--- id, and `there` that a rule has found the climb in the logbook.
+-- id, and `there` that a rule has found the climb in the logbook. Two kinds of climb leave
+-- the list on the way: one whose id another account holds, before any rule looks at it, and a
+-- tries entry that is folded into another entry of its day.
 --
 -- ITS LOCKS, IN ORDER: the person's lock, then the request row. The request is read once
 -- before that, without a lock, only to learn whose it is: the lock has to come before the
@@ -608,6 +643,7 @@ declare
     v_boards  int[] := '{}';   -- the boards a climb was written on (rule 10)
     v_touched int[];
     v_board   int;
+    v_send    record;
     v_counts  jsonb;
 begin
     perform public.logbook_import_assert_service();
@@ -660,6 +696,8 @@ begin
     --               start of that UTC day where none was given
     --   entry_uuid  the id worked out from its entry (THE IDS)
     --   held        set further down, for a send that the logbook holds already under that id
+    --   row_tries   set with it: the tries of that row, where the row is one that rule 6 may
+    --               raise (live, still a send, still marked)
     --   there       set further down, for a climb that a rule finds in the logbook
     if to_regclass('pg_temp._logbook_import_climbs') is not null then
         drop table pg_temp._logbook_import_climbs;
@@ -677,6 +715,7 @@ begin
            extensions.uuid_generate_v5(
                c_namespace, v_secret::text || '|' || v_user::text || '|' || x.entry_id::text) as entry_uuid,
            false as held,
+           null::int as row_tries,
            false as there
     from jsonb_to_recordset(p_rows) as x(
              entry_id bigint, kind text, source_catalog_id text, layout_id int, angle int, hold_key text,
@@ -706,13 +745,29 @@ begin
         raise exception 'logbook_import_save: an entry is in the list twice' using errcode = '22023';
     end if;
 
+    -- THE IDS. A climb whose id another account holds, as a climb or as a waiting climb, is
+    --    left out: it leaves the list here, before any rule looks at it, and nothing of it is
+    --    written. It stays in v_total, so it ends as already there (rule 9). (A tries entry on
+    --    a problem the catalog has comes in under a random id, and is not looked at.)
+    delete from pg_temp._logbook_import_climbs i
+    where (not i.in_catalog or i.kind = 'send')
+      and (exists (select 1 from public.ascents a
+                   where a.id = i.entry_uuid and a.user_id <> v_user)
+           or exists (select 1 from public.logbook_import_waiting w
+                      where w.id = i.entry_uuid and w.user_id <> v_user));
+
     -- 8, looked at early: which sends the logbook holds already under their ids. A send is
     --    held when this person has a row under its id that is live, or deleted with its mark
     --    still on. That entry was imported before, and rule 8 leaves its row as it is. (A
     --    deleted row without the mark does not count. It is what removing imported climbs
     --    leaves, and rule 8 brings it back.)
     update pg_temp._logbook_import_climbs i
-    set held = true
+    set held = true,
+        row_tries = (select p.tries
+                     from public.ascents p
+                     where p.id = i.entry_uuid
+                       and p.user_id = v_user
+                       and p.sent and not p.deleted and p.imported)
     where i.kind = 'send'
       and exists (
           select 1
@@ -731,13 +786,6 @@ begin
     where w.user_id = v_user
       and w.id = i.entry_uuid
       and i.in_catalog;
-
-    -- 9. The climbs that wait: every climb on a problem the catalog lacks, but for a send
-    --    that is held. That one is in the logbook, and is not made to wait beside its own
-    --    row.
-    select count(*) into v_waiting
-    from pg_temp._logbook_import_climbs i
-    where not i.in_catalog and not i.held;
 
     -- 4. The climbs that share a problem and a UTC day are folded, in one statement: the
     --    entry that is kept takes the tries, and the tries entries folded into it leave the
@@ -764,33 +812,6 @@ begin
       and i.source_catalog_id = d.source_catalog_id
       and i.utc_day = d.utc_day
       and i.entry_id <> coalesce(d.first_send, d.first_tries);
-
-    -- THE IDS. An id this save is about to use, held by another account, refuses the save.
-    -- (A tries entry on a problem the catalog has comes in under a random id, and is not
-    -- looked at here.)
-    if exists (
-        select 1
-        from pg_temp._logbook_import_climbs i
-        where (not i.in_catalog or i.kind = 'send')
-          and (exists (select 1 from public.ascents a
-                       where a.id = i.entry_uuid and a.user_id <> v_user)
-               or exists (select 1 from public.logbook_import_waiting w
-                          where w.id = i.entry_uuid and w.user_id <> v_user))
-    ) then
-        raise exception 'logbook_import_save: an id is taken by another account';
-    end if;
-
-    -- 3. What the catalog lacks, waits: under its catalog id, its fingerprint, or both. A
-    --    climb that waits already is left as it is. A send that is held does not wait.
-    insert into public.logbook_import_waiting
-        (id, user_id, source_catalog_id, layout_id, angle, hold_key, problem_name, foot_rule, day_start, climb)
-    select i.entry_uuid, v_user, i.source_catalog_id, i.board, i.angle, i.hold_key, coalesce(i.name, ''),
-           i.foot_rule, i.day_start,
-           jsonb_build_object('kind', i.kind, 'date', i.date, 'tries', i.tries, 'stars', i.stars,
-                              'voted_grade', coalesce(i.voted_grade, ''), 'comment', coalesce(i.comment, ''))
-    from pg_temp._logbook_import_climbs i
-    where not i.in_catalog and not i.held
-    on conflict (id) do nothing;
 
     -- 5. Sends the person logged by hand, paired off one for one: a send of the list is passed
     --    over only for a send by hand of its own, and a send by hand is used once.
@@ -886,6 +907,34 @@ begin
     select coalesce(array_agg(distinct w.board_layout_id), '{}') into v_touched from written w;
     v_boards := v_boards || v_touched;
 
+    -- 6, for a send. An imported send follows its entry as well: its tries are raised to the
+    --    entry's when those are more, and never lowered. The entry's tries are what the fold
+    --    left (rule 4), so the day's tries entries count toward them. The row is found by its
+    --    id, and it must be this person's, live, still a send and still marked: every
+    --    condition is in the statement, on the row itself. A send by hand has no such id, and
+    --    a row the person deleted, switched to not sent or made their own stays as it is.
+    --    The rows are written one by one, each by its id, and only those whose tries were
+    --    fewer when the save looked (row_tries): mostly none, and a handful after a day at
+    --    the wall. One statement for all of them would leave the planner to join the list to
+    --    the logbook, and where it misjudges a logbook that has just grown it reads one of
+    --    the two once for every row of the other.
+    for v_send in
+        select i.entry_uuid, i.tries
+        from pg_temp._logbook_import_climbs i
+        where i.kind = 'send' and i.row_tries < i.tries
+    loop
+        update public.ascents a
+        set tries = v_send.tries
+        where a.id = v_send.entry_uuid
+          and a.user_id = v_user
+          and a.sent and not a.deleted and a.imported
+          and a.tries < v_send.tries
+        returning a.board_layout_id into v_board;
+        if found then
+            v_boards := v_boards || v_board;
+        end if;
+    end loop;
+
     -- 7. The tries row an import made gives way to the day's send, whether that send comes in
     --    or is passed over. It keeps its mark, and by that mark it stays deleted (below).
     with written as (
@@ -924,8 +973,10 @@ begin
       );
 
     -- 8. The sends come in under their ids. A row that is there is left alone, except a
-    --    deleted one without the mark, which comes back. (That such a row is the person's own
-    --    was made sure of above. The condition stands here once more, on the row itself.)
+    --    deleted one without the mark, which comes back. Whose rows are under these ids was
+    --    looked at when the save began (THE IDS). For what another account has taken since,
+    --    the rule stands here once more: on the row itself, where the id is held as a climb,
+    --    and in the first condition, where it is held as a waiting climb.
     with written as (
         insert into public.ascents (id, user_id, date, source_catalog_id, problem_name, problem_grade, voted_grade,
                                     tries, stars, comment, sent, board_layout_id, imported, deleted)
@@ -934,6 +985,8 @@ begin
                i.tries, i.stars, coalesce(i.comment, ''), true, i.board, true, false
         from pg_temp._logbook_import_climbs i
         where i.in_catalog and i.kind = 'send' and not i.there
+          and not exists (select 1 from public.logbook_import_waiting w
+                          where w.id = i.entry_uuid and w.user_id <> v_user)
         on conflict (id) do update
             set date = excluded.date,
                 source_catalog_id = excluded.source_catalog_id,
@@ -973,6 +1026,35 @@ begin
     select count(*), coalesce(array_agg(distinct w.board_layout_id), '{}') into v_n, v_touched from written w;
     v_added := v_added + v_n;
     v_boards := v_boards || v_touched;
+
+    -- 3. What the catalog lacks, waits: under its catalog id, its fingerprint, or both. A
+    --    climb that waits already is left as it is. A send that is held does not wait.
+    --    The waiting climbs are written here, with the other rows that come in and after
+    --    every statement that can wait for a row, so that what another account has taken in
+    --    the meantime is seen. A climb is not made to wait under an id that another account
+    --    holds as a climb (the condition, which sees what was committed before this
+    --    statement began) or as a waiting climb (ON CONFLICT).
+    insert into public.logbook_import_waiting
+        (id, user_id, source_catalog_id, layout_id, angle, hold_key, problem_name, foot_rule, day_start, climb)
+    select i.entry_uuid, v_user, i.source_catalog_id, i.board, i.angle, i.hold_key, coalesce(i.name, ''),
+           i.foot_rule, i.day_start,
+           jsonb_build_object('kind', i.kind, 'date', i.date, 'tries', i.tries, 'stars', i.stars,
+                              'voted_grade', coalesce(i.voted_grade, ''), 'comment', coalesce(i.comment, ''))
+    from pg_temp._logbook_import_climbs i
+    where not i.in_catalog and not i.held
+      and not exists (select 1 from public.ascents a
+                      where a.id = i.entry_uuid and a.user_id <> v_user)
+    on conflict (id) do nothing;
+
+    -- 9. The climbs that wait are counted by what is there now: the list's climbs that wait
+    --    under this person's name, written just now or waiting already. A climb that could
+    --    not be written, because another account took its id while this save ran, is not
+    --    among them, and so ends as already there.
+    select count(*) into v_waiting
+    from pg_temp._logbook_import_climbs i
+    where not i.in_catalog and not i.held
+      and exists (select 1 from public.logbook_import_waiting w
+                  where w.id = i.entry_uuid and w.user_id = v_user);
 
     -- 9. The counts, and the end of the request. A climb that neither came in nor waits is
     --    already there, so the three always add up to the climbs in the list.
