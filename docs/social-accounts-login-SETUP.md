@@ -73,10 +73,10 @@ of the file.
 **`0025_logbook_import_save.sql`** — MoonBoard logbook import, the logbook side: the save
 that adds imported climbs to a person's logbook (a climb logged by hand is never changed),
 the release of waiting climbs on a 5-minute schedule once the catalog has their problem, and
-`remove_imported_climbs()`, by which a person takes every imported climb out again. Also creates the `uuid-ossp` extension, the pin that keeps a client from
-setting the `imported` mark, and an index on the catalog's hold fingerprint (building it
-takes a few seconds; catalog writes wait meanwhile). Refuses to run unless 0024 has been
-applied. Needs `pg_cron` like 0024. **This file adds a trigger to `ascents` and replaces
+`remove_imported_climbs()`, by which a person takes every imported climb out again. Also
+creates the `uuid-ossp` extension, the pin that keeps a client from setting the `imported`
+mark, and an index on the catalog's hold fingerprint (building it takes a few seconds;
+catalog writes wait meanwhile). Refuses to run unless 0024 has been applied. Needs `pg_cron` like 0024. **This file adds a trigger to `ascents` and replaces
 the session-activity function of 0012: after applying, log a climb by hand, change it and
 delete it, and run the other checks in the file's "Manual steps" block.** If a logbook
 write misbehaves afterwards, that block ends with the back-out statements that restore the
