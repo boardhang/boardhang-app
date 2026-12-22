@@ -1045,6 +1045,8 @@ create or replace function public.logbook_import_bring_in(p_user uuid, out added
     set search_path = ''
 as $$
 declare
+    -- From this many new climbs on, the logbook table is counted again (at the end).
+    c_many    constant int := 100;
     v_n       int;
     v_touched int[];
     v_board   int;
@@ -1384,6 +1386,22 @@ begin
       and not exists (select 1 from public.ascents a
                       where a.id = i.entry_uuid and a.user_id <> p_user)
     on conflict (id) do nothing;
+
+    -- A logbook that has just grown by many climbs is counted again, for speed alone: no rule
+    -- depends on it. The database picks how to run a statement from what it has on record
+    -- about a table, and it brings that up to date by itself only now and then. Until it
+    -- does, it takes this person for someone with hardly a climb, and the next import of the
+    -- same logbook, the removal of its climbs and a release each read the person's logbook
+    -- once for every climb of theirs: 6 seconds at 5,000 climbs and 24 at 10,000 on a small
+    -- hosted project, where a first import takes 1. Counting takes a sample of the table, so
+    -- its cost does not grow with the table beyond a point.
+    -- SKIP_LOCKED, so that this never waits: where something else is at work on the table
+    -- (the database's own upkeep, or another save that is counting) the count is left out,
+    -- with a warning in the database's log, and the database's own count comes later.
+    -- Fewer than c_many new climbs are not worth a count: so few cost nothing to read often.
+    if added >= c_many then
+        analyze (skip_locked) public.ascents;
+    end if;
 end;
 $$;
 

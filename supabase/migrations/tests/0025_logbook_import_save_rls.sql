@@ -80,6 +80,8 @@
 --         S27 the nudge still goes out where no client role may run 0012's helper
 --         S28 no rule reads the list once for every climb of the logbook: a logbook imported
 --             again does not take the square of its size
+--         S29 a logbook that has just grown by many climbs is counted again, so that the
+--             database knows it (S29c: the count never holds a save back, two connections)
 --   (RL) the release of waiting climbs, public.logbook_import_release_waiting().
 --         RL0  what is there, who may execute it, and a grant made by mistake
 --                                                            (named safety property, in part)
@@ -6448,6 +6450,115 @@ begin
     raise notice 'PASS: (S28) no rule reads the list once for every climb of the logbook: with 2,000 climbs, 500 of them tries entries, a first import went through its list % times and the same import sent again % times, where once for every tries row would be 500',
         v_reads[1], v_reads[2];
 end $$;
+
+-- (S29) A logbook that has just grown is known to the database. The database picks how to run
+-- a statement from what it has on record about a table, and it brings that up to date by
+-- itself only now and then. Until it does, it takes a person who has just imported for
+-- someone with hardly a climb, and the next import of the same logbook reads the person's
+-- logbook once for every climb of theirs (on a small hosted project: 6 seconds at 5,000
+-- climbs, 24 at 10,000). So the routine counts the logbook table again when it has added 100
+-- climbs or more.
+--   (a) A save that adds a handful does not count: afterwards its transaction holds no lock of
+--       the kind a count takes.
+--   (b) A save that adds 2,000 does. Before it the database expects a climb or two of this
+--       person with the mark; after it, a number of the right size. The same import again then
+--       reads a few rows of the logbook for each climb, not the whole logbook for each climb.
+--       (The planner is given the hosted project's price for reading a page, at which it
+--       picked the slow way.)
+-- The table is counted here first, in a statement of its own: what the database has on record
+-- is then from before this person had a climb, and the lock of that count is gone again.
+analyze public.ascents;
+do $$
+declare
+    c_climbs constant int := 2000;
+    v_p      uuid;
+    v_rows   jsonb;
+    v_got    jsonb;
+    v_plan   json;
+    v_guess  numeric;
+    v_before bigint;
+    v_read   bigint;
+begin
+    set local random_page_cost = 1.1;
+    v_p := public._t_person();
+    v_got := public._t_save(public._t_running(v_p), jsonb_build_array(
+        public._t_entry(1, 'send', public._t_problem(), '2014-06-01 15:00:00+00'),
+        public._t_entry(2, 'send', public._t_problem(), '2014-06-02 15:00:00+00'),
+        public._t_entry(3, 'tries', public._t_problem(), '2014-06-03 15:00:00+00', 4)));
+    assert (v_got ->> 'added')::int = 3, 'FAIL: (S29a) the three climbs did not come in: ' || v_got::text;
+    assert not exists (select 1 from pg_locks l
+                       where l.pid = pg_backend_pid() and l.locktype = 'relation'
+                         and l.relation = 'public.ascents'::regclass and l.mode = 'ShareUpdateExclusiveLock'),
+        'FAIL: (S29a) a save that added three climbs counted the logbook table again';
+
+    execute format('explain (format json) select 1 from public.ascents a where a.user_id = %L and a.imported', v_p) into v_plan;
+    v_guess := (v_plan -> 0 -> 'Plan' ->> 'Plan Rows')::numeric;
+    assert v_guess <= 50,
+        'FAIL: (S29b) before the large save the database already expects many marked climbs of this person, so this block shows nothing: ' || v_guess;
+
+    select jsonb_agg(public._t_entry(100 + n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
+                                     '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
+    into v_rows from generate_series(1, c_climbs) n;
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert (v_got ->> 'added')::int = c_climbs, 'FAIL: (S29b) the 2,000 climbs did not come in: ' || v_got::text;
+    assert exists (select 1 from pg_locks l
+                   where l.pid = pg_backend_pid() and l.locktype = 'relation'
+                     and l.relation = 'public.ascents'::regclass and l.mode = 'ShareUpdateExclusiveLock'),
+        'FAIL: (S29b) a save that added 2,000 climbs did not count the logbook table again';
+    execute format('explain (format json) select 1 from public.ascents a where a.user_id = %L and a.imported', v_p) into v_plan;
+    v_guess := (v_plan -> 0 -> 'Plan' ->> 'Plan Rows')::numeric;
+    assert v_guess >= c_climbs / 10,
+        format('FAIL: (S29b) after a save that added %s climbs the database expects %s marked climbs of this person: it does not know the logbook has grown',
+               c_climbs, v_guess);
+
+    select t.seq_tup_read + coalesce(t.idx_tup_fetch, 0) into v_before
+    from pg_stat_xact_all_tables t where t.relid = 'public.ascents'::regclass;
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert (v_got ->> 'already_there')::int = c_climbs, 'FAIL: (S29b) the same 2,000 climbs sent again are not all there already: ' || v_got::text;
+    select t.seq_tup_read + coalesce(t.idx_tup_fetch, 0) - v_before into v_read
+    from pg_stat_xact_all_tables t where t.relid = 'public.ascents'::regclass;
+    assert v_read >= c_climbs,
+        'FAIL: (S29b) the database kept no count of the rows read from the logbook, so this block shows nothing: ' || coalesce(v_read::text, 'none');
+    assert v_read <= 100::bigint * c_climbs,
+        format('FAIL: (S29b) the same import again read %s rows of the logbook for its %s climbs, %s for each: it reads the person''s logbook once for every climb',
+               v_read, c_climbs, v_read / c_climbs);
+    raise notice 'PASS: (S29) a save that adds three climbs does not count the logbook table again, and one that adds 2,000 does: the database then expects % marked climbs of the person, and the same import again read % rows of the logbook for each climb, where once for every climb would be 2,000',
+        v_guess, v_read / c_climbs;
+end $$;
+
+-- (S29c) The count never holds a save back and never fails one. Connection ONE holds the
+-- lock on the logbook table that a count needs (as the database's own upkeep does while it
+-- runs). A save of 150 climbs on TWO goes through all the same, without waiting: it leaves
+-- the count out. (Were it to wait, TWO would give up after 20 seconds and this block would
+-- fail.)
+create table public._t_s29 as
+    select p.person, public._t_running(p.person) as job,
+           (select jsonb_agg(public._t_entry(n, 'send', public._t_problem(),
+                                             '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day') order by n)
+            from generate_series(1, 150) n) as climbs
+    from (select public._t_person() as person) p;
+do $$
+declare
+    r     public._t_s29;
+    v_got jsonb;
+begin
+    select t.* into r from public._t_s29 t;
+    perform public._t_connect();
+    perform public._t_be('two', public._t_svc());
+    perform dblink_exec('one', 'begin');
+    perform dblink_exec('one', 'lock table public.ascents in share update exclusive mode');
+    select t.v into v_got from dblink('two', format('select public.logbook_import_save(%L, %L::jsonb, 0)', r.job, r.climbs)) as t(v jsonb);
+    assert exists (select 1 from pg_locks l where l.locktype = 'relation' and l.relation = 'public.ascents'::regclass
+                     and l.mode = 'ShareUpdateExclusiveLock' and l.granted and l.pid <> pg_backend_pid()),
+        'FAIL: (S29c) the first connection no longer held its lock on the logbook table when the save ended, so this block shows nothing';
+    perform dblink_exec('one', 'rollback');
+    assert v_got = '{"result": "ok", "added": 150, "already_there": 0, "waiting": 0, "left_out": 0}'::jsonb,
+        'FAIL: (S29c) with the logbook table busy, a save of 150 climbs did not go through: ' || coalesce(v_got::text, 'no answer');
+    assert (select count(*) from public.ascents a where a.user_id = r.person and a.imported) = 150,
+        'FAIL: (S29c) the 150 climbs are not in the logbook';
+    raise notice 'PASS: (S29c) while something else holds the lock a count of the logbook table needs, a save of 150 climbs goes through without waiting and leaves the count out';
+end $$;
+drop table public._t_s29;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (RL) The release of waiting climbs: public.logbook_import_release_waiting().
