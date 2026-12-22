@@ -61,14 +61,14 @@ describe('BoardTile', () => {
     expect(body.querySelector('button')).toBeNull()
   })
 
-  it('renders the dot only when the flag is set, with the text "New benchmarks"', () => {
-    renderTile({ dot: true })
-    expect(screen.getByTestId('new-benchmarks-dot-3')).toHaveTextContent('New benchmarks')
+  it('renders the new-benchmarks mark only when the flag is set, with the text "New benchmarks"', () => {
+    renderTile({ hasNewBenchmarks: true })
+    expect(screen.getByTestId('new-benchmarks-mark-3')).toHaveTextContent('New benchmarks')
   })
 
-  it('renders no dot by default', () => {
+  it('renders no new-benchmarks mark by default', () => {
     renderTile()
-    expect(screen.queryByTestId('new-benchmarks-dot-3')).toBeNull()
+    expect(screen.queryByTestId('new-benchmarks-mark-3')).toBeNull()
   })
 
   it('marks the active tile with aria-current', () => {

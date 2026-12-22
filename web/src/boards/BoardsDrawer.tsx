@@ -107,7 +107,7 @@ function BoardsDrawerBody({
   for (const b of addedBoards) if (byId.has(b.layoutId)) orderedBoards.push(b)
   orderRef.current = orderedBoards.map((b) => b.layoutId)
 
-  // Stable key over the tiles' slabs, so the fetch effect and the dot memo depend on a
+  // Stable key over the tiles' slabs, so the fetch effect and the new-benchmarks memo depend on a
   // value that changes only when the added boards (or one of their angles) change.
   const slabsKey = orderedBoards.map((b) => `${b.layoutId}:${getAngle(b)}`).join('|')
 
@@ -120,7 +120,7 @@ function BoardsDrawerBody({
   }, [slabsKey])
 
   const newsVersion = useBenchmarkNewsVersion()
-  const boardsWithDot = useMemo(() => {
+  const boardsWithNew = useMemo(() => {
     void newsVersion
     const s = new Set<number>()
     for (const b of orderedBoards) {
@@ -156,7 +156,7 @@ function BoardsDrawerBody({
                 angle={getAngle(board)}
                 active={active}
                 // Never on the active tile: its own catalog banner is that surface.
-                dot={!active && boardsWithDot.has(board.layoutId)}
+                hasNewBenchmarks={!active && boardsWithNew.has(board.layoutId)}
                 label={active ? `Browse ${board.name}` : `Switch to ${board.name}`}
                 onSelect={() => {
                   if (active) {

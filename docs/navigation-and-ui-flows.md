@@ -151,7 +151,7 @@ bottom:
   board), full name, the setup line the add page uses (`40° · all hold sets` or
   `25° · 3 of 7 hold sets`, `setupSummary`), a "Browse problems" line and an arrow. The
   whole card opens its catalog (via `catalogNavTarget`). While the board has unseen new
-  benchmarks at its angle (`unseenCount`, the raw count the drawer's dot uses), an amber
+  benchmarks at its angle (`unseenCount`, the raw count the drawer's tile mark uses), an amber
   chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
   catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
@@ -187,8 +187,8 @@ manage boards. It renders nothing while no board is added.
 - **Tiles.** Tapping an inactive tile makes that board active and keeps the drawer open;
   tapping the active tile (outlined, "Browse") closes the drawer and opens its catalog, or,
   on that catalog already, only closes the drawer, so the search stays and no entry is added. The
-  pencil in a tile's corner opens that board's edit page. An inactive tile shows a dot when
-  its board has unseen new benchmarks. Tile order is frozen while the drawer is open
+  pencil in a tile's corner opens that board's edit page. An inactive tile shows an amber
+  sparkle in its top-left corner when its board has unseen new benchmarks. Tile order is frozen while the drawer is open
   (activating a board moves it to the front of the stored order) and re-read on the next open.
 - **Closing.** The drawer closes on a route change to anything that is not a catalog, on the
   active tile, and once a tapped session to resume turns out to be live. A catalog-to-catalog
@@ -373,13 +373,13 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   `isStandalone()`.
 - **New-benchmark surfaces** (`web/src/catalog/benchmarkNewsStore.ts`) — a public-read events
   table (`benchmark_events`, migration 0018) drives three UI surfaces off the same source:
-  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, a small dot on
+  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, an amber sparkle on
   every other added board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
   renders only problems promoted after that timestamp. The device-local watermark (one per
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
-  uninstalled hold sets) all advance the watermark, which drops the banner + dot in the same
+  uninstalled hold sets) all advance the watermark, which drops the banner + tile mark in the same
   frame. `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the

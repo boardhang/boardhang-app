@@ -1,19 +1,19 @@
 // Per-slab "new benchmarks since I last looked" store. Reads the public benchmark_events
 // table (rows the server-side trigger writes on every catalog rising edge, see
 // supabase/migrations/0018_benchmark_notifications.sql / plan KTD1) and diffs against a
-// device-local watermark to surface unseen problems on the catalog banner and the Boards-page
-// dot. Everything but the fetch is synchronous, cache-backed, and useSyncExternalStore-driven —
+// device-local watermark to surface unseen problems on the catalog banner and the boards drawer's
+// tile mark. Everything but the fetch is synchronous, cache-backed, and useSyncExternalStore-driven —
 // mirrors recentsStore.ts.
 //
 // Design points from the plan:
 //   • Watermark defaults to now-on-first-touch so a fresh device / first-ever slab sync doesn't
 //     present pre-existing benchmarks as new (R4).
 //   • Query filters `discarded_at is null`, so an operator `--discard` retracts the banner and
-//     dot along with the push (KTD1); `notified_at` is IGNORED by the client so banners survive
+//     tile mark along with the push (KTD1); `notified_at` is IGNORED by the client so banners survive
 //     the drain and don't require the sender to have run.
 //   • Fetch is best-effort and per-added-board: null supabase client, offline, or a
 //     server-side failure degrades to "no unseen" — the boards drawer stays fully-offline usable.
-//   • Advancing the watermark to `now()` also drops the in-memory cache so the banner and dot
+//   • Advancing the watermark to `now()` also drops the in-memory cache so the banner and tile mark
 //     clear in the same frame.
 
 import { useSyncExternalStore } from 'react'
@@ -27,7 +27,7 @@ export interface BenchmarkEvent {
   createdAt: string
 }
 
-/** Snapshot for a single slab. Empty ids = no dot, no banner. */
+/** Snapshot for a single slab. Empty ids = no tile mark, no banner. */
 export interface BenchmarkNewsSnapshot {
   /** Ids of unseen events on this slab, most-recent first. */
   ids: string[]
@@ -82,7 +82,7 @@ function ensureWatermark(layoutId: number, angle: number): string {
   return seeded
 }
 
-/** Advance the watermark to now(); clears the slab's cached snapshot so the banner + dot drop
+/** Advance the watermark to now(); clears the slab's cached snapshot so the banner + tile mark drop
  *  in the same frame. Called on view, dismiss, and the R3 "silent advance" path.
  *
  *  Bumps the slab's generation counter FIRST so any in-flight `refreshBenchmarkNews` for this
@@ -102,7 +102,7 @@ const cache = new Map<string, BenchmarkNewsSnapshot>()
 // Monotonic version bumped on every mutation. useSyncExternalStore's getSnapshot must return a
 // referentially-stable value between mutations — a number is; a freshly-built Map is not (a
 // naive Map return causes an infinite render loop). Callers that need derived data (like the
-// per-slab dot map in the boards drawer) subscribe on this and useMemo their own derivation.
+// per-slab new-benchmarks set in the boards drawer) subscribe on this and useMemo their own derivation.
 let version = 0
 
 // Per-slab generation counter. `markSeen` (and any future mutation that should invalidate an
@@ -240,7 +240,7 @@ export function useBenchmarkNewsVersion(): number {
 }
 
 /** Non-reactive: how many unseen events a slab currently has (0 when uncached or empty). Used
- *  inside `useMemo` on the reactive version to derive the Boards-page dot set. */
+ *  inside `useMemo` on the reactive version to derive the boards drawer's new-benchmarks set. */
 export function unseenCount(layoutId: number, angle: number): number {
   return snapshotFor(layoutId, angle).ids.length
 }

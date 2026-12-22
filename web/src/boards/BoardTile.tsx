@@ -6,7 +6,7 @@
 // has its own tap target and its own accessible name.
 
 import type { ReactNode } from 'react'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Sparkles } from 'lucide-react'
 import type { CatalogBoardDef } from '../board/boards'
 import { cn } from '@/lib/utils'
 import { BoardPicture } from './BoardPicture'
@@ -28,8 +28,8 @@ interface BoardTileProps {
   angle: number
   /** The active board: outlined, and offers "Browse". */
   active: boolean
-  /** Unseen new benchmarks on this board. */
-  dot?: boolean
+  /** Unseen new benchmarks on this board: an amber sparkle in the picture's top-left corner. */
+  hasNewBenchmarks?: boolean
   /** Accessible name of the tile body. */
   label: string
   onSelect: () => void
@@ -43,7 +43,7 @@ export function BoardTile({
   subtitle,
   angle,
   active,
-  dot = false,
+  hasNewBenchmarks = false,
   label,
   onSelect,
   corner,
@@ -76,11 +76,14 @@ export function BoardTile({
           )}
         </div>
       </button>
-      {dot && (
+      {hasNewBenchmarks && (
+        // The same sparkle and amber as the catalog's new-benchmark cues, on a small
+        // backing like the corner action's so it stays readable over the board art.
         <span
-          data-testid={`new-benchmarks-dot-${board.layoutId}`}
-          className="pointer-events-none absolute top-3 left-3 size-2.5 rounded-full bg-primary ring-2 ring-background"
+          data-testid={`new-benchmarks-mark-${board.layoutId}`}
+          className="pointer-events-none absolute top-2 left-2 flex size-6 items-center justify-center rounded-full border bg-background/85 backdrop-blur"
         >
+          <Sparkles aria-hidden strokeWidth={2.5} className="size-3.5 text-benchmark" />
           <span className="sr-only">New benchmarks</span>
         </span>
       )}
