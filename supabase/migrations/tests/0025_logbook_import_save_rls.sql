@@ -78,6 +78,8 @@
 --             does its writing
 --         S26 only at READ COMMITTED
 --         S27 the nudge still goes out where no client role may run 0012's helper
+--         S28 no rule reads the list once for every climb of the logbook: a logbook imported
+--             again does not take the square of its size
 --   (RL) the release of waiting climbs, public.logbook_import_release_waiting().
 --         RL0  what is there, who may execute it, and a grant made by mistake
 --                                                            (named safety property, in part)
@@ -120,6 +122,7 @@
 --         RL26 at most 50 people in one run, picked at random; the busy and the failed count
 --              among them; the rest are put off, and the next runs take them (two connections)
 --         RL27 the release run by a role that owns the tables and is no superuser
+--         RL28 no rule of the release reads its list once for every climb of the logbook
 --   (RM) removing imported climbs, public.remove_imported_climbs().
 --         RM0  what is there, who may execute it, a caller with no user id
 --         RM1  what it deletes, stamps and leaves alone; a climb logged by hand is
@@ -6390,6 +6393,62 @@ begin
 end $$;
 rollback;
 
+-- (S28) No rule reads the list once for every climb of the logbook. Every statement of the
+-- rules joins the list to the person's logbook, and the database picks how. What it has on
+-- record about the logbook is from before this import, so it takes the person for someone with
+-- hardly a climb, and for one statement (rule 6) it then went through the whole list once for
+-- every imported tries row the person has. A large logbook imported a second time took the
+-- square of its size: 24,000 climbs, every fourth a tries entry, about 20 seconds where 1 is
+-- enough. The list therefore has an index on the catalog id and one on the id of the entry, so
+-- that a look into the list for one row of the logbook is a probe and not a read of the list.
+-- Counted here, by the database's own count of the rows it read from the list by going through
+-- it: a logbook of 2,000 climbs, 500 of them tries entries, imported and then imported again,
+-- with the database's records of the logbook taken before the person had a climb. Going through
+-- the list a few dozen times is what the rules need. Once for every tries row would be 500 times.
+do $$
+declare
+    c_climbs constant int := 2000;
+    c_most   constant int := 100;     -- times the list may be read through in one save
+    v_p      uuid;
+    v_rows   jsonb;
+    v_got    jsonb;
+    v_list   regclass;
+    v_before oid;
+    v_read   bigint;
+    v_reads  bigint[] := '{}';
+    v_round  int;
+begin
+    analyze public.ascents;
+    v_p := public._t_person();
+    select jsonb_agg(public._t_entry(n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
+                                     '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
+    into v_rows from generate_series(1, c_climbs) n;
+
+    for v_round in 1 .. 2 loop
+        v_got := public._t_save(public._t_running(v_p), v_rows);
+        assert v_got = case v_round
+                           when 1 then jsonb_build_object('result', 'ok', 'added', c_climbs, 'already_there', 0, 'waiting', 0, 'left_out', 0)
+                           else jsonb_build_object('result', 'ok', 'added', 0, 'already_there', c_climbs, 'waiting', 0, 'left_out', 0)
+                       end,
+            format('FAIL: (S28) save %s of the %s climbs did not answer as this block expects: %s', v_round, c_climbs, v_got);
+        v_list := to_regclass('pg_temp._logbook_import_climbs');
+        assert v_list is not null and v_list::oid is distinct from v_before,
+            'FAIL: (S28) the list of a save is not there within the transaction of the save, or the second save made none of its own';
+        v_before := v_list::oid;
+        select t.seq_tup_read into v_read from pg_stat_xact_all_tables t where t.relid = v_list;
+        assert v_read >= c_climbs,
+            'FAIL: (S28) the database kept no count of the rows read from the list, so this block shows nothing: ' || coalesce(v_read::text, 'none');
+        assert v_read <= c_most::bigint * c_climbs,
+            format('FAIL: (S28) save %s read %s rows from its list of %s climbs by going through it, which is the whole list %s times: a rule reads the list once for every climb of the logbook',
+                   v_round, v_read, c_climbs, v_read / c_climbs);
+        v_reads := v_reads || (v_read / c_climbs);
+    end loop;
+    assert (select count(*) from public.ascents a where a.user_id = v_p and a.imported and not a.sent and not a.deleted) = c_climbs / 4,
+        'FAIL: (S28) the person does not have the 500 imported tries rows this block is built on';
+    raise notice 'PASS: (S28) no rule reads the list once for every climb of the logbook: with 2,000 climbs, 500 of them tries entries, a first import went through its list % times and the same import sent again % times, where once for every tries row would be 500',
+        v_reads[1], v_reads[2];
+end $$;
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (RL) The release of waiting climbs: public.logbook_import_release_waiting().
 --
@@ -8833,6 +8892,52 @@ begin
     raise notice 'PASS: (RL27) run by a role that owns the tables, the views and the functions and is no superuser, as the scheduler''s role is on a hosted project, the release brings a send and a tries entry in with the mark and sends the session broadcast and the person''s own nudge';
 end $$;
 rollback;
+
+-- (RL28) Nor does a rule of the release read its list once for every climb of the logbook
+-- (S28): the release makes its lists with the same function and hands them to the same
+-- routine. A person with 2,000 imported climbs, 500 of them tries rows, has 1,000 more that
+-- wait, and their problems arrive. The release makes a list of its own, of those 1,000, and
+-- goes through it a few dozen times, not once for every tries row the person has.
+do $$
+declare
+    c_most   constant int := 100;     -- times the list may be read through
+    v_p      uuid;
+    v_rows   jsonb;
+    v_got    jsonb;
+    v_saved  oid;
+    v_list   regclass;
+    v_read   bigint;
+begin
+    perform public._t_fresh();
+    analyze public.ascents;
+    v_p := public._t_person();
+    select jsonb_agg(public._t_entry(n, case when n % 4 = 0 then 'tries' else 'send' end, public._t_problem(),
+                                     '2015-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
+    into v_rows from generate_series(1, 2000) n;
+    v_got := public._t_save(public._t_running(v_p), v_rows);
+    assert (v_got ->> 'added')::int = 2000, 'FAIL: (RL28) the logbook this block is built on did not come in: ' || v_got::text;
+
+    select jsonb_agg(public._t_entry(10000 + n, case when n % 4 = 0 then 'tries' else 'send' end, 'rl28-' || n,
+                                     '2021-01-01 15:00:00+00'::timestamptz + n * interval '1 day', 2) order by n)
+    into v_rows from generate_series(1, 1000) n;
+    perform public._t_park(v_p, v_rows);
+    v_saved := to_regclass('pg_temp._logbook_import_climbs')::oid;
+    assert v_saved is not null, 'FAIL: (RL28) the list of the save that parked the climbs is not there, so this block cannot tell it from the release''s';
+    perform public._t_catalog('rl28-' || n) from generate_series(1, 1000) n;
+
+    v_got := public._t_tick();
+    assert v_got = '{"people": 1, "released": 1000, "added": 1000, "busy": 0, "failed": 0, "put_off": 0}'::jsonb,
+        'FAIL: (RL28) the release did not bring in the 1,000 climbs whose problems arrived: ' || v_got::text;
+    v_list := to_regclass('pg_temp._logbook_import_climbs');
+    assert v_list is not null and v_list::oid <> v_saved, 'FAIL: (RL28) the release did not make a list of its own';
+    select t.seq_tup_read into v_read from pg_stat_xact_all_tables t where t.relid = v_list;
+    assert v_read >= 1000,
+        'FAIL: (RL28) the database kept no count of the rows read from the list, so this block shows nothing: ' || coalesce(v_read::text, 'none');
+    assert v_read <= c_most::bigint * 1000,
+        format('FAIL: (RL28) the release read %s rows from its list of 1,000 climbs by going through it, which is the whole list %s times: a rule reads the list once for every climb of the logbook',
+               v_read, v_read / 1000);
+    raise notice 'PASS: (RL28) no rule of the release reads its list once for every climb of the logbook: for a person with 500 imported tries rows, the release of 1,000 waiting climbs went through its list % times', v_read / 1000;
+end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (RM) Removing imported climbs: public.remove_imported_climbs().

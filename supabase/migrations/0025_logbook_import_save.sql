@@ -977,6 +977,14 @@ begin
         row_tries         int,
         there             boolean default false
     ) on commit drop;
+    -- Two indexes, for speed alone: no rule depends on them. The rules join the list to the
+    -- person's logbook, and the database picks how. What it has on record about the logbook is
+    -- from before this import, so it takes the person for someone with hardly a climb, and
+    -- goes through the whole list once for every row of theirs it meets. With an index that
+    -- look is a probe. Without, a logbook imported a second time took the square of its size
+    -- (24,000 climbs, every fourth a tries entry: about 20 seconds, against 1).
+    create index on pg_temp._logbook_import_climbs (source_catalog_id);
+    create index on pg_temp._logbook_import_climbs (entry_uuid);
 end;
 $$;
 
