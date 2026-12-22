@@ -316,7 +316,9 @@
 -- two triggers are dropped and made again, the functions are replaced, and scheduling the
 -- sweep under the name it already has replaces that job. That holds for THIS version of the
 -- file run on top of itself, and for nothing else: `create table if not exists` keeps whatever
--- shape a table of the same name already has.
+-- shape a table of the same name already has. One older shape is brought forward all the
+-- same: a logbook_import_waiting whose fingerprint had to be there and which had no check
+-- (see the table).
 --
 -- THREE PROJECT PREREQUISITES, each switched on once in the dashboard and none created here:
 --   • pg_net (as for 0011). Without it the owner ping does nothing and everything else works.
@@ -419,6 +421,28 @@ create table if not exists public.logbook_import_waiting (
     constraint logbook_import_waiting_id_or_fingerprint
         check (coalesce(hold_key, '') <> '' or coalesce(source_catalog_id, '') <> '')
 );
+-- An earlier version of this file made the table with a fingerprint that had to be there
+-- (hold_key NOT NULL) and without the check, and `create table if not exists` leaves a table
+-- of that name as it finds it. So the two differences are made good here. Each statement runs
+-- only where it is needed: on a table that has today's shape, made above or brought to it by
+-- an earlier run, the block changes nothing and takes no lock on the table.
+-- Adding the check reads every waiting row. A row with neither a catalog id nor a fingerprint
+-- makes it fail, and this file stop: look at that row before anything else.
+do $$
+begin
+    if exists (select 1 from pg_attribute a
+               where a.attrelid = 'public.logbook_import_waiting'::regclass
+                 and a.attname = 'hold_key' and a.attnotnull and not a.attisdropped) then
+        alter table public.logbook_import_waiting alter column hold_key drop not null;
+    end if;
+    if not exists (select 1 from pg_constraint c
+                   where c.conrelid = 'public.logbook_import_waiting'::regclass
+                     and c.conname = 'logbook_import_waiting_id_or_fingerprint') then
+        alter table public.logbook_import_waiting
+            add constraint logbook_import_waiting_id_or_fingerprint
+            check (coalesce(hold_key, '') <> '' or coalesce(source_catalog_id, '') <> '');
+    end if;
+end $$;
 create index if not exists logbook_import_waiting_user_idx
     on public.logbook_import_waiting (user_id);
 

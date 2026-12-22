@@ -15,9 +15,9 @@
 #         RLS_ONLY=0020 supabase/migrations/tests/run_rls_test.sh   # only the cases whose label
 #                                                                   # contains 0020 (while iterating;
 #                                                                   # the full run is the gate)
-#         RLS_ONLY=logbook_import_ supabase/migrations/tests/run_rls_test.sh   # the four logbook
-#                                                                   # import cases (without the
-#                                                                   # last underscore: 0008 too)
+#         RLS_ONLY=logbook_import_ supabase/migrations/tests/run_rls_test.sh   # the logbook import's
+#                                                                   # cases (without the last
+#                                                                   # underscore: 0008 too)
 # Exit 0 = every case passed.
 set -euo pipefail
 
@@ -1041,6 +1041,25 @@ run_case --label "0012_session_realtime_rls_after_logbook_import_save" "$HERE/00
   "$HERE/stub_realtime.sql" \
   "$HERE/../0012_session_realtime.sql" \
   "$HERE/stub_extensions.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql"
+
+# 0024 on a database that has logbook_import_waiting already, in the shape an earlier version of
+# 0024 gave it (the fingerprint NOT NULL, and no check). `create table if not exists` keeps such
+# a table, so 0024 has to bring it to today's shape itself. The chain of the 0024 case, with
+# 0024_logbook_import_waiting_older_shape_before.sql (not a migration) making the older table
+# first, then 0024 and 0025 once. The assertions save a climb that waits under its catalog id
+# alone, which the older table refused.
+run_case "$HERE/0024_logbook_import_waiting_older_shape.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/0024_logbook_import_waiting_older_shape_before.sql" \
   "$HERE/../0024_logbook_import_jobs.sql" \
   "$HERE/../0025_logbook_import_save.sql"
 
