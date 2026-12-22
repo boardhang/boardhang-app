@@ -165,8 +165,8 @@ bottom:
 - **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
   friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
-  up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil, following
-  the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
+  up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
+  without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
   device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. A
   "View more" link under the rows opens the Logbook. With
   nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in

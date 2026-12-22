@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   unseen: {} as Record<string, number>,
   /** Problem ids in this device's catalog cache; null = every id resolves. */
   cachedIds: null as Set<string> | null,
+  /** Holds the cached catalog entries carry (a row can only draw a thumbnail with some). */
+  cachedHolds: undefined as unknown,
   navigate: vi.fn(),
   markSeen: vi.fn(),
   resumeSession: vi.fn(),
@@ -60,7 +62,7 @@ vi.mock('../logbook/ascents', () => ({
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   getCatalogProblemsByIds: async (ids: string[]) =>
-    new Map(ids.filter((id) => h.cachedIds === null || h.cachedIds.has(id)).map((id) => [id, { source_catalog_id: id }])),
+    new Map(ids.filter((id) => h.cachedIds === null || h.cachedIds.has(id)).map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds }])),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshBenchmarkNews: async () => {},
@@ -126,6 +128,7 @@ beforeEach(() => {
   h.ascents = []
   h.ascentsStatus = 'loaded'
   h.cachedIds = null
+  h.cachedHolds = undefined
   h.unseen = {}
   h.navigate.mockClear()
   h.markSeen.mockClear()
@@ -328,6 +331,16 @@ describe('HomeScreen — last session', () => {
     await act(async () => {})
     expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Edit log for / })).toBeNull()
+  })
+
+  it('shows no board thumbnail, even with the Logbook’s previews on', async () => {
+    localStorage.setItem('showClimbPreviews.logbook', 'true')
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    h.cachedHolds = []
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' }).querySelector('img')).toBeNull()
+    localStorage.removeItem('showClimbPreviews.logbook')
   })
 
   it('"View more" under the rows opens the Logbook', async () => {

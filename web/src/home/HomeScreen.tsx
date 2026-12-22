@@ -33,7 +33,6 @@ import {
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
-import { useShowPreviews } from '../catalog/previewsStore'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { AscentRow } from '../logbook/AscentRow'
@@ -284,14 +283,12 @@ function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAsc
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
   const rows = useMemo(() => last?.ascents.slice(0, LAST_SESSION_ROWS) ?? [], [last])
   const catalogById = useCatalogEntries(rows)
-  // The Logbook's own preview setting, so a row looks the same in both places.
-  const showThumbnails = useShowPreviews('logbook')
   if (!last) return null
 
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session · {lastSessionDay(last.date)}</h2>
-      {/* The Logbook's rows, without the edit pencil. */}
+      {/* The Logbook's rows, without the edit pencil and always without the board thumbnail. */}
       <div className="overflow-hidden rounded-xl border *:last:border-b-0">
         {rows.map((a) => {
           const catalog = a.sourceCatalogId ? catalogById.get(a.sourceCatalogId) : undefined
@@ -308,7 +305,6 @@ function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAsc
               ascent={a}
               catalog={catalog}
               board={board}
-              showThumbnail={showThumbnails}
               hasPriorHistory={historyIds.has(a.id)}
               onSelect={() => void navigate(target)}
             />
