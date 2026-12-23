@@ -1,19 +1,23 @@
 // A dismissable nudge at the top of the logbook pointing returning MoonBoard-app users to
 // the GDPR import flow (/logbook/import). Once dismissed it stays gone (localStorage), and
 // the same destination is always reachable from Settings — so dismissing loses nothing.
+// Someone who has imported their climbs already doesn't get it.
 
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { X } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { hasImported } from './loginImport/loginImportStore'
+import { useLoginImport } from './loginImport/useLoginImport'
 import { safeGetItem, safeSetItem } from '@/lib/pwa'
 
 const DISMISSED_KEY = 'moonboard.importBannerDismissed'
 
 export function MoonBoardImportBanner() {
   const [dismissed, setDismissed] = useState(() => safeGetItem(DISMISSED_KEY) === '1')
-  if (dismissed) return null
+  const { overview } = useLoginImport()
+  if (dismissed || (overview && hasImported(overview))) return null
 
   const dismiss = () => {
     safeSetItem(DISMISSED_KEY, '1')

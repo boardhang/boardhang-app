@@ -14,6 +14,7 @@ import { syncListsIdentity } from '../lists/listsStore'
 import { syncSessionsIdentity } from '../sessions/sessionsStore'
 import { syncBetaIdentity } from '../beta/betaStore'
 import { syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
+import { syncLoginImportIdentity } from '../logbook/loginImport/loginImportStore'
 import { normalizeHandle } from './handle'
 import { profileFromRow, type AuthStatus, type Profile, type ProfileRow } from './types'
 import { isAvatarPath } from './avatarStorage'
@@ -121,6 +122,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The admin claim lives on the token's user object; derive it from every auth
       // event (false when signed out) rather than from the profile row.
       setIsAdmin(isAdminUser(session?.user))
+      // The MoonBoard import's overview belongs to one account: drop it, and any request still
+      // being sent, when the identity changes. Before the first await, since the client already
+      // calls as the new account. Sync + in-memory only; it makes no call here.
+      syncLoginImportIdentity(session?.user.id ?? null)
       // Cross-account cache safety (KTD-I9): clear the saved-lists store + IndexedDB
       // whenever the signed-in identity changes — sign-out or a different user — so on a
       // shared device user B never paints user A's cached lists. A restored same-user
