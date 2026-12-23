@@ -11,7 +11,7 @@
 //   /boards/add/$layoutId    → AddBoardSetup (step 2: angle and hold sets)
 //   /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 //   /logbook                 → LogbookScreen
-//   /logbook/import          → ImportFromMoonBoardScreen (guided GDPR data request)
+//   /logbook/import          → ImportScreen (MoonBoard import: guided GDPR data request, or a list)
 //   /lists                   → ListsScreen  (Saved Lists index; requires sign-in)
 //   /lists/$listId           → ListDetailScreen
 //   /settings                → SettingsScreen (global; appearance/theme)
@@ -36,7 +36,7 @@ import { AddBoardPick } from './boards/AddBoardPick'
 import { AddBoardSetupRoute, EditBoardRoute } from './boards/boardRoutes'
 import { SettingsScreen } from './shell/SettingsScreen'
 import { LogbookScreen } from './logbook/LogbookScreen'
-import { ImportFromMoonBoardScreen } from './logbook/ImportFromMoonBoardScreen'
+import { ImportScreen } from './logbook/loginImport/ImportScreen'
 import { ListsScreen } from './lists/ListsScreen'
 import { ListDetailScreen } from './lists/ListDetailScreen'
 import { CatalogScreen } from './catalog/CatalogScreen'
@@ -124,7 +124,7 @@ function buildRouteTree() {
     path: '/logbook/import',
     validateSearch: validateImportSearch,
     search: { middlewares: [stripSearchParams(IMPORT_SEARCH_DEFAULTS)] },
-    component: ImportFromMoonBoardScreen,
+    component: ImportScreen,
   })
 
   const settingsRoute = createRoute({

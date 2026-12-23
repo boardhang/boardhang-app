@@ -159,6 +159,11 @@ export function hearsAboutImports(overview: ImportOverview | null): boolean {
   return overview.available || overview.open_job !== null || overview.latest_ending !== null
 }
 
+/** Whether there is anything to remove: climbs in the logbook, or climbs that wait. */
+export function hasImportedClimbs(overview: ImportOverview): boolean {
+  return overview.imported_count > 0 || overview.waiting_count > 0
+}
+
 // ─── Account and lifetime ─────────────────────────────────────────────────────
 
 /** Point the store at the signed-in account (null = signed out). Called on every auth event;
@@ -319,6 +324,25 @@ export function closeLoginImportSheet(): void {
   setState({ send: IDLE })
 }
 
+/** The refusal has been read: stop showing it. */
+export function clearLoginImportRefusal(): void {
+  if (state.send.phase === 'refused') setState({ send: IDLE })
+}
+
+function queued(id: string): ImportJob {
+  return {
+    id,
+    status: 'queued',
+    stage: null,
+    code: null,
+    counts: null,
+    created_at: new Date().toISOString(),
+    finished_at: null,
+    removed_at: null,
+    seen: false,
+  }
+}
+
 async function sendKept(): Promise<void> {
   if (!kept) return
   const mine = generation
@@ -331,8 +355,11 @@ async function sendKept(): Promise<void> {
   if (mine !== generation) return
   const refusal = REFUSAL_CODES.find((code) => code === answer?.result)
   if (answer?.result === 'ok') {
+    const id = kept.jobId
     kept = null
-    setState({ send: IDLE })
+    // Show it as waiting at once, so the row that opens the form is gone with the sheet. The
+    // read below brings the request as the database has it.
+    setState({ send: IDLE, overview: state.overview && { ...state.overview, open_job: queued(id) } })
   } else if (refusal) {
     kept = null
     setState({ send: { phase: 'refused', reason: refusal, until: answer?.until ?? null } })

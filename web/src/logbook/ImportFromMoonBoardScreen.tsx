@@ -1,4 +1,5 @@
-// Import from MoonBoard — two tabs. "Request": the honest, GDPR-based way to get your own
+// Import from MoonBoard, the request-and-upload part (loginImport/ImportScreen.tsx decides
+// who sees it, and renders the header) — two tabs. "Request": the honest, GDPR-based way to get your own
 // logbook out of the official app (there's no API import — the app is locked behind
 // Firebase App Check / Play Integrity + cert pinning + PairIP), which drafts a prefilled
 // Article 15/20 request email. "Upload": once Moon sends the file back, upload it here so
@@ -7,7 +8,6 @@
 
 import { useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -29,20 +29,7 @@ export function ImportFromMoonBoardScreen() {
   const { tab } = routeApi.useSearch()
 
   return (
-    <div className="flex flex-1 flex-col px-3">
-      <div className="mb-3 px-1 pt-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 mb-1 h-7 px-2 text-muted-foreground"
-          onClick={() => void navigate({ to: '/logbook' })}
-        >
-          <ChevronLeft className="size-4" />
-          Logbook
-        </Button>
-        <h1 className="text-lg font-bold tracking-tight">Import from MoonBoard</h1>
-      </div>
-
+    <>
       <Tabs
         value={tab}
         onValueChange={(value) =>
@@ -62,7 +49,7 @@ export function ImportFromMoonBoardScreen() {
           <UploadPanel />
         </TabsContent>
       </Tabs>
-    </div>
+    </>
   )
 }
 
@@ -100,9 +87,9 @@ function RequestPanel() {
       <section className="rounded-lg border border-border p-4">
         <h2 className="text-sm font-semibold">Why you can’t just connect your account</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          The official MoonBoard app locks its data behind checks that only its own app can
-          pass, so there’s no way to import your logbook automatically. But it’s your data —
-          under UK data-protection law, Moon Climbing must send it to you on request.
+          The MoonBoard app has no export button and no way to connect another app to your
+          account. But it’s your data — under UK data-protection law, Moon Climbing must send
+          it to you on request.
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
           Fill in your MoonBoard login below and we’ll draft the request email for you. Moon
