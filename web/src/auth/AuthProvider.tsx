@@ -14,6 +14,7 @@ import { syncListsIdentity } from '../lists/listsStore'
 import { syncSessionsIdentity } from '../sessions/sessionsStore'
 import { syncBetaIdentity } from '../beta/betaStore'
 import { syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
+import { syncLoginImportIdentity } from '../logbook/loginImport/loginImportStore'
 import { normalizeHandle } from './handle'
 import { profileFromRow, type AuthStatus, type Profile, type ProfileRow } from './types'
 import { isAvatarPath } from './avatarStorage'
@@ -144,6 +145,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // otherwise let user B inherit user A's dismissal state (docs/solutions/offline-first-sync
       // Trap 3). Sync + localStorage-only; scrubs every `benchmarkSeen_*` key on user change.
       syncBenchmarkNewsIdentity(session?.user.id ?? null)
+      // The MoonBoard import's overview belongs to one account: drop it, and any request still
+      // being sent, when the identity changes. Sync + in-memory only; it makes no call here.
+      syncLoginImportIdentity(session?.user.id ?? null)
       if (!session) {
         applyProfile(null)
         setStatus('signedOut')
