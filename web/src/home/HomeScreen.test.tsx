@@ -27,7 +27,10 @@ const h = vi.hoisted(() => ({
   markSeen: vi.fn(),
   resumeSession: vi.fn(),
   navigateToSessionBoard: vi.fn(),
+  importView: { card: null as string | null, pending: false },
 }))
+vi.mock('./HomeImport', () => ({ HomeImport: () => null }))
+vi.mock('./useHomeImport', () => ({ useHomeImport: () => h.importView }))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
@@ -130,6 +133,7 @@ beforeEach(() => {
   h.cachedIds = null
   h.cachedHolds = undefined
   h.unseen = {}
+  h.importView = { card: null, pending: false }
   h.navigate.mockClear()
   h.markSeen.mockClear()
   h.resumeResult = { live: true }
@@ -392,6 +396,22 @@ describe('HomeScreen — last session', () => {
     expect(screen.getByRole('heading', { name: 'No logged ascents yet' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Import from MoonBoard' }))
     expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook/import' })
+  })
+
+  it.each([
+    ['the banner shows', { card: 'banner', pending: false }],
+    ['a request is open', { card: 'status', pending: false }],
+    ['an ending shows', { card: 'ending', pending: false }],
+    ['we do not know yet whether a card comes', { card: null, pending: true }],
+  ])('leaves the empty state out while %s, but never the climbs', (_name, view) => {
+    h.importView = view
+    const { unmount } = render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: 'Last session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Import from MoonBoard' })).toBeNull()
+    unmount()
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
   })
 
   it('with climbs only on other boards, the empty state names this board', () => {

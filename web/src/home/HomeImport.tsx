@@ -4,10 +4,6 @@
 //   the form right here;
 // • the status of the open request, as on the import screen;
 // • the logbook's card for an ending the person has not seen, which leads to the import screen.
-//
-// The banner's X hides only the banner, for good on this device (the import stays reachable
-// from the Logbook and Settings). It has its own dismissal key: the logbook's banner is older
-// than the import by login, so having closed that one says nothing about this.
 
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -17,26 +13,20 @@ import { ImportStatusRow } from '../logbook/loginImport/ImportStatusRow'
 import { LoginImportSheet } from '../logbook/loginImport/LoginImportSheet'
 import {
   clearLoginImportRefusal,
-  hasImported,
   openLoginImportSheet,
-  type LoginImportState,
 } from '../logbook/loginImport/loginImportStore'
-import { useLoginImport } from '../logbook/loginImport/useLoginImport'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { safeGetItem, safeSetItem } from '@/lib/pwa'
+import type { HomeImportView } from './useHomeImport'
 
-const DISMISSED_KEY = 'home.loginImportBannerDismissed'
-
-export function HomeImport() {
-  const state = useLoginImport()
+export function HomeImport({ view }: { view: HomeImportView }) {
   // Another account starts over: no form, and nothing typed, is carried across.
-  return <HomeImportFor key={state.userId} state={state} />
+  return <HomeImportFor key={view.state.userId} view={view} />
 }
 
-function HomeImportFor({ state }: { state: LoginImportState }) {
-  const { configured, overview, send } = state
-  const [dismissed, setDismissed] = useState(() => safeGetItem(DISMISSED_KEY) === '1')
+function HomeImportFor({ view }: { view: HomeImportView }) {
+  const { state, card, dismiss } = view
+  const { overview, send } = state
   const [formOpen, setFormOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const statusRef = useRef<HTMLParagraphElement>(null)
@@ -47,21 +37,6 @@ function HomeImportFor({ state }: { state: LoginImportState }) {
   const openJob = overview?.open_job ?? null
   // Only right after a refused send: a pause or a limit is no news on every later visit.
   const notes = send.phase === 'refused' ? notesFor(state, null) : []
-  const showBanner =
-    !dismissed &&
-    configured &&
-    overview !== null &&
-    overview.available &&
-    !openJob &&
-    !overview.unseen &&
-    !overview.paused_until &&
-    !overview.too_many_until &&
-    !hasImported(overview)
-
-  const dismiss = () => {
-    safeSetItem(DISMISSED_KEY, '1')
-    setDismissed(true)
-  }
 
   return (
     <>
@@ -88,7 +63,7 @@ function HomeImportFor({ state }: { state: LoginImportState }) {
 
       <ImportNoticeCard className="shrink-0" />
 
-      {showBanner && (
+      {card === 'banner' && (
         <Card role="region" aria-label="Import from MoonBoard" className="shrink-0 border-primary/30">
           <CardContent className="flex flex-col gap-2 text-sm">
             <div className="flex items-start gap-3">

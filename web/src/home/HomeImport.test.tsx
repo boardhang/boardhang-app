@@ -29,7 +29,12 @@ vi.mock('../logbook/loginImport/useLoginImport', async (orig) => {
 
 import { refreshLoginImport, syncLoginImportIdentity, type ImportOverview } from '../logbook/loginImport/loginImportStore'
 import { callsTo, db, job, overview, resetDatabase, succeeded } from '../logbook/loginImport/testDatabase'
-import { HomeImport } from './HomeImport'
+import { HomeImport as View } from './HomeImport'
+import { useHomeImport } from './useHomeImport'
+
+function HomeImport() {
+  return <View view={useHomeImport()} />
+}
 
 const banner = () => screen.queryByRole('region', { name: 'Import from MoonBoard' })
 const HEADLINE = 'Your MoonBoard climbs are on the way'
