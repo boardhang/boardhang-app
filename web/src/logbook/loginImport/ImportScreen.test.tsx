@@ -3,56 +3,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Answer = { data: unknown; error: { message: string } | null }
-
 const h = vi.hoisted(() => ({
-  session: null as null | { access_token: string; user: { id: string; app_metadata: object } },
-  overview: null as unknown,
-  calls: [] as { name: string; args?: Record<string, unknown> }[],
-  handlers: {} as Record<string, (args?: Record<string, unknown>) => unknown>,
   sealer: { configured: true, keyId: 'key-1', seal: null as unknown },
   toasts: [] as string[],
 }))
 
-vi.mock('../../supabase/client', () => {
-  // A table read answers with these rows, whatever is chained onto it. The account has a
-  // profile, so that the app does not ask for one over the screen under test.
-  const query = (rows: unknown[]): unknown => {
-    const q: unknown = new Proxy(
-      {},
-      {
-        get: (_t, prop) =>
-          prop === 'then'
-            ? (resolve: (a: Answer) => void) => resolve({ data: rows, error: null })
-            : () => q,
-      },
-    )
-    return q
-  }
-  const channel = { on: () => channel, subscribe: () => channel }
-  return {
-    isConfigured: true,
-    supabase: {
-      auth: {
-        getSession: async () => ({ data: { session: h.session }, error: null }),
-        onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
-          cb('INITIAL_SESSION', h.session)
-          return { data: { subscription: { unsubscribe: () => {} } } }
-        },
-      },
-      realtime: { setAuth: () => {} },
-      channel: () => channel,
-      removeChannel: () => {},
-      from: (table: string) =>
-        query(table === 'profiles' ? [{ id: 'user-1', handle: 'climber', display_name: 'Climber' }] : []),
-      rpc: async (name: string, args?: Record<string, unknown>) => {
-        h.calls.push({ name, args })
-        const handler = h.handlers[name]
-        return handler ? handler(args) : { data: null, error: null }
-      },
-    },
-  }
-})
+vi.mock('../../supabase/client', async () => (await import('./testDatabase')).fakeClientModule)
 vi.mock('./seal', () => ({ SEAL_USERNAME_MAX: 254, SEAL_PASSWORD_MAX: 128, loginSealer: h.sealer }))
 vi.mock('sonner', async (original) => ({
   ...(await original<typeof import('sonner')>()),
@@ -60,51 +16,21 @@ vi.mock('sonner', async (original) => ({
 }))
 
 import { renderWithRouter } from '../../test/renderWithRouter'
-import { refreshLoginImport, syncLoginImportIdentity, type ImportJob, type ImportOverview } from './loginImportStore'
-
-function job(over: Partial<ImportJob> = {}): ImportJob {
-  return {
-    id: 'job-1',
-    status: 'queued',
-    stage: null,
-    code: null,
-    counts: null,
-    created_at: '2026-12-20T10:00:00Z',
-    finished_at: null,
-    removed_at: null,
-    seen: false,
-    ...over,
-  }
-}
-function overview(over: Partial<ImportOverview> = {}): ImportOverview {
-  return {
-    available: true,
-    open_job: null,
-    latest_ending: null,
-    paused_until: null,
-    too_many_until: null,
-    imported_count: 0,
-    waiting_count: 0,
-    past_imports: [],
-    unseen: null,
-    ...over,
-  }
-}
-const succeeded = job({
-  status: 'succeeded',
-  finished_at: '2026-12-20T12:00:00Z',
-  counts: { added: 1104, already_there: 62, waiting: 17, left_out: 1 },
-})
-
-const callsTo = (name: string) => h.calls.filter((c) => c.name === name)
+import {
+  refreshLoginImport,
+  syncLoginImportIdentity,
+  type ImportJob,
+  type ImportOverview,
+} from './loginImportStore'
+import { callsTo, db, job, overview, resetDatabase, succeeded } from './testDatabase'
 
 /** What the database says from now on; with the screen open, also read it. */
 async function serve(next: ImportOverview | null) {
-  h.overview = next
+  db.overview = next
   await act(() => refreshLoginImport())
 }
 function open(first: ImportOverview | null, path = '/logbook/import') {
-  h.overview = first
+  db.overview = first
   return renderWithRouter(path)
 }
 const row = (name: RegExp) => screen.findByRole('button', { name })
@@ -132,18 +58,10 @@ beforeEach(() => {
   // jsdom goes back asynchronously, which would fire a popstate in a later test (see
   // useHistoryBackClose.test.ts).
   vi.spyOn(window.history, 'back').mockImplementation(() => {})
-  h.session = { access_token: 'tok', user: { id: 'user-1', app_metadata: {} } }
-  h.calls = []
+  resetDatabase()
   h.toasts = []
   h.sealer.configured = true
   h.sealer.seal = async (jobId: string) => ({ ok: true, sealed: `sealed-${jobId}`, keyId: 'key-1' })
-  h.handlers = {
-    logbook_import_overview: () =>
-      h.overview ? { data: h.overview, error: null } : { data: null, error: { message: 'down' } },
-    request_logbook_import: () => ({ data: { result: 'ok' }, error: null }),
-    cancel_logbook_import: () => ({ data: { result: 'ok' }, error: null }),
-    remove_imported_climbs: () => ({ data: { result: 'ok' }, error: null }),
-  }
 })
 afterEach(() => {
   act(() => syncLoginImportIdentity(null))
@@ -154,7 +72,7 @@ afterEach(() => {
 
 describe('who sees what', () => {
   it("shows today's screen to someone signed out, without a read", async () => {
-    h.session = null
+    db.session = null
     open(overview())
     await todaysScreen()
     expect(callsTo('logbook_import_overview')).toHaveLength(0)
@@ -167,7 +85,7 @@ describe('who sees what', () => {
 
   it('shows the header alone until the first read is in', async () => {
     let answer: (a: unknown) => void = () => {}
-    h.handlers.logbook_import_overview = () => new Promise((r) => (answer = r))
+    db.handlers.logbook_import_overview = () => new Promise((r) => (answer = r))
     open(null)
     expect(await screen.findByRole('heading', { name: 'Import from MoonBoard' })).toBeInTheDocument()
     await waitFor(() => expect(callsTo('logbook_import_overview').length).toBeGreaterThan(0))
@@ -252,7 +170,7 @@ describe('the form', () => {
 
   it('sends once, empties the fields, closes, and shows the request', async () => {
     let answer: (a: unknown) => void = () => {}
-    h.handlers.request_logbook_import = () => new Promise((r) => (answer = r))
+    db.handlers.request_logbook_import = () => new Promise((r) => (answer = r))
     open(overview())
     await openForm()
     fill()
@@ -262,24 +180,24 @@ describe('the form', () => {
     expect(importButton()).toHaveTextContent('Sending…')
     expect(importButton()).toBeDisabled()
     fireEvent.click(importButton())
-    h.overview = overview({ open_job: job() })
+    db.overview = overview({ open_job: job() })
     await act(async () => answer({ data: { result: 'ok' }, error: null }))
     await sheetGone()
     expect(callsTo('request_logbook_import')).toHaveLength(1)
-    expect(JSON.stringify(h.calls)).not.toContain('hunter2')
+    expect(JSON.stringify(db.calls)).not.toContain('hunter2')
     expect(screen.getByText('Your MoonBoard climbs are on the way')).toBeInTheDocument()
   })
 
   it('stays open with a retry when the call gets no answer', async () => {
-    h.handlers.request_logbook_import = () => ({ data: null, error: { message: 'down' } })
+    db.handlers.request_logbook_import = () => ({ data: null, error: { message: 'down' } })
     open(overview())
     await openForm()
     fill()
     fireEvent.click(importButton())
     expect(await screen.findByText('Couldn’t send. Try again.')).toBeInTheDocument()
     expect(fields().password.value).toBe('')
-    h.handlers.request_logbook_import = () => ({ data: { result: 'ok' }, error: null })
-    h.overview = overview({ open_job: job() })
+    db.handlers.request_logbook_import = () => ({ data: { result: 'ok' }, error: null })
+    db.overview = overview({ open_job: job() })
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await sheetGone()
     const [first, second] = callsTo('request_logbook_import')
@@ -311,8 +229,8 @@ describe('the form', () => {
     ['switched_off', 'The login import is switched off right now'],
     ['update_app', 'Reload Boardhang and try again'],
   ])('closes and says why when the request is refused (%s)', async (result, title) => {
-    h.handlers.request_logbook_import = () => {
-      if (result === 'switched_off') h.overview = overview({ available: false })
+    db.handlers.request_logbook_import = () => {
+      if (result === 'switched_off') db.overview = overview({ available: false })
       return { data: { result }, error: null }
     }
     open(overview())
@@ -330,7 +248,7 @@ describe('while a request is open', () => {
     open(overview({ open_job: job() }))
     expect(await screen.findByText('Waiting to start')).toBeInTheDocument()
     expect(screen.getByText(/sometimes up to a day/)).toBeInTheDocument()
-    h.overview = overview()
+    db.overview = overview()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel and delete my login' }))
     expect(await row(/^Import with/)).toBeEnabled()
     expect(h.toasts).toContain('Import canceled. Your login is deleted.')
@@ -379,14 +297,14 @@ describe('endings', () => {
 
   it('marks the ending seen, and keeps it on screen for this visit only', async () => {
     const failed = job({ status: 'failed', code: 'service_error' })
-    h.handlers.logbook_import_mark_seen = () => {
-      h.overview = overview({ available: false, latest_ending: failed })
+    db.handlers.logbook_import_mark_seen = () => {
+      db.overview = overview({ available: false, latest_ending: failed })
       return { data: null, error: null }
     }
     const { router } = open(overview({ available: false, unseen: failed }))
     expect(await screen.findByText('Something went wrong on our side')).toBeInTheDocument()
     await waitFor(() => expect(callsTo('logbook_import_mark_seen')).toHaveLength(1))
-    await serve(h.overview as ImportOverview)
+    await serve(db.overview as ImportOverview)
     expect(screen.getByText('Something went wrong on our side')).toBeInTheDocument()
     await act(() => router.navigate({ to: '/settings' }))
     await act(() => router.navigate({ to: '/logbook/import' }))
@@ -398,8 +316,8 @@ describe('the result', () => {
   it('opens when the import succeeds, with the four counts, and only once', async () => {
     const { router } = open(overview({ open_job: job({ status: 'running', stage: 'saving' }) }))
     expect(await screen.findByText('Saving your ascents')).toBeInTheDocument()
-    h.handlers.logbook_import_mark_seen = () => {
-      h.overview = overview({ imported_count: 1104, waiting_count: 17, past_imports: [succeeded] })
+    db.handlers.logbook_import_mark_seen = () => {
+      db.overview = overview({ imported_count: 1104, waiting_count: 17, past_imports: [succeeded] })
       return { data: null, error: null }
     }
     await serve(overview({ unseen: succeeded, imported_count: 1104, waiting_count: 17, past_imports: [succeeded] }))
@@ -441,7 +359,7 @@ describe('imported climbs', () => {
     expect(callsTo('remove_imported_climbs')).toHaveLength(0)
 
     fireEvent.click(await row(/^Remove imported climbs/))
-    h.overview = overview({ past_imports: [removed] })
+    db.overview = overview({ past_imports: [removed] })
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
     await sheetGone()
     expect(callsTo('remove_imported_climbs')).toHaveLength(1)
@@ -451,7 +369,7 @@ describe('imported climbs', () => {
   })
 
   it('keeps the question open when the removal gets no answer', async () => {
-    h.handlers.remove_imported_climbs = () => ({ data: null, error: { message: 'down' } })
+    db.handlers.remove_imported_climbs = () => ({ data: null, error: { message: 'down' } })
     open(withImports)
     fireEvent.click(await row(/^Remove imported climbs/))
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))

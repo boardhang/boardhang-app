@@ -164,6 +164,11 @@ export function hasImportedClimbs(overview: ImportOverview): boolean {
   return overview.imported_count > 0 || overview.waiting_count > 0
 }
 
+/** Whether an import ever succeeded, removed since or not. */
+export function hasImported(overview: ImportOverview): boolean {
+  return overview.past_imports.length > 0
+}
+
 // ─── Account and lifetime ─────────────────────────────────────────────────────
 
 /** Point the store at the signed-in account (null = signed out). Called on every auth event;

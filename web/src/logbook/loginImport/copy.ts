@@ -138,6 +138,27 @@ export function endingNote(job: ImportJob): Note | null {
   }
 }
 
+/** The card on the logbook for an ending the person has not seen. */
+export function noticeFor(job: ImportJob): Note & { action: string } {
+  if (job.status !== 'succeeded') {
+    return {
+      title: 'Your MoonBoard import didn’t run',
+      body: 'Nothing was imported, and your login is deleted.',
+      action: 'See why',
+    }
+  }
+  const added = `${formatCount(job.counts?.added ?? 0)} added.`
+  const waiting = job.counts?.waiting ?? 0
+  return {
+    title: RESULT_TITLE,
+    body:
+      waiting === 0
+        ? added
+        : `${added} ${formatCount(waiting)} ${waiting === 1 ? 'is' : 'are'} waiting for problems Boardhang doesn’t have yet.`,
+    action: 'See the details',
+  }
+}
+
 /** The notes above the list: what became of the last try, and what stops the next one.
  *  `ended` is the request whose ending this visit is about. */
 export function notesFor(state: LoginImportState, ended: ImportJob | null): Note[] {
