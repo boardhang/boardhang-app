@@ -164,6 +164,10 @@ bottom:
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
   friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
+- **Import banner** (`home/ImportBanner.tsx`): opens `/logbook/import`. Only for people the
+  import by login is open to (`available` in the overview, in a build with a key) who have not
+  imported yet; hidden while a request is open or sending is on hold. Its X hides it for good on
+  this device, separately from the Logbook's own import banner.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
