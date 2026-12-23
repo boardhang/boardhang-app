@@ -6,7 +6,8 @@
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
 // • the "Join a session" row, for a session a friend started (hidden while one is active);
-// • the import banner, for people the import by login is open to who have not used it;
+// • the import by login (`HomeImport`): a banner for the people it is open to who have not
+//   used it, then the status of their request and how it ended;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
 //   state (`NoAscents`).
@@ -50,7 +51,7 @@ import { useResumableSessions } from '../sessions/useResumableSessions'
 import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ImportBanner } from './ImportBanner'
+import { HomeImport } from './HomeImport'
 import { lastSessionDay } from './lastSessionDay'
 import { resumeRowText } from './resumeRowText'
 
@@ -85,7 +86,7 @@ export function HomeScreen() {
       <BoardCard board={board} />
       <ResumeSessions />
       {!activeSession && <JoinSessionRow />}
-      <ImportBanner />
+      <HomeImport />
       <LastSessionOrSignIn board={board} />
     </div>
   )

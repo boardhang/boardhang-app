@@ -164,10 +164,13 @@ bottom:
   and "+4" (`home/resumeRowText.ts`). No start time.
 - **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
   friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
-- **Import banner** (`home/ImportBanner.tsx`): opens `/logbook/import`. Only for people the
-  import by login is open to (`available` in the overview, in a build with a key) who have not
-  imported yet; hidden while a request is open or sending is on hold. Its X hides it for good on
-  this device, separately from the Logbook's own import banner.
+- **MoonBoard import** (`home/HomeImport.tsx`): a banner for people the import by login is open
+  to (`available` in the overview, in a build with a key) who have not imported yet. Its Import
+  button opens the login form in a drawer on Home (`LoginImportSheet`). While a request is open
+  the import screen's status (`ImportStatusRow`: spinner, stage, cancel while it waits) takes the
+  banner's place; an ending not yet seen shows the Logbook's card (`ImportNoticeCard`), which
+  leads to `/logbook/import`. A refused send says why, for that visit. The banner's X hides only
+  the banner, for good on this device, separately from the Logbook's own import banner.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
