@@ -1,7 +1,7 @@
 // The form for a MoonBoard login. The login lives in this component's two fields and nowhere
 // else: both are emptied the moment it is handed to be locked, and whenever the sheet closes.
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
@@ -48,6 +48,15 @@ export function LoginImportSheet({
 
   useHistoryBackClose(open, close, 'loginImportForm')
 
+  // The retry can go away without a tap: the next read of the overview may show that the
+  // request arrived after all. The form is done then too.
+  const phaseBefore = useRef(send.phase)
+  useEffect(() => {
+    const arrived = phaseBefore.current === 'retry' && send.phase === 'idle'
+    phaseBefore.current = send.phase
+    if (arrived && open) close()
+  })
+
   /** Accepted or refused, the list says the rest. Without an answer the retry is here. */
   async function settle(sent: Promise<void>) {
     await sent
@@ -82,6 +91,7 @@ export function LoginImportSheet({
                 autoCorrect="off"
                 spellCheck={false}
                 maxLength={SEAL_USERNAME_MAX}
+                readOnly={sending}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
@@ -95,6 +105,7 @@ export function LoginImportSheet({
                 type="password"
                 autoComplete="off"
                 maxLength={SEAL_PASSWORD_MAX}
+                readOnly={sending}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />

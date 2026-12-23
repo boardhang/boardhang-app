@@ -122,6 +122,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The admin claim lives on the token's user object; derive it from every auth
       // event (false when signed out) rather than from the profile row.
       setIsAdmin(isAdminUser(session?.user))
+      // The MoonBoard import's overview belongs to one account: drop it, and any request still
+      // being sent, when the identity changes. Before the first await, since the client already
+      // calls as the new account. Sync + in-memory only; it makes no call here.
+      syncLoginImportIdentity(session?.user.id ?? null)
       // Cross-account cache safety (KTD-I9): clear the saved-lists store + IndexedDB
       // whenever the signed-in identity changes — sign-out or a different user — so on a
       // shared device user B never paints user A's cached lists. A restored same-user
@@ -145,9 +149,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // otherwise let user B inherit user A's dismissal state (docs/solutions/offline-first-sync
       // Trap 3). Sync + localStorage-only; scrubs every `benchmarkSeen_*` key on user change.
       syncBenchmarkNewsIdentity(session?.user.id ?? null)
-      // The MoonBoard import's overview belongs to one account: drop it, and any request still
-      // being sent, when the identity changes. Sync + in-memory only; it makes no call here.
-      syncLoginImportIdentity(session?.user.id ?? null)
       if (!session) {
         applyProfile(null)
         setStatus('signedOut')

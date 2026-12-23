@@ -171,7 +171,8 @@ export function notesFor(state: LoginImportState, ended: ImportJob | null): Note
   const tooMany = until('too_many', overview?.too_many_until)
 
   const notes: (Note | null)[] = []
-  if (refused) notes.push(refusalNote(refused.reason))
+  const refusal = refused && refusalNote(refused.reason)
+  if (refusal) notes.push(refusal)
   // The pause says what happened to the sign-in, so the sign-in's own note would repeat it.
   else if (ended && !(paused && ended.code?.startsWith('login_'))) notes.push(endingNote(ended))
   if (paused) notes.push(pausedNote(paused))

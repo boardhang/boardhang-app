@@ -17,6 +17,7 @@ vi.mock('sonner', async (original) => ({
 
 import { renderWithRouter } from '../../test/renderWithRouter'
 import {
+  getLoginImportState,
   refreshLoginImport,
   syncLoginImportIdentity,
   type ImportJob,
@@ -48,6 +49,12 @@ function fill() {
 }
 const importButton = () =>
   within(screen.getByRole('dialog')).getByRole('button', { name: /^(Import|Sending…)$/ })
+/** The back gesture, as the open sheet hears it. */
+const goBack = () =>
+  act(() => {
+    window.history.replaceState({}, '')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
 const sheetGone = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 async function todaysScreen() {
   expect(await screen.findByRole('tab', { name: 'Request' })).toBeInTheDocument()
@@ -129,12 +136,33 @@ describe('who sees what', () => {
     expect(await screen.findByRole('tab', { name: 'Upload' })).toBeInTheDocument()
   })
 
-  it('has the login row off in a build without a key', async () => {
-    // `configured` is read once when the store loads, so this checks a fresh copy of it.
-    vi.resetModules()
-    h.sealer.configured = false
-    const store = await import('./loginImportStore')
-    expect(store.getLoginImportState().configured).toBe(false)
+  it('stays on the request-and-upload screen from that link to its other tab', async () => {
+    open(overview(), '/logbook/import?tab=upload')
+    const tab = await screen.findByRole('tab', { name: 'Request' })
+    fireEvent.mouseDown(tab)
+    fireEvent.click(tab)
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Request' })).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.queryByText('Request your data from Moon')).toBeNull()
+  })
+
+  it("does not wait long for a slow first read before it shows today's screen", async () => {
+    db.handlers.logbook_import_overview = () => new Promise(() => {})
+    open(null)
+    expect(await screen.findByRole('tab', { name: 'Request' }, { timeout: 4000 })).toBeInTheDocument()
+  })
+
+  it('starts over for another account', async () => {
+    open(overview())
+    await openForm()
+    fill()
+    db.overview = overview({ available: false })
+    act(() => syncLoginImportIdentity('user-2'))
+    await act(() => refreshLoginImport())
+    await todaysScreen()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await serve(overview())
+    await openForm()
+    expect(fields().username.value + fields().password.value).toBe('')
   })
 })
 
@@ -206,14 +234,7 @@ describe('the form', () => {
 
   it.each([
     ['Escape', () => void fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })],
-    [
-      'Back',
-      () =>
-        act(() => {
-          window.history.replaceState({}, '')
-          window.dispatchEvent(new PopStateEvent('popstate'))
-        }),
-    ],
+    ['Back', () => goBack()],
   ])('closes only the sheet with %s, and is empty when opened again', async (_name, close) => {
     open(overview())
     await openForm()
@@ -223,6 +244,36 @@ describe('the form', () => {
     expect(await row(/^Import with/)).toBeInTheDocument()
     await openForm()
     expect(fields().username.value + fields().password.value).toBe('')
+  })
+
+  it.each([
+    ['Escape', () => void fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })],
+    ['Back', () => goBack()],
+  ])('drops the retry when closed with %s', async (_name, close) => {
+    db.handlers.request_logbook_import = () => ({ data: null, error: { message: 'down' } })
+    open(overview())
+    await openForm()
+    fill()
+    fireEvent.click(importButton())
+    await screen.findByRole('button', { name: 'Retry' })
+    close()
+    await sheetGone()
+    await openForm()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(getLoginImportState().send).toEqual({ phase: 'idle' })
+  })
+
+  it('closes when a request without an answer turns out to have arrived', async () => {
+    db.handlers.request_logbook_import = () => ({ data: null, error: { message: 'down' } })
+    open(overview())
+    await openForm()
+    fill()
+    fireEvent.click(importButton())
+    await screen.findByRole('button', { name: 'Retry' })
+    const id = callsTo('request_logbook_import')[0].args?.p_job_id as string
+    await serve(overview({ open_job: job({ id }) }))
+    await sheetGone()
+    expect(screen.getByText('Waiting to start')).toBeInTheDocument()
   })
 
   it.each([
@@ -312,7 +363,69 @@ describe('endings', () => {
   })
 })
 
+describe('an ending that must not get lost', () => {
+  const failed = job({ status: 'failed', code: 'service_error' })
+  const WHY = 'Something went wrong on our side'
+  const seenBy = () => {
+    db.handlers.logbook_import_mark_seen = () => {
+      db.overview = overview({ latest_ending: failed })
+      return { data: null, error: null }
+    }
+  }
+
+  it('is still there after a look at the way without a login', async () => {
+    seenBy()
+    const { history } = open(overview({ unseen: failed }))
+    expect(await screen.findByText(WHY)).toBeInTheDocument()
+    await serve(overview({ latest_ending: failed }))
+    fireEvent.click(await row(/^Request your data/))
+    await screen.findByRole('tab', { name: 'Upload' })
+    act(() => history.back())
+    expect(await screen.findByText(WHY)).toBeInTheDocument()
+  })
+
+  it('is told after a refusal because of the request that then ends', async () => {
+    seenBy()
+    db.handlers.request_logbook_import = () => ({ data: { result: 'open_request' }, error: null })
+    open(overview())
+    await openForm()
+    fill()
+    fireEvent.click(importButton())
+    await sheetGone()
+    await serve(overview({ unseen: failed }))
+    expect(await screen.findByText(WHY)).toBeInTheDocument()
+  })
+
+  it('is not marked seen until the app is in front', async () => {
+    seenBy()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    open(overview({ unseen: failed }))
+    expect(await screen.findByText(WHY)).toBeInTheDocument()
+    await act(async () => {})
+    expect(callsTo('logbook_import_mark_seen')).toHaveLength(0)
+    visibility.mockReturnValue('visible')
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    await waitFor(() => expect(callsTo('logbook_import_mark_seen')).toHaveLength(1))
+  })
+})
+
 describe('the result', () => {
+  it('closes with Back, and the list stays', async () => {
+    open(overview({ unseen: succeeded, imported_count: 3, past_imports: [succeeded] }))
+    await screen.findByRole('dialog', { name: 'Your MoonBoard climbs are in' })
+    goBack()
+    await sheetGone()
+    expect(await row(/^Import again/)).toBeInTheDocument()
+  })
+
+  it('leads to the logbook in place of its own history entry', async () => {
+    const { router, history } = open(overview({ unseen: succeeded, imported_count: 3, past_imports: [succeeded] }))
+    const entries = history.length
+    fireEvent.click(await screen.findByRole('button', { name: 'See your logbook' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/logbook'))
+    expect(history.length).toBe(entries)
+  })
+
   it('opens when the import succeeds, with the four counts, and only once', async () => {
     const { router } = open(overview({ open_job: job({ status: 'running', stage: 'saving' }) }))
     expect(await screen.findByText('Saving your ascents')).toBeInTheDocument()

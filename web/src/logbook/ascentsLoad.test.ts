@@ -158,6 +158,7 @@ import {
   getAscentsSnapshot,
   getAscentsState,
   loadAscents,
+  reloadAscents,
   resetAscents,
   settleAscents,
   updateAscent,
@@ -692,6 +693,47 @@ describe('loadAscents — a second call while a load is running', () => {
     }
 
     expect(await rowsSeenByTheTap).toBe(10)
+  })
+})
+
+describe('reloadAscents — a change made on the server while a load is running', () => {
+  it.each([
+    ['a first load', false],
+    ['a reload behind the list shown', true],
+  ])('reads again after %s', async (_name, shown) => {
+    server.rows = makeRows(1500)
+    if (shown) await loadAscents()
+    server.requests.length = 0
+    const page2 = holdRequest(1)
+    const running = loadAscents()
+    await page2.reached
+
+    // The newest row, which the running load has read already, goes.
+    server.rows = server.rows.slice(1)
+    const reload = reloadAscents()
+    page2.release()
+    await Promise.all([running, reload])
+
+    expect(getAscentsState().ascents.map((a) => a.id)).not.toContain('a-00000')
+    expect(getAscentsState().ascents).toHaveLength(1499)
+  })
+
+  it('reads once when nothing is running', async () => {
+    server.rows = makeRows(10)
+    await reloadAscents()
+    expect(server.requests).toHaveLength(1)
+  })
+
+  it('leaves the store cleared when the user signs out while it waits', async () => {
+    server.rows = makeRows(1500)
+    const page2 = holdRequest(1)
+    const running = loadAscents()
+    await page2.reached
+    const reload = reloadAscents()
+    resetAscents()
+    page2.release()
+    await Promise.all([running, reload])
+    expect(getAscentsState()).toMatchObject({ status: 'idle', ascents: [] })
   })
 })
 

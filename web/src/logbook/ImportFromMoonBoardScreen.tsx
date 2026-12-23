@@ -33,7 +33,9 @@ export function ImportFromMoonBoardScreen() {
       <Tabs
         value={tab}
         onValueChange={(value) =>
-          void navigate({ search: (prev) => ({ ...prev, tab: value as ImportTab }) })
+          // `view` keeps this screen up for someone who came by a link to the Upload tab and
+          // whose import screen otherwise starts with a list.
+          void navigate({ search: { tab: value as ImportTab, view: 'moon' } })
         }
       >
         <TabsList className="w-full">

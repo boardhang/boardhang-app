@@ -1,15 +1,20 @@
 import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { REMOVE_BUSY } from './copy'
-import { hasImportedClimbs } from './loginImportStore'
+import { hasImportedClimbs, type ImportOverview } from './loginImportStore'
 import { RemoveImportedDialog } from './RemoveImportedDialog'
 import { useLoginImport } from './useLoginImport'
 
 /** "Remove imported climbs" in Settings, for someone who has any. */
 export function SettingsRemoveRow() {
-  const { overview } = useLoginImport()
-  const [open, setOpen] = useState(false)
+  const { overview, userId } = useLoginImport()
   if (!overview || !hasImportedClimbs(overview)) return null
+  // By account, so that a question left open is not asked of the next one.
+  return <RemoveRow key={userId} overview={overview} />
+}
+
+function RemoveRow({ overview }: { overview: ImportOverview }) {
+  const [open, setOpen] = useState(false)
   const busy = overview.open_job !== null
 
   return (

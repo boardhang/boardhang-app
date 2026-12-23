@@ -10,7 +10,6 @@ const h = vi.hoisted(() => ({
   sealArgs: [] as string[][],
   sealResult: null as null | { ok: false; reason: string },
   logbookLoads: 0,
-  logbookStatus: 'loaded',
 }))
 
 vi.mock('../../supabase/client', () => ({
@@ -37,19 +36,19 @@ vi.mock('./seal', () => ({
 }))
 
 vi.mock('../ascents', () => ({
-  getAscentsState: () => ({ status: h.logbookStatus }),
-  loadAscents: async () => {
+  reloadAscents: async () => {
     h.logbookLoads += 1
-    h.logbookStatus = 'loaded'
   },
 }))
 
 import {
+  ANSWER_LIMIT_MS,
   POLL_MS,
   cancelLoginImport,
   closeLoginImportSheet,
   getLoginImportState,
   markLoginImportSeen,
+  openLoginImportSheet,
   refreshLoginImport,
   removeImportedClimbs,
   requestLoginImport,
@@ -126,7 +125,6 @@ beforeEach(() => {
   h.sealArgs = []
   h.sealResult = null
   h.logbookLoads = 0
-  h.logbookStatus = 'loaded'
   h.handlers = {
     request_logbook_import: () => ok({ result: 'ok' }),
     cancel_logbook_import: () => ok({ result: 'ok' }),
@@ -248,6 +246,68 @@ describe('reading the overview', () => {
   })
 })
 
+describe('answers that come late', () => {
+  /** Answers the next calls to `name` by hand, in order. */
+  function hold(name: string) {
+    const answers: ((a: Answer) => void)[] = []
+    h.handlers[name] = () => new Promise((resolve) => answers.push(resolve))
+    return answers
+  }
+
+  it('drops a read that started before an accepted request', async () => {
+    await start()
+    const answers = hold('logbook_import_overview')
+    void refreshLoginImport()
+    await requestLoginImport('me', 'a')
+    const sent = callsTo('request_logbook_import')[0].args?.p_job_id
+    answers[0](ok(overview()))
+    await flush()
+    expect(getLoginImportState().overview?.open_job).toMatchObject({ id: sent, status: 'queued' })
+  })
+
+  it.each([
+    ['a refusal', ok({ result: 'switched_off' })],
+    ['no answer', down],
+  ])('keeps %s to one account from reaching the next', async (_name, answer) => {
+    await start()
+    const answers = hold('request_logbook_import')
+    const sending = requestLoginImport('me', 'a')
+    await flush()
+    syncLoginImportIdentity('user-2')
+    answers[0](answer)
+    await sending
+    expect(getLoginImportState()).toMatchObject({ userId: 'user-2', send: { phase: 'idle' } })
+    await retryLoginImport()
+    expect(callsTo('request_logbook_import')).toHaveLength(1)
+  })
+
+  it('offers the retry when a request hangs', async () => {
+    await start()
+    hold('request_logbook_import')
+    const sending = requestLoginImport('me', 'a')
+    await vi.advanceTimersByTimeAsync(ANSWER_LIMIT_MS - 1)
+    expect(getLoginImportState().send).toEqual({ phase: 'sending' })
+    await vi.advanceTimersByTimeAsync(1)
+    await sending
+    expect(getLoginImportState().send).toEqual({ phase: 'retry' })
+  })
+
+  it('reports an error when the first read hangs', async () => {
+    hold('logbook_import_overview')
+    syncLoginImportIdentity('user-1')
+    void refreshLoginImport()
+    await vi.advanceTimersByTimeAsync(ANSWER_LIMIT_MS)
+    expect(getLoginImportState().status).toBe('error')
+  })
+
+  it('takes a canceled request off the screen before the next read is in', async () => {
+    await start(overview({ open_job: job() }))
+    hold('logbook_import_overview')
+    expect(await cancelLoginImport()).toBe('ok')
+    expect(getLoginImportState().overview?.open_job).toBeNull()
+  })
+})
+
 describe('reloading the logbook', () => {
   it('reloads once when a request turns succeeded', async () => {
     await start(overview({ open_job: job({ status: 'running', stage: 'saving' }) }))
@@ -271,15 +331,6 @@ describe('reloading the logbook', () => {
     await refreshLoginImport()
     await refreshLoginImport()
     expect(h.logbookLoads).toBe(1)
-  })
-
-  it('loads again after a first load that was already running', async () => {
-    await start(overview({ imported_count: 3 }))
-    h.logbookStatus = 'loading'
-    serve(overview({ imported_count: 4 }))
-    await refreshLoginImport()
-    await flush()
-    expect(h.logbookLoads).toBe(2)
   })
 })
 
@@ -377,6 +428,38 @@ describe('requesting an import', () => {
     closeLoginImportSheet()
     await sending
     expect(getLoginImportState().send).toMatchObject({ phase: 'refused', reason: 'not_sent' })
+  })
+
+  it('offers the retry again when the sheet was opened anew before the call failed', async () => {
+    await start()
+    h.handlers.request_logbook_import = () => down
+    const sending = requestLoginImport('me', 'a')
+    closeLoginImportSheet()
+    openLoginImportSheet()
+    await sending
+    expect(getLoginImportState().send).toEqual({ phase: 'retry' })
+  })
+
+  it('lets go of a refusal once the open request it was about is shown', async () => {
+    await start()
+    h.handlers.request_logbook_import = () => ok({ result: 'open_request' })
+    await requestLoginImport('me', 'a')
+    expect(getLoginImportState().send).toMatchObject({ reason: 'open_request' })
+    serve(overview({ open_job: job() }))
+    await refreshLoginImport()
+    expect(getLoginImportState().send).toEqual({ phase: 'idle' })
+  })
+
+  it('lets go of a refusal when a request ends after it, not for an ending known before', async () => {
+    const old = job({ id: 'old', status: 'expired' })
+    await start(overview({ unseen: old }))
+    h.handlers.request_logbook_import = () => ok({ result: 'update_app' })
+    await requestLoginImport('me', 'a')
+    await flush()
+    expect(getLoginImportState().send).toMatchObject({ reason: 'update_app' })
+    serve(overview({ unseen: job({ status: 'failed', code: 'service_error' }) }))
+    await refreshLoginImport()
+    expect(getLoginImportState().send).toEqual({ phase: 'idle' })
   })
 
   it.each([false, true])(

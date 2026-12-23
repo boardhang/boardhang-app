@@ -2,8 +2,9 @@
 // the status of the request that is open), the way without a login, and what earlier imports
 // left. Notes above the list say how the last try ended and what stops the next one.
 //
-// An ending is told once. The list marks it seen as soon as it shows it and holds on to it
-// for the rest of the visit, because the overview then no longer carries it.
+// An ending is told once. The list marks it seen as soon as someone can see it here. The
+// screen holds on to it for the rest of the visit (useHeldEnding.ts), because the overview then
+// no longer carries it.
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -13,43 +14,41 @@ import { ImportResultSheet } from './ImportResultSheet'
 import { ImportRow, ImportRows } from './ImportRow'
 import { ImportStatusRow } from './ImportStatusRow'
 import {
-  clearLoginImportRefusal,
   hasImportedClimbs,
   markLoginImportSeen,
-  type ImportJob,
+  openLoginImportSheet,
   type ImportOverview,
   type LoginImportState,
 } from './loginImportStore'
 import { LoginImportSheet } from './LoginImportSheet'
+import type { HeldEnding } from './useHeldEnding'
 
 export function LoginImportList({
   state,
   overview,
+  held,
 }: {
   state: LoginImportState
   overview: ImportOverview
+  held: HeldEnding
 }) {
   const navigate = useNavigate()
   const [formOpen, setFormOpen] = useState(false)
-  const [ended, setEnded] = useState<ImportJob | null>(overview.unseen)
-  const [resultClosed, setResultClosed] = useState(false)
-  const { open_job, unseen } = overview
+  const { ended, resultClosed, closeResult } = held
+  const { open_job } = overview
 
-  // Take over an ending that arrives while the screen is open.
-  if (unseen && unseen.id !== ended?.id) {
-    setEnded(unseen)
-    setResultClosed(false)
-  } else if (open_job && ended && !unseen) {
-    setEnded(null) // a new request: the last one's ending is over
-  }
-
-  const unseenId = unseen?.id
+  // Not while the app is in the background: the page may be dropped before anyone looks,
+  // and the ending would never have been told.
+  const unseenId = overview.unseen?.id
   useEffect(() => {
-    if (unseenId) void markLoginImportSeen(unseenId)
+    if (!unseenId) return
+    const mark = () => {
+      if (document.visibilityState === 'visible') void markLoginImportSeen(unseenId)
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
   }, [unseenId])
-
-  // A refusal was read on this visit; the next one starts without it.
-  useEffect(() => clearLoginImportRefusal, [])
 
   const rowRef = useRef<HTMLButtonElement>(null)
   const statusRef = useRef<HTMLParagraphElement>(null)
@@ -98,7 +97,10 @@ export function LoginImportList({
                   : 'Signs in once. Usually takes a few minutes'
             }
             disabled={!canSend}
-            onClick={() => setFormOpen(true)}
+            onClick={() => {
+              openLoginImportSheet()
+              setFormOpen(true)
+            }}
           />
         )}
         <ImportRow
@@ -124,7 +126,7 @@ export function LoginImportList({
       <LoginImportSheet open={formOpen} onOpenChange={setFormOpen} returnFocus={returnFocus} />
       <ImportResultSheet
         open={succeeded && !resultClosed}
-        onClose={() => setResultClosed(true)}
+        onClose={closeResult}
         counts={ended?.counts ?? null}
         returnFocus={returnFocus}
       />

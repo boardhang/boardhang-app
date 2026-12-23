@@ -158,6 +158,16 @@ describe('the removal in Settings', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull())
   })
 
+  it('does not ask the next account the question left open', async () => {
+    await open('/settings', overview({ imported_count: 3 }))
+    fireEvent.click(await screen.findByRole('button', { name }))
+    await screen.findByRole('dialog')
+    act(() => syncLoginImportIdentity('user-2'))
+    await act(() => refreshLoginImport())
+    expect(await screen.findByRole('button', { name })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('is off while a request is open', async () => {
     await open('/settings', overview({ imported_count: 3, open_job: job() }))
     const button = await screen.findByRole('button', { name })

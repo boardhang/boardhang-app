@@ -21,11 +21,15 @@
 // Inert when signed out or when Supabase is not configured: it makes no call.
 
 import { supabase } from '../../supabase/client'
-import { getAscentsState, loadAscents } from '../ascents'
+import { reloadAscents } from '../ascents'
 import { loginSealer } from './seal'
 
 /** How often the overview is read again while a request is open or a read has failed. */
 export const POLL_MS = 20_000
+
+/** A call without an answer for this long counts as not answered. A device that loses its
+ *  connection can leave a call open for minutes, and the retry must not wait for that. */
+export const ANSWER_LIMIT_MS = 30_000
 
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'expired'
 
@@ -42,8 +46,8 @@ export interface ImportJob {
   status: ImportJobStatus
   /** Set while running. */
   stage: 'signing_in' | 'reading' | 'saving' | null
-  /** Set when failed. */
-  code: 'login_rejected' | 'login_unclear' | 'service_error' | null
+  /** Set when failed, or when the service canceled the request. */
+  code: 'login_rejected' | 'login_unclear' | 'service_error' | 'canceled_by_service' | null
   /** Set when succeeded. */
   counts: ImportCounts | null
   created_at: string
@@ -221,11 +225,21 @@ function syncPoll(): void {
 
 // ─── Reading ──────────────────────────────────────────────────────────────────
 
+/** The call's answer, or a rejection once it has taken too long. The call itself goes on, and
+ *  may still arrive: a request sent again carries the same id. */
+function inTime<T>(calling: PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('no answer in time')), ANSWER_LIMIT_MS)
+  })
+  return Promise.race([calling, limit]).finally(() => clearTimeout(timer))
+}
+
 /** Call a database function. Null when no answer came, whatever the reason. */
 async function call<T>(name: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!supabase) return null
   try {
-    const { data, error } = await supabase.rpc(name, args)
+    const { data, error } = await inTime(supabase.rpc(name, args))
     return error ? null : ((data as T | null) ?? null)
   } catch {
     return null
@@ -255,8 +269,14 @@ export async function refreshLoginImport(): Promise<void> {
     lastSentId !== null &&
     (overview.open_job?.id === lastSentId || overview.latest_ending?.id === lastSentId)
   if (arrived) kept = null
-  setState({ status: 'ready', overview, ...(arrived ? { send: IDLE } : {}) })
-  if (before && logbookChanged(before, overview)) void reloadLogbook()
+  // A refusal is over once the open request it was about is shown, or once a later request
+  // has ended: the ending is the news then, and must not be hidden behind the refusal.
+  const overtaken =
+    send.phase === 'refused' &&
+    ((send.reason === 'open_request' && overview.open_job !== null) ||
+      (overview.unseen !== null && overview.unseen.id !== before?.unseen?.id))
+  setState({ status: 'ready', overview, ...(arrived || overtaken ? { send: IDLE } : {}) })
+  if (before && logbookChanged(before, overview)) void reloadAscents()
 }
 
 /** An import succeeded, or climbs came in or went without one (a waiting climb's problem was
@@ -267,18 +287,6 @@ function logbookChanged(before: ImportOverview, now: ImportOverview): boolean {
     before.imported_count !== now.imported_count ||
     (latest !== undefined && latest !== before.past_imports[0]?.id)
   )
-}
-
-/** The logbook store otherwise loads only when a screen that shows it opens. Its first load
- *  may have read its pages before the change, and a second call would only join it: so wait
- *  for that one first. */
-async function reloadLogbook(): Promise<void> {
-  const mine = generation
-  if (getAscentsState().status === 'loading') {
-    await loadAscents()
-    if (mine !== generation) return
-  }
-  await loadAscents()
 }
 
 /** An action was answered: reads that started before it are out of date. */
@@ -318,6 +326,12 @@ export async function retryLoginImport(): Promise<void> {
   sheetClosed = false
   setState({ send: { phase: 'sending' } })
   await sendKept()
+}
+
+/** The sheet with the form was opened. A call may still be on its way from before it was
+ *  closed: without an answer, that one can be retried here again. */
+export function openLoginImportSheet(): void {
+  sheetClosed = false
 }
 
 /** The sheet with the form was closed: let go of what was kept for a retry. A call already
@@ -384,7 +398,13 @@ export async function cancelLoginImport(): Promise<'ok' | 'not_waiting' | 'error
   if (!job) return 'not_waiting'
   const mine = generation
   const answer = await call<{ result: string }>('cancel_logbook_import', { p_job_id: job.id })
-  if (mine === generation) refreshAfterAction()
+  if (mine === generation) {
+    // Take it off the screen at once, so that Cancel cannot be pressed again meanwhile.
+    if (answer?.result === 'ok' && state.overview?.open_job?.id === job.id) {
+      setState({ overview: { ...state.overview, open_job: null } })
+    }
+    refreshAfterAction()
+  }
   if (answer?.result === 'ok' || answer?.result === 'not_waiting') return answer.result
   return 'error'
 }
@@ -401,7 +421,7 @@ export async function removeImportedClimbs(): Promise<'ok' | 'open_request' | 'e
     if (state.overview) {
       setState({ overview: { ...state.overview, imported_count: 0, waiting_count: 0 } })
     }
-    void reloadLogbook()
+    void reloadAscents()
   }
   refreshAfterAction()
   if (answer?.result === 'ok' || answer?.result === 'open_request') return answer.result
@@ -417,7 +437,8 @@ export async function markLoginImportSeen(jobId: string): Promise<void> {
   const mine = generation
   let failed: boolean
   try {
-    failed = Boolean((await supabase.rpc('logbook_import_mark_seen', { p_job_id: jobId })).error)
+    const marking = supabase.rpc('logbook_import_mark_seen', { p_job_id: jobId })
+    failed = Boolean((await inTime(marking)).error)
   } catch {
     failed = true
   }
