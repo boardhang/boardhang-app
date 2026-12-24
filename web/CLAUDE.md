@@ -37,35 +37,16 @@ deliberate, reviewed commit.
 
 ## Deploying to Vercel
 
-The web app is hosted on Vercel as the **`boardly`** project (org
-`skepparpaulbertil-1035s-projects`), serving `https://www.boardhang.app`.
-Deploys are **manual via the Vercel CLI from the repo root** — there is no
-git-integration auto-deploy, so merging to `main` does *not* ship. You must deploy
-explicitly. The project's Root Directory setting is `web`, and current CLI versions
-resolve that against the linked directory, so the link and all commands live at the
-**repo root**, not in `web/` (running from `web/` fails with a `web/web` path error).
+The web app is the Vercel project **`boardly`** (org `skepparpaulbertil-1035s-projects`),
+serving `https://www.boardhang.app`. Vercel deploys by itself on every push: `production` is
+the live app, `main` is the test build. How to release, fix something urgently or roll back:
+[`../docs/releases.md`](../docs/releases.md).
 
-The CLI uploads and builds the current **working tree** (not a git ref), so make sure it's
-clean and on the commit you want live before deploying:
+Don't run `vercel deploy --prod`: it publishes the working tree, whatever branch it is on,
+straight to users.
 
-```bash
-git fetch origin && git status --porcelain   # working tree should be empty
-git checkout main && git pull                 # deploy latest main
-```
-
-Then, from the repo root:
-
-```bash
-# One-time per machine: authenticate and link the repo root to the existing project.
-npx vercel login                        # you run this — interactive
-npx vercel link --yes --project boardly # writes /.vercel and /.env.local (both gitignored)
-
-# Deploy latest main to production:
-npx vercel deploy --prod --yes
-```
-
-The deploy prints a `READY` production URL aliased to `https://www.boardhang.app`.
-Verify with `npx vercel inspect <url>` or `npx vercel logs <url>`.
+The project's Root Directory setting is `web`, so the Vercel link and any other CLI command
+live at the **repo root**, not in `web/`.
 
 ## Analytics
 

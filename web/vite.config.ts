@@ -1,11 +1,23 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// The release number (docs/releases.md) and the commit, for the line at the foot of Settings.
+const { version } = JSON.parse(
+  readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
+) as { version: string }
+const commit = (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7)
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(version),
+    __APP_COMMIT__: JSON.stringify(commit),
+    __APP_TEST_BUILD__: JSON.stringify(process.env.VERCEL_ENV !== 'production'),
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -18,8 +30,13 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new version downloads in the background and then waits until the person accepts it
+      // in the UpdateBanner, or closes the app. src/shell/appUpdate.ts registers the worker.
+      registerType: 'prompt',
+      injectRegister: false,
       workbox: {
+        // The first visit is controlled straight away, so it works offline without a reload.
+        clientsClaim: true,
         // History routing: serve the app shell for any client-side route so a
         // deep link (e.g. /board/7/catalog?...) or the OAuth return survives a
         // hard load. The hash fragment (#access_token=…) is client-side only, so
