@@ -271,7 +271,8 @@ to `/boards/add/$layoutId`. Auth stays a header modal, not a route.
 **Catalog search params** (`web/src/catalog/catalogSearch.ts`) — the whole catalog view state:
 `q` (search), `grade` (ordinal `min-max` into `FONT_GRADES`, both bounds floored at 6A+ —
 `GRADE_FILTER_FLOOR` — so stray sub-6A+ catalog grades never surface in the filter; the range
-predicate treats them as 6A+), `bench`/`fav` (`1`), `stars`,
+predicate treats them as 6A+; picked with a row of grade buttons (it scrolls sideways on touch, wraps when there is a mouse), `web/src/board/GradeRangeButtons.tsx`:
+one tap is a single grade, a second tap fills in the range), `bench`/`fav` (`1`), `stars`,
 `method`/`holds`/`status`/`list` (comma-joined), `setter` (comma-joined, each name
 percent-encoded because setter names contain commas), `sort`, `angle`, `problem` (open problem
 id), `newSince` (ISO timestamp — see below).

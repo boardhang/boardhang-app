@@ -262,7 +262,7 @@ export function filterProblems(
     if (setters && !setters.has(setterKey(p.setter))) return false
     if (s.gradeRange) {
       const raw = gradeIndex(p.grade)
-      // Sub-floor grades (stray 5+/6A catalog data) act as 6A+ (issue #96): the slider
+      // Sub-floor grades (stray 5+/6A catalog data) act as 6A+ (issue #96): the filter
       // can't reach below the floor, so without the clamp capping the range's TOP would
       // silently hide them.
       const gi = raw < FONT_GRADES.length ? Math.max(raw, GRADE_FILTER_FLOOR) : raw

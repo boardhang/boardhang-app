@@ -152,10 +152,18 @@ export function CatalogScreen() {
 
   // Persist filter changes to the URL (source of truth) and write them through to the
   // cold-launch seed. filtersToSearch omits angle/problem, so spreading preserves them.
+  // Takes only the changed fields and merges them into `prev`, the router's newest search:
+  // `filters` lags a tap by a moment, so merging into it would undo a tap made just before.
   const setFilters = useCallback(
-    (next: FilterState) => {
-      saveSeed(board.layoutId, angle, next)
-      void navigate({ search: (prev) => ({ ...prev, ...filtersToSearch(next) }), replace: true })
+    (patch: Partial<FilterState>) => {
+      void navigate({
+        search: (prev) => {
+          const next = { ...searchToFilters(prev), ...patch }
+          saveSeed(board.layoutId, angle, next)
+          return { ...prev, ...filtersToSearch(next) }
+        },
+        replace: true,
+      })
     },
     [board.layoutId, angle, navigate],
   )
@@ -188,7 +196,7 @@ export function CatalogScreen() {
   // signed-out). Pruning only ever removes ids, so a length delta is a sound "changed" signal.
   useEffect(() => {
     if (listsLoaded && listFilter.length !== filters.listFilter.length) {
-      setFilters({ ...filters, listFilter })
+      setFilters({ listFilter })
     }
   }, [listsLoaded, listFilter, filters, setFilters])
   const { ids: listMemberIds, ready: memberIdsReady } = useListMemberIds(listFilter)
@@ -203,8 +211,8 @@ export function CatalogScreen() {
   // the render before the self-heal effect rewrites the URL.
   const effectiveFilters = useMemo<FilterState>(() => ({ ...filters, listFilter }), [filters, listFilter])
 
-  // The slab's actual grade span (ordinal) for the slider, floored at 6A+ (issue #96) —
-  // stray sub-6A+ catalog grades must not become the slider's lowest stop. (The Method
+  // The slab's actual grade span (ordinal) for the grade buttons, floored at 6A+ (issue #96) —
+  // stray sub-6A+ catalog grades must not become the lowest button. (The Method
   // filter uses a fixed label list, not slab-derived — see FilterControls / METHOD_LABELS.)
   const gradeSpan = useMemo<[number, number]>(() => {
     const idx = problems.map((p) => gradeIndex(p.grade)).filter((i) => i < FONT_GRADES.length)

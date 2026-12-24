@@ -2,6 +2,7 @@
 // benchmarks the user has sent, per grade, and which grade range the card covers. No React
 // here so it stays unit-testable (same split as sessions.ts).
 
+import type { GradeRange } from '../board/gradeRange'
 import { FONT_GRADES, GRADE_FILTER_FLOOR } from '../board/grades'
 import type { CatalogHold, CatalogProblem } from '../catalog/catalogSync'
 
@@ -45,9 +46,6 @@ export function benchmarkRows(
     .sort(([a], [b]) => a - b)
     .map(([ordinal, counts]) => ({ ordinal, grade: FONT_GRADES[ordinal], ...counts }))
 }
-
-/** Inclusive ordinal [min, max] over FONT_GRADES. */
-export type GradeRange = [number, number]
 
 /** The full span of grades that have benchmarks, or null when there are none. */
 export function gradeSpan(rows: BenchmarkGradeRow[]): GradeRange | null {

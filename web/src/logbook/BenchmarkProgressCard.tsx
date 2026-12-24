@@ -4,8 +4,8 @@
 //
 // Expanded, the card has two modes. "All grades" (the default): the ring and count cover
 // every benchmark on the board, while the bars stop at the user's hardest send — the grades
-// above it are all empty and would only make the card long. "Custom": a slider that looks
-// like the catalog filter's sets a grade range, and the ring, count and bars all follow it.
+// above it are all empty and would only make the card long. "Custom": the catalog
+// filter's grade buttons set a range, and the ring, count and bars all follow it.
 // The mode and the expanded state are remembered per device, the custom range per board.
 //
 // Totals come from the cached catalog slab for the board's current angle — a cache read
@@ -16,10 +16,11 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Slider } from '@/components/ui/slider'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
-import { gradeBadgeCls } from '../board/gradeBadge'
+import { GradeRangeBadges } from '../board/GradeRangeBadges'
+import { GradeRangeButtons } from '../board/GradeRangeButtons'
+import type { GradeRange } from '../board/gradeRange'
 import { FONT_GRADES } from '../board/grades'
 import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
@@ -40,7 +41,6 @@ import {
   saveMode,
   saveRange,
   summarize,
-  type GradeRange,
   type RangeMode,
 } from './benchmarkProgress'
 
@@ -99,7 +99,7 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
   const upToHardest = defaultRange(allRows)
   if (!span || !upToHardest) return null
 
-  // A custom range starts out as "up to my hardest send" until the slider is moved.
+  // A custom range starts out as "up to my hardest send" until a grade is tapped.
   const custom = clampRange(picked, span) ?? upToHardest
   const isCustom = mode === 'custom'
   // The bars: the custom range, or only up to the hardest send.
@@ -225,34 +225,22 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
                 ))}
               </ToggleGroup>
 
-              {/* Custom: same look as the catalog filter's grade slider. */}
+              {/* Custom: the same grade buttons as the catalog filter. */}
               {isCustom && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-muted-foreground">Grade</span>
                     <div className="ml-auto flex items-center gap-1.5">
-                      <span className={gradeBadgeCls}>{FONT_GRADES[custom[0]]}</span>
-                      {custom[1] !== custom[0] && (
-                        <>
-                          <span className="text-xs text-muted-foreground">to</span>
-                          <span className={gradeBadgeCls}>{FONT_GRADES[custom[1]]}</span>
-                        </>
-                      )}
+                      <GradeRangeBadges range={custom} />
                     </div>
                   </div>
-                  <div className="px-0.5">
-                    <Slider
-                      aria-label="Grade range"
-                      min={span[0]}
-                      max={span[1]}
-                      step={1}
-                      value={custom}
-                      onValueChange={(value) => {
-                        const [lo, hi] = value as number[]
-                        changeRange([lo, hi])
-                      }}
-                    />
-                  </div>
+                  {/* -mx-3: the row scrolls out to the card's edges. */}
+                  <GradeRangeButtons
+                    span={span}
+                    value={custom}
+                    onChange={(next) => changeRange(next ?? span)}
+                    className="-mx-3 px-3"
+                  />
                 </div>
               )}
             </div>

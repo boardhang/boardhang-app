@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boardByLayoutId } from '../board/boards'
 import { FONT_GRADES } from '../board/grades'
@@ -16,35 +16,6 @@ vi.mock('../catalog/catalogSync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../catalog/catalogSync')>()
   return { ...actual, readSlab: vi.fn(async () => slab) }
 })
-// The real slider (Base UI) keeps updating itself after mount, outside act(). A plain pair of
-// range inputs is enough here: the card only needs value in, onValueChange out.
-vi.mock('@/components/ui/slider', () => ({
-  Slider: ({
-    value,
-    min,
-    max,
-    onValueChange,
-  }: {
-    value: number[]
-    min: number
-    max: number
-    onValueChange: (value: number[]) => void
-  }) => (
-    <div>
-      {value.map((v, i) => (
-        <input
-          key={i}
-          type="range"
-          aria-label={i === 0 ? 'Lowest grade' : 'Highest grade'}
-          min={min}
-          max={max}
-          value={v}
-          onChange={(e) => onValueChange(value.map((x, j) => (j === i ? Number(e.target.value) : x)))}
-        />
-      ))}
-    </div>
-  ),
-}))
 // Every hold counts as installed, so the hold-set filter never hides a test problem.
 vi.mock('../board/holdSetMembership', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../board/holdSetMembership')>()
@@ -84,7 +55,8 @@ const SLAB = [
 const SENT = new Set(['a', 'c'])
 
 const rowTexts = () => screen.getAllByRole('listitem').map((li) => li.textContent)
-const sliders = () => document.querySelectorAll('input[type="range"]')
+const gradeButtons = () => screen.queryByRole('group', { name: 'Grade range' })
+const tapGrade = (name: string) => fireEvent.click(within(gradeButtons()!).getByRole('button', { name }))
 
 async function renderExpanded(sentIds: Set<string> = SENT) {
   slab = SLAB
@@ -115,34 +87,41 @@ describe('BenchmarkProgressCard', () => {
     // 7B is counted in the headline but gets no bar; 6C+ (a gap below 7A) does.
     expect(rowTexts()).toEqual(['7A1/1', '6C+0/1', '6C1/2'])
     expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
-    // "All grades" is the selected mode, and it shows no slider.
+    // "All grades" is the selected mode, and it shows no grade buttons.
     expect(screen.getByRole('button', { name: 'All grades' })).toHaveAttribute('aria-pressed', 'true')
-    expect(sliders()).toHaveLength(0)
+    expect(gradeButtons()).toBeNull()
   })
 
-  it('"Custom" shows the grade slider, starting from the up-to-hardest range', async () => {
+  it('"Custom" shows the grade buttons, starting from the up-to-hardest range', async () => {
     await renderExpanded()
 
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
 
-    // One range input per thumb, and the range as badges beside the "Grade" label.
-    expect(sliders()).toHaveLength(2)
+    // The range is pressed, and spelled out as badges beside the "Grade" label.
+    const pressed = within(gradeButtons()!).getAllByRole('button', { pressed: true })
+    expect(pressed.map((b) => b.textContent)).toEqual(['6C', '6C+', '7A'])
     expect(screen.getByText('Grade').parentElement).toHaveTextContent('Grade6Cto7A')
     // Custom counts only its range: 7B drops out of the total.
     expect(screen.getByText('2 of 4 sent · 6C to 7A')).toBeInTheDocument()
     expect(loadMode()).toBe('custom')
   })
 
-  it('narrows to the dragged custom range and remembers it for the board', async () => {
+  it('narrows to the tapped custom range and remembers it for the board', async () => {
     await renderExpanded()
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
 
-    // Raise the low thumb from 6C to 7A: only 7A is left.
-    fireEvent.change(screen.getByLabelText('Lowest grade'), { target: { value: String(ord('7A')) } })
+    tapGrade('7A')
 
     expect(screen.getByText('1 of 1 sent · 7A')).toBeInTheDocument()
     expect(rowTexts()).toEqual(['7A1/1'])
     expect(loadRange(board.layoutId)).toEqual([ord('7A'), ord('7A')])
+
+    // A second grade extends it; tapping a lone grade again goes back to every grade.
+    tapGrade('7B')
+    expect(screen.getByText('1 of 2 sent · 7A to 7B')).toBeInTheDocument()
+    tapGrade('7B')
+    tapGrade('7B')
+    expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
   })
 
   it('keeps the custom range when switching away and back', async () => {
