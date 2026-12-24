@@ -161,9 +161,17 @@ bottom:
   it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
+- **MoonBoard import** (`home/HomeImport.tsx`): a banner for people the import by login is open
+  to (`available` in the overview, in a build with a key) who have not imported yet. Its Import
+  button opens the login form in a drawer on Home (`LoginImportSheet`). While a request is open
+  the import screen's status (`ImportStatusRow`: spinner, stage, cancel while it waits) takes the
+  banner's place; an ending not yet seen shows the Logbook's card (`ImportNoticeCard`), which
+  leads to `/logbook/import`. A refused send says why, for that visit. The banner's X hides only
+  the banner, for good on this device, separately from the Logbook's own import banner.
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
-  - **How long one stays:** 30 days from the first visit to Home that could show it. Opened
+  - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
+    that cannot reach the server does not count). Opened
     often, that is 30 days from the day it became a benchmark in our catalog. After a long
     time away, everything added since the last visit is listed, for 30 days from the
     return. A device new to the board and angle starts with the last 30 days.
@@ -178,13 +186,22 @@ bottom:
     The section stays.
   - **"All 4"** beside the heading, only with more than three, opens that view. It also
     advances the slab's watermark, so the catalog banner does not announce the same
-    benchmarks above them. The view also lists the sent ones, so it can hold more rows than
-    the link counts.
+    benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
+    as the section does; the banner's view lists them too.
   - **The X** beside the heading clears the section: everything listed is gone for good, and
-    only a benchmark added later brings the section back. It advances the watermark too.
+    only a benchmark added later brings the section back. It advances the watermark too. It
+    is not there while a listed event's problem is still being fetched, as it would clear
+    that one unseen.
+  - In a session on this board a row can be swiped to the queue, and shows its in-queue
+    marker, as in the catalog.
+  - The section is fetched again when the app comes back to the front, when the connection
+    returns and when the account changes.
   - With nothing to list the section is hidden.
   - The rows come from the device's catalog cache; when it lacks one, or holds one from
-    before it became a benchmark, Home runs one `syncSlab`.
+    before it became a benchmark, Home pulls the slab's changes (`pullSlab`). One that a
+    completed pull does not deliver (retired, or no longer a benchmark) is left out and not
+    asked for again until the app reloads. Overlapping pulls of a slab share one download, so
+    opening the catalog meanwhile joins Home's.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
@@ -194,7 +211,9 @@ bottom:
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
   there are climbs on other boards) and its Import from MoonBoard button. That appears
   only once the logbook has loaded, and stays up while Home reloads it; while it first
-  loads, or if it fails to, the section shows nothing.
+  loads, or if it fails to, the section shows nothing. The empty state also stays away while the
+  MoonBoard import above shows a banner, a status or an ending (or its first read is on its way),
+  so that Home never offers the import twice.
 
 Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
 Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in

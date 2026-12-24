@@ -22,6 +22,7 @@ import { BenchmarkProgressCard } from './BenchmarkProgressCard'
 import { EmptyState, NoAscents } from './EmptyState'
 import { GradePyramid } from './GradePyramid'
 import { LogAscentSheet, type LogTarget } from './LogAscentSheet'
+import { ImportNoticeCard } from './loginImport/ImportNoticeCard'
 import { MoonBoardImportBanner } from './MoonBoardImportBanner'
 import { priorHistoryIds } from './problemHistory'
 import { sessions } from './sessions'
@@ -123,10 +124,13 @@ export function LogbookScreen() {
   // The board name only belongs here once the active board is one the user added —
   // otherwise the store's default board would leak a name for a board they never chose.
   const header = (
-    <div className="mb-3 px-1">
-      <h1 className="text-lg font-bold tracking-tight">Logbook</h1>
-      {activeBoardAdded && <p className="text-xs text-muted-foreground">{activeBoard.name}</p>}
-    </div>
+    <>
+      <ImportNoticeCard />
+      <div className="mb-3 px-1">
+        <h1 className="text-lg font-bold tracking-tight">Logbook</h1>
+        {activeBoardAdded && <p className="text-xs text-muted-foreground">{activeBoard.name}</p>}
+      </div>
+    </>
   )
 
   // ── Signed out ──────────────────────────────────────────────────────────────

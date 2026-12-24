@@ -22,6 +22,7 @@ import {
   useShowPreviews,
   type PreviewSurface,
 } from '../catalog/previewsStore'
+import { SettingsRemoveRow } from '../logbook/loginImport/SettingsRemoveRow'
 import { LogbookExportSection } from '../logbook/LogbookExportSection'
 import { useAuth } from '../auth/AuthProvider'
 import { BleLabSection } from './BleLabSection'
@@ -139,7 +140,7 @@ export function SettingsScreen() {
       <LogbookExportSection />
 
       <Card className="py-0">
-        <CardContent className="p-0">
+        <CardContent className="divide-y p-0">
           <Link
             to="/logbook/import"
             className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/50"
@@ -153,6 +154,7 @@ export function SettingsScreen() {
             </div>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
           </Link>
+          <SettingsRemoveRow />
         </CardContent>
       </Card>
 

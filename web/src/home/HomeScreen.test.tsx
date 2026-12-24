@@ -24,11 +24,14 @@ const h = vi.hoisted(() => ({
   noRecent: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
   /** Catalog fields of a cached problem, by id, over the bare entry every id gets. */
   problems: {} as Record<string, Record<string, unknown>>,
-  syncSlab: vi.fn(),
+  pullSlab: vi.fn(),
   refreshRecent: vi.fn(async (_layoutId: number, _angle: number) => {}),
   /** The section lists what was added after this. */
   since: '2026-11-22T00:00:00.000Z',
   clear: vi.fn(),
+  /** Whose visits the section counts. */
+  visitor: 'me',
+  queued: [] as Array<{ sourceCatalogId: string }>,
   /** Problem ids in this device's catalog cache; null = every id resolves. */
   cachedIds: null as Set<string> | null,
   /** Holds the cached catalog entries carry (a row can only draw a thumbnail with some). */
@@ -37,7 +40,10 @@ const h = vi.hoisted(() => ({
   markSeen: vi.fn(),
   resumeSession: vi.fn(),
   navigateToSessionBoard: vi.fn(),
+  importView: { card: null as string | null, pending: false },
 }))
+vi.mock('./HomeImport', () => ({ HomeImport: () => null }))
+vi.mock('./useHomeImport', () => ({ useHomeImport: () => h.importView }))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => h.navigate,
@@ -62,6 +68,10 @@ function setActiveSession(s: unknown) {
   h.activeSession = s
   for (const l of h.sessionListeners) l()
 }
+vi.mock('../sessions/queueStore', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  useSessionQueue: (id: string | null) => ({ activeItems: id ? h.queued : [] }),
+}))
 vi.mock('../sessions/sessionNav', () => ({
   navigateToSessionBoard: (...a: unknown[]) => h.navigateToSessionBoard(...a),
 }))
@@ -77,13 +87,14 @@ vi.mock('../catalog/catalogSync', async (orig) => ({
         .filter((id) => h.cachedIds === null || h.cachedIds.has(id))
         .map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds, ...h.problems[id] }]),
     ),
-  syncSlab: (...a: unknown[]) => h.syncSlab(...a),
+  pullSlab: (...a: unknown[]) => h.pullSlab(...a),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshRecentBenchmarks: (layoutId: number, angle: number) => h.refreshRecent(layoutId, angle),
   useRecentBenchmarks: (layoutId: number, angle: number) => h.recent[`${layoutId}:${angle}`] ?? h.noRecent,
   markSeen: (...a: unknown[]) => h.markSeen(...a),
   useNewBenchmarksSince: () => h.since,
+  useHomeVisitor: () => h.visitor,
   clearNewBenchmarks: (...a: unknown[]) => h.clear(...a),
   getWatermark: () => null,
 }))
@@ -175,12 +186,15 @@ beforeEach(() => {
   h.cachedHolds = undefined
   h.recent = {}
   h.problems = {}
-  h.syncSlab.mockReset().mockResolvedValue({ problems: [], synced: true })
+  h.pullSlab.mockReset().mockResolvedValue({ synced: true })
+  h.importView = { card: null, pending: false }
   h.navigate.mockClear()
   h.refreshRecent.mockClear()
   h.markSeen.mockClear()
   h.since = '2026-11-22T00:00:00.000Z'
   h.clear.mockReset()
+  h.visitor = 'me'
+  h.queued = []
   h.resumeResult = { live: true }
   h.resumeGate = null
   // The real resumeSession's order: adopt the session at once, ask the server, and retire it
@@ -272,7 +286,7 @@ describe('HomeScreen — new benchmarks', () => {
       expect.objectContaining({
         to: '/board/$layoutId/catalog',
         params: { layoutId: String(MB2024) },
-        search: expect.objectContaining({ newSince: h.since, problem: 'n2' }),
+        search: expect.objectContaining({ newSince: h.since, newUnsent: 1, problem: 'n2' }),
       }),
     )
     expect(h.markSeen).not.toHaveBeenCalled()
@@ -288,7 +302,7 @@ describe('HomeScreen — new benchmarks', () => {
     expect(h.navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         to: '/board/$layoutId/catalog',
-        search: expect.objectContaining({ newSince: h.since, problem: '' }),
+        search: expect.objectContaining({ newSince: h.since, newUnsent: 1, problem: '' }),
       }),
     )
     expect(h.markSeen).toHaveBeenCalledWith(MB2024, 25)
@@ -328,7 +342,7 @@ describe('HomeScreen — new benchmarks', () => {
     })
     const { rerender } = render(<HomeScreen />)
     fireEvent.click(within(await newSection()).getByRole('button', { name: 'Clear new benchmarks' }))
-    expect(h.clear).toHaveBeenCalledWith(MB2024, 40)
+    expect(h.clear).toHaveBeenCalledWith(MB2024, 40, '2026-12-20T10:00:00+00:00')
     expect(h.navigate).not.toHaveBeenCalled()
     rerender(<HomeScreen />)
     expect(screen.queryByRole('region', { name: 'New benchmarks' })).toBeNull()
@@ -424,71 +438,130 @@ describe('HomeScreen — new benchmarks', () => {
   it('fetches a benchmark this device’s catalog does not hold yet, once', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
-    h.syncSlab.mockImplementation(async () => {
+    h.pullSlab.mockImplementation(async () => {
       h.cachedIds!.add('n2')
-      return { problems: [], synced: true }
+      return { synced: true }
     })
     render(<HomeScreen />)
     const section = await newSection()
     await waitFor(() => expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2']))
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
-    expect(h.syncSlab).toHaveBeenCalledWith(MB2024, 40)
+    expect(h.pullSlab).toHaveBeenCalledTimes(1)
+    expect(h.pullSlab).toHaveBeenCalledWith(MB2024, 40)
   })
 
   it('still lists it when the benchmarks are fetched again while that fetch runs', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
     let arrive = () => {}
-    h.syncSlab.mockImplementation(
+    h.pullSlab.mockImplementation(
       () =>
         new Promise((resolve) => {
           arrive = () => {
             h.cachedIds!.add('n2')
-            resolve({ problems: [], synced: true })
+            resolve({ synced: true })
           }
         }),
     )
     const { rerender } = render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullSlab).toHaveBeenCalledTimes(1))
     refetch(40)
     rerender(<HomeScreen />)
     await act(async () => {})
     await act(async () => arrive())
     await waitFor(() => expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2']))
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
   })
 
   it('fetches again a problem the catalog holds from before it became a benchmark', async () => {
     newBenchmarks(40, ['n1'])
     h.problems.n1.is_benchmark = false
-    h.syncSlab.mockImplementation(async () => {
+    h.pullSlab.mockImplementation(async () => {
       h.problems.n1.is_benchmark = true
-      return { problems: [], synced: true }
+      return { synced: true }
     })
     render(<HomeScreen />)
     const section = await newSection()
     expect(await within(section).findByRole('img', { name: 'Benchmark' })).toBeTruthy()
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
+    expect(h.pullSlab).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no clear button while one is still on its way, and clears through the newest listed', async () => {
+    newBenchmarks(40, ['n1', 'n2'])
+    h.cachedIds = new Set(['n1'])
+    let arrive = () => {}
+    h.pullSlab.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          arrive = () => resolve({ synced: true })
+        }),
+    )
+    render(<HomeScreen />)
+    const section = await newSection()
+    await waitFor(() => expect(h.pullSlab).toHaveBeenCalled())
+    expect(within(section).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    h.cachedIds.add('n2')
+    await act(async () => arrive())
+    expect(await within(section).findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+  })
+
+  it('leaves out one that is no longer a benchmark, and asks the catalog about it only once', async () => {
+    newBenchmarks(40, ['n1', 'n2'])
+    h.recent[`${MB2024}:40`][0].createdAt = '2026-12-20T11:11:11+00:00' // an event no other test uses
+    h.problems.n1.is_benchmark = false
+    const first = render(<HomeScreen />)
+    const section = await newSection()
+    expect(listedNames(section)).toEqual(['Problem n2'])
+    // Asked and answered: the clear button is there.
+    await within(section).findByRole('button', { name: 'Clear new benchmarks' })
+    first.unmount()
+    refetch(40)
+    render(<HomeScreen />)
+    expect(listedNames(await newSection())).toEqual(['Problem n2'])
+    await act(async () => {})
+    expect(h.pullSlab).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again when the app comes back to the front, when the connection returns, and for another account', async () => {
+    const { rerender } = render(<HomeScreen />)
+    await act(async () => {})
+    expect(h.refreshRecent).toHaveBeenCalledTimes(1)
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(h.refreshRecent).toHaveBeenCalledTimes(2)
+    act(() => void window.dispatchEvent(new Event('online')))
+    expect(h.refreshRecent).toHaveBeenCalledTimes(3)
+    h.visitor = 'someone-else'
+    rerender(<HomeScreen />)
+    await act(async () => {})
+    expect(h.refreshRecent).toHaveBeenCalledTimes(4)
+  })
+
+  it('marks the ones in the active session’s queue', async () => {
+    newBenchmarks(40, ['n1', 'n2'])
+    h.activeSession = session('s1')
+    h.queued = [{ sourceCatalogId: 'n2' }]
+    render(<HomeScreen />)
+    const section = await newSection()
+    expect(within(section).getAllByText('In queue')).toHaveLength(1)
+    expect(within(section).getByText('Problem n2').parentElement).toHaveTextContent('In queue')
   })
 
   it('tries the fetch again after one that could not reach the server', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
-    h.syncSlab.mockResolvedValueOnce({ problems: [], synced: false })
-    h.syncSlab.mockImplementationOnce(async () => {
+    h.pullSlab.mockResolvedValueOnce({ synced: false })
+    h.pullSlab.mockImplementationOnce(async () => {
       h.cachedIds!.add('n2')
-      return { problems: [], synced: true }
+      return { synced: true }
     })
     const { rerender } = render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullSlab).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(listedNames(section)).toEqual(['Problem n1'])
     refetch(40)
     rerender(<HomeScreen />)
     await waitFor(() => expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2']))
-    expect(h.syncSlab).toHaveBeenCalledTimes(2)
+    expect(h.pullSlab).toHaveBeenCalledTimes(2)
   })
 
   it('leaves out one the catalog still does not hold after that', async () => {
@@ -496,7 +569,7 @@ describe('HomeScreen — new benchmarks', () => {
     h.cachedIds = new Set(['n1'])
     render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullSlab).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(listedNames(section)).toEqual(['Problem n1'])
   })
@@ -505,7 +578,7 @@ describe('HomeScreen — new benchmarks', () => {
     newBenchmarks(40, ['n1'])
     render(<HomeScreen />)
     await newSection()
-    expect(h.syncSlab).not.toHaveBeenCalled()
+    expect(h.pullSlab).not.toHaveBeenCalled()
   })
 })
 
@@ -699,6 +772,22 @@ describe('HomeScreen — last session', () => {
     expect(screen.getByRole('heading', { name: 'No logged ascents yet' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Import from MoonBoard' }))
     expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook/import' })
+  })
+
+  it.each([
+    ['the banner shows', { card: 'banner', pending: false }],
+    ['a request is open', { card: 'status', pending: false }],
+    ['an ending shows', { card: 'ending', pending: false }],
+    ['we do not know yet whether a card comes', { card: null, pending: true }],
+  ])('leaves the empty state out while %s, but never the climbs', (_name, view) => {
+    h.importView = view
+    const { unmount } = render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: 'Last session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Import from MoonBoard' })).toBeNull()
+    unmount()
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
   })
 
   it('with climbs only on other boards, the empty state names this board', () => {

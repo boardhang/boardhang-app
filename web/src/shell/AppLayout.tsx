@@ -33,6 +33,7 @@ import { FullscreenTipBanner } from './FullscreenTipBanner'
 import { SessionPill } from './SessionPill'
 import { initSessions, useSessions } from '../sessions/sessionsStore'
 import { useSessionRealtime } from '../sessions/sessionRealtime'
+import { useLoginImportLifecycle } from '../logbook/loginImport/useLoginImport'
 import { PENDING_JOIN_KEY } from '../sessions/JoinSession'
 import { useAuth } from '../auth/AuthProvider'
 import { CATALOG_SEARCH_DEFAULTS, type CatalogSearch } from '../catalog/catalogSearch'
@@ -84,6 +85,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // ascents projection still lives in CatalogScreen and no-ops the refetch when it isn't mounted.
   const { activeSession } = useSessions()
   useSessionRealtime(activeSession?.id ?? null)
+
+  // Read the state of the person's MoonBoard import at start and keep it fresh on any screen,
+  // so the import screen and the logbook rarely open before it is known.
+  useLoginImportLifecycle()
 
   // Resume a pending join after sign-in (U8): an OAuth round-trip returns to `/` and drops
   // the join route, so once a session lands we bounce back to /session/join/$token. The

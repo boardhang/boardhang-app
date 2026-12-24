@@ -5,10 +5,12 @@
 //   catalog;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
+// • the import by login (`HomeImport`): a banner for the people it is open to who have not
+//   used it, then the status of their request and how it ended;
 // • the board's new benchmarks (`NewBenchmarks`), hidden when there are none;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
-//   state (`NoAscents`).
+//   state (`NoAscents`), unless the import above has something to show.
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
@@ -43,10 +45,12 @@ import { useResumableSessions } from '../sessions/useResumableSessions'
 import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { HomeImport } from './HomeImport'
 import { lastSessionDay } from './lastSessionDay'
 import { NewBenchmarks } from './NewBenchmarks'
 import { resumeRowText } from './resumeRowText'
 import { sectionTitle } from './sectionTitle'
+import { useHomeImport } from './useHomeImport'
 
 const NO_SESSIONS: Session[] = []
 
@@ -63,6 +67,7 @@ export function HomeScreen() {
   // Joining is for when no session is active. Signed out it still shows: the join route
   // owns sign-in.
   const { activeSession } = useSessions()
+  const homeImport = useHomeImport()
   // The route sends a visit with no boards to the first-run page, but the last board can
   // also go while Home is showing (removed in another tab): follow it there.
   useEffect(() => {
@@ -77,15 +82,23 @@ export function HomeScreen() {
       {!activeSession && <JoinSessionRow />}
       <BoardCard board={board} />
       <ResumeSessions />
+      <HomeImport view={homeImport} />
       <NewBenchmarks board={board} />
-      <LastSessionOrSignIn board={board} />
+      <LastSessionOrSignIn board={board} hideEmpty={homeImport.card !== null || homeImport.pending} />
     </div>
   )
 }
 
 // ── Last session, or the sign-in ask in its place ──────────────────────────────
 
-function LastSessionOrSignIn({ board }: { board: CatalogBoardDef }) {
+function LastSessionOrSignIn({
+  board,
+  hideEmpty,
+}: {
+  board: CatalogBoardDef
+  /** An import card is, or may be about to be, above: the empty state would offer the import twice. */
+  hideEmpty: boolean
+}) {
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
   const boardAscents = useMemo(
@@ -103,7 +116,7 @@ function LastSessionOrSignIn({ board }: { board: CatalogBoardDef }) {
   if (status === 'signedOut') return <LogbookSignInPrompt />
   if (boardAscents.length > 0) return <LastSession board={board} boardAscents={boardAscents} />
   // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce) return null
+  if (!loadedOnce || hideEmpty) return null
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>

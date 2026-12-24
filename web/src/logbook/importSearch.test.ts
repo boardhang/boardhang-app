@@ -12,4 +12,9 @@ describe('validateImportSearch', () => {
     expect(validateImportSearch({ tab: 'nonsense' })).toEqual({ tab: 'request' })
     expect(validateImportSearch({ tab: 42 })).toEqual({ tab: 'request' })
   })
+
+  it('keeps view=moon and drops any other view', () => {
+    expect(validateImportSearch({ view: 'moon' })).toEqual({ tab: 'request', view: 'moon' })
+    expect(validateImportSearch({ view: 'sun' })).toEqual({ tab: 'request' })
+  })
 })

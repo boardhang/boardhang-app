@@ -390,6 +390,17 @@ export async function loadAscents(): Promise<void> {
   return load.done
 }
 
+/** Load the logbook with a read that starts after this call, for a change made on the
+ *  server. A load that is already running may have read its pages before the change, and
+ *  loadAscents would only join it: so wait for that one first. */
+export async function reloadAscents(): Promise<void> {
+  const resetsBefore = resets
+  if (isLoadPending()) await loadAscents()
+  // Reset (sign-out) while waiting: the cleared store stands.
+  if (resets !== resetsBefore) return
+  await loadAscents()
+}
+
 /** Start a read for `load`: its first, or another one beside a read that has not got
  *  anywhere for a while. The older read is not cancelled. It may only be slow, and a
  *  read that is thrown away each time a screen mounts never finishes. */
