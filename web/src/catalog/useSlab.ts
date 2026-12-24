@@ -38,11 +38,24 @@ export function useSlab(layoutId: number, angle: number): SlabState {
   const slabRef = useRef({ layoutId, angle })
   slabRef.current = { layoutId, angle }
 
+  // The newest pull of this hook; closing it or changing the slab retires that one as well.
+  const newestPull = useRef(0)
+  const retirePulls = useCallback(() => void newestPull.current++, [])
+  // Run a pull. One overtaken by a full pull from elsewhere (Settings, a screen just closed)
+  // goes on from where that one is, as nothing else reports back here. One overtaken by this
+  // hook's own leaves the result to it, and stays `superseded`.
+  const run = useCallback(async (sync: typeof syncSlab): Promise<SyncResult> => {
+    const mine = ++newestPull.current
+    let result = await sync(layoutId, angle)
+    while (result.superseded && newestPull.current === mine) result = await syncSlab(layoutId, angle)
+    return result
+  }, [layoutId, angle])
+
   const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean | null> => {
     const isShown = () => slabRef.current.layoutId === layoutId && slabRef.current.angle === angle
     let result: SyncResult
     try {
-      result = await sync(layoutId, angle)
+      result = await run(sync)
     } catch {
       // The cache could not be read. Keep what is shown, but do not leave it loading: a load
       // that this pull overtook has left that to it.
@@ -56,7 +69,7 @@ export function useSlab(layoutId: number, angle: number): SlabState {
       setState({ problems, loading: false, degraded: !synced })
     }
     return synced
-  }, [layoutId, angle])
+  }, [run, layoutId, angle])
   const resync = useCallback(() => pull(resyncSlab), [pull])
   const refresh = useCallback(() => pull(syncSlab), [pull])
 
@@ -80,7 +93,7 @@ export function useSlab(layoutId: number, angle: number): SlabState {
       // same-network 5xx/CORS/timeout), not a navigator.onLine guess. A throw here
       // means the final cache read failed — fall back defensively.
       try {
-        const { problems, synced, superseded } = await syncSlab(layoutId, angle)
+        const { problems, synced, superseded } = await run(syncSlab)
         if (!cancelled && !superseded) setState({ problems, loading: false, degraded: !synced })
       } catch {
         const cached = await readSlab(layoutId, angle).catch(() => [] as CatalogProblem[])
@@ -91,8 +104,9 @@ export function useSlab(layoutId: number, angle: number): SlabState {
     void load()
     return () => {
       cancelled = true
+      retirePulls()
     }
-  }, [layoutId, angle])
+  }, [run, retirePulls, layoutId, angle])
 
   return { ...state, resync, refresh }
 }

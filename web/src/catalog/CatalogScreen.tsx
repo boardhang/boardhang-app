@@ -387,6 +387,14 @@ export function CatalogScreen() {
     }
   }, [newSince, board.layoutId, angle, heldByHome])
 
+  // The slab this screen shows; null once it is closed.
+  const openSlab = useRef<string | null>(null)
+  useEffect(() => {
+    openSlab.current = `${board.layoutId}:${angle}`
+    return () => {
+      openSlab.current = null
+    }
+  }, [board.layoutId, angle])
   // When the slab lacks some of the events' problems, bring them, once per view and slab: the
   // events row can precede the slab rows locally, a first download can have been cut short, and
   // a cache can have lost rows that no delta sync returns to. Without this the deep link would
@@ -410,16 +418,20 @@ export function CatalogScreen() {
   const repairKey = `${newSince}:${board.layoutId}:${angle}:${degraded}:${repairTries}`
   useEffect(() => {
     if (newSinceState.kind !== 'ready' || loading) return
-    const inSlab = new Set(problems.map((p) => p.source_catalog_id))
-    const lacking = [...newSinceState.ids].filter((id) => !inSlab.has(id))
+    // After a failed sync one that is here without the seal may be from before its promotion.
+    const upToDate = new Set(problems.filter((p) => p.is_benchmark || !degraded).map((p) => p.source_catalog_id))
+    const lacking = [...newSinceState.ids].filter((id) => !upToDate.has(id))
     if (lacking.length === 0 || newSinceRepairRef.current === repairKey) return
     newSinceRepairRef.current = repairKey
     setRepairFailed(false)
     const failed = () => setRepairFailed(true)
+    const slab = openSlab.current
     void trackPull(async () => {
       if (degraded) return refresh()
       const live = await pullCatalogProblems(lacking)
       if (!live) failed()
+      // Closed, or on another slab, by now: nobody is waiting for it here.
+      if (openSlab.current !== slab) return null
       return live && live.size > 0 ? resyncSlab() : null
     }).catch(failed)
   }, [newSinceState, problems, loading, degraded, repairKey, trackPull, refresh, resyncSlab])

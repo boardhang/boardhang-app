@@ -172,7 +172,12 @@ describe('useSlab', () => {
     const { result } = renderHook(() => useSlab(7, 40))
     await waitFor(() => expect(result.current.loading).toBe(false))
     syncSlabMock.mockResolvedValue({ problems: [], synced: false, superseded: true })
-    await act(async () => expect(await result.current.refresh()).toBeNull())
+    resyncSlabMock.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      const refreshed = result.current.refresh()
+      void result.current.resync()
+      expect(await refreshed).toBeNull()
+    })
     expect(result.current.degraded).toBe(false)
     expect(result.current.problems).toHaveLength(1)
   })
@@ -190,6 +195,16 @@ describe('useSlab', () => {
       expect(await pulled).toBe(false)
     })
     expect(result.current).toMatchObject({ loading: false, degraded: true })
+    expect(result.current.problems).toHaveLength(1)
+  })
+
+  it('goes on by itself when a full pull from elsewhere overtakes the first load', async () => {
+    readSlabMock.mockResolvedValue([])
+    syncSlabMock
+      .mockResolvedValueOnce({ problems: [], synced: false, superseded: true })
+      .mockResolvedValueOnce({ problems: [problem('a')], synced: true })
+    const { result } = renderHook(() => useSlab(7, 40))
+    await waitFor(() => expect(result.current).toMatchObject({ loading: false, degraded: false }))
     expect(result.current.problems).toHaveLength(1)
   })
 })

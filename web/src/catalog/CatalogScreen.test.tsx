@@ -736,6 +736,31 @@ describe('CatalogScreen — the ?newSince view', () => {
     await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
   })
 
+  it('starts no download once it is closed', async () => {
+    newsMock.ids = ['x']
+    let answer = (_: Map<string, unknown>) => {}
+    live.pull.mockReturnValue(new Promise((r) => (answer = r)))
+    const resync = vi.fn().mockResolvedValue(true)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    const { unmount } = renderWithRouter(view)
+    await waitFor(() => expect(live.pull).toHaveBeenCalled())
+    unmount()
+    await act(async () => answer(new Map([['x', {}]])))
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('once online, syncs again for one it holds from before it became a benchmark', async () => {
+    newsMock.ids = ['a']
+    const refresh = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: true, resync: vi.fn().mockResolvedValue(false), refresh })
+    renderWithRouter(view)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    await act(async () => {})
+    const before = refresh.mock.calls.length
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(refresh.mock.calls.length).toBe(before + 1))
+  })
+
   it('goes on with a download that was cut short, not from the start', async () => {
     const resync = vi.fn().mockResolvedValue(false)
     const refresh = vi.fn().mockResolvedValue(false)
