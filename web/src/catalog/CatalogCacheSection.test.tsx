@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { CatalogCacheSection } from './CatalogCacheSection'
 import type { SyncResult } from './catalogSync'
 
@@ -99,5 +100,17 @@ describe('CatalogCacheSection', () => {
     fireEvent.click(screen.getByRole('button', { name: /^rebuild$/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('QuotaExceededError')
+  })
+
+  it('says nothing of a failure when another download of the board took over', async () => {
+    vi.mocked(toast).mockClear()
+    h.rebuildResult = () => ({ problems: problems(3), synced: false, superseded: true, error: 'started over' })
+    ownBoards('7')
+    render(<CatalogCacheSection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild Mini MoonBoard 2025 40°' }))
+    fireEvent.click(screen.getByRole('button', { name: /^rebuild$/i }))
+    expect(await screen.findByText(/40° · 3 problems/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(toast).not.toHaveBeenCalled()
   })
 })

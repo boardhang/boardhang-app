@@ -6,6 +6,7 @@ import { dismissLastOpened } from './lastOpenedStore'
 import { addBoard } from '../board/boardStore'
 import { FONT_GRADES } from '../board/grades'
 import { renderWithRouter } from '../test/renderWithRouter'
+import { toast } from 'sonner'
 import { useSlab } from './useSlab'
 import { useAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
 import type { Ascent } from '../logbook/ascents'
@@ -80,6 +81,19 @@ const SLAB = [
   problem('b', 'HiddenB', 0, [H(0, 1)]),
   problem('c', 'HiddenC', 0, [H(4, 5)]),
 ]
+
+// The gesture itself is tested with its hook; here a test pulls by calling what it would.
+const pull = vi.hoisted(() => ({ refresh: async () => {} }))
+vi.mock('./usePullToRefresh', () => ({
+  usePullToRefresh: (_anchor: unknown, onRefresh: () => Promise<void>) => {
+    pull.refresh = onRefresh
+    return { distance: 0, armed: false, refreshing: false }
+  },
+}))
+vi.mock('sonner', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('sonner')>()),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+}))
 
 // Feed CatalogScreen a controllable slab instead of the async cache/sync layer.
 vi.mock('./useSlab', () => ({ useSlab: vi.fn() }))
@@ -672,6 +686,24 @@ describe('CatalogScreen — the ?newSince view', () => {
     resync.mockReturnValue(new Promise(() => {}))
     renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+  })
+
+  it('from Home still says loading when a pull to refresh takes over its fetch, which then says nothing', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    let overtaken = (_: null) => {}
+    const resync = vi.fn()
+      .mockReturnValueOnce(new Promise((r) => (overtaken = r)))
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce(null)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+    act(() => void pull.refresh())
+    await act(async () => overtaken(null))
+    expect(screen.getByText('Loading new benchmarks…')).toBeInTheDocument()
+    await act(() => pull.refresh()) // overtaken in its turn
+    expect(toast).not.toHaveBeenCalled()
   })
 
   it('from Home says it is loading, not that none are left, until the catalog has been read', async () => {

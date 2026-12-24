@@ -15,10 +15,11 @@ export interface SlabState {
    *  reach the server (offline or a transient failure). */
   degraded: boolean
   /** Force a full re-pull of this slab (pull-to-refresh). Resolves to whether the
-   *  network pull succeeded, so the caller can toast success vs. offline. */
-  resync: () => Promise<boolean>
+   *  network pull succeeded, so the caller can toast success vs. offline, or to null
+   *  when a later full pull took over, which reports for itself. */
+  resync: () => Promise<boolean | null>
   /** Pull only what changed since the last sync. Resolves like `resync`. */
-  refresh: () => Promise<boolean>
+  refresh: () => Promise<boolean | null>
 }
 
 type SlabData = Omit<SlabState, 'resync' | 'refresh'>
@@ -37,10 +38,10 @@ export function useSlab(layoutId: number, angle: number): SlabState {
   const slabRef = useRef({ layoutId, angle })
   slabRef.current = { layoutId, angle }
 
-  const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean> => {
+  const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean | null> => {
     const { problems, synced, superseded } = await sync(layoutId, angle)
     // The pull that overtook this one shows its own result.
-    if (superseded) return false
+    if (superseded) return null
     if (slabRef.current.layoutId === layoutId && slabRef.current.angle === angle) {
       setState({ problems, loading: false, degraded: !synced })
     }

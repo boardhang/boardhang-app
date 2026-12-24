@@ -102,7 +102,17 @@ export function CatalogScreen() {
     setAngle(board.layoutId, angle)
   }, [board, angle, navigate])
 
-  const { problems, loading, degraded, resync, refresh } = useSlab(board.layoutId, angle)
+  const { problems, loading, degraded, resync: resyncSlab, refresh } = useSlab(board.layoutId, angle)
+  // Full pulls under way: by hand and for the ?newSince view, and one can overtake the other.
+  const [resyncs, setResyncs] = useState(0)
+  const resync = useCallback(async () => {
+    setResyncs((n) => n + 1)
+    try {
+      return await resyncSlab()
+    } finally {
+      setResyncs((n) => n - 1)
+    }
+  }, [resyncSlab])
   const { favoriteIds } = useFavorites()
 
   // Logged sends → the green "sent" check on rows/detail (iOS parity). The ascents
@@ -356,7 +366,6 @@ export function CatalogScreen() {
   // Guard the resync single-shot on the (newSince, slab) triple — otherwise revisiting the
   // same ?newSince value on another board/angle suppresses the resync on the second slab.
   const newSinceResyncRef = useRef<string | null>(null)
-  const [newSinceResyncing, setNewSinceResyncing] = useState(false)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
@@ -390,10 +399,7 @@ export function CatalogScreen() {
     if (anyInSlab) return
     if (newSinceResyncRef.current === resyncGuardKey) return
     newSinceResyncRef.current = resyncGuardKey
-    setNewSinceResyncing(true)
     void resync()
-      .catch(() => false)
-      .then(() => setNewSinceResyncing(false))
   }, [newSinceState, problems, loading, resyncGuardKey, resync])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
@@ -442,13 +448,13 @@ export function CatalogScreen() {
   // Why the ?newSince view is empty, when it is: "none left" may only be said when that is so.
   const newViewEmpty = useMemo((): NewViewEmpty | null => {
     if (!newSinceReadyIds || displayed.length > 0) return null
-    if (loading || newSinceResyncing) return 'loading'
+    if (loading || resyncs > 0) return 'loading'
     const inSlab = new Set(problems.map((p) => p.source_catalog_id))
     if (degraded && [...newSinceReadyIds].some((id) => !inSlab.has(id))) return 'unreachable'
     const inView = problems.filter(inNewView)
     if (inView.length === 0) return 'none'
     return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
-  }, [newSinceReadyIds, displayed.length, loading, newSinceResyncing, degraded, problems, inNewView, context])
+  }, [newSinceReadyIds, displayed.length, loading, resyncs, degraded, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,
@@ -525,6 +531,7 @@ export function CatalogScreen() {
     pullAnchorRef,
     async () => {
       const synced = await resync()
+      if (synced === null) return // a later full pull reports for itself
       // Top-center: the gesture originates at the top of the list, so the confirmation
       // reads there rather than at the app-default bottom (per-toast position override).
       toast(synced ? 'Catalog synced' : 'Offline — showing cached catalog', {

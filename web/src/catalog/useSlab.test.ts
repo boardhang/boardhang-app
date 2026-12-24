@@ -172,7 +172,7 @@ describe('useSlab', () => {
     const { result } = renderHook(() => useSlab(7, 40))
     await waitFor(() => expect(result.current.loading).toBe(false))
     syncSlabMock.mockResolvedValue({ problems: [], synced: false, superseded: true })
-    await act(async () => void (await result.current.refresh()))
+    await act(async () => expect(await result.current.refresh()).toBeNull())
     expect(result.current.degraded).toBe(false)
     expect(result.current.problems).toHaveLength(1)
   })

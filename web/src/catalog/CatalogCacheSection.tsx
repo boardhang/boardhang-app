@@ -76,12 +76,14 @@ export function CatalogCacheSection() {
     setRebuilding(slab.key)
     patch(slab.key, { busy: true, error: undefined, count: undefined })
     try {
-      const { problems, synced, error } = await rebuildSlab(slab.board.layoutId, slab.angle)
+      const { problems, synced, superseded, error } = await rebuildSlab(slab.board.layoutId, slab.angle)
       patch(slab.key, {
         busy: false,
         count: problems.length,
-        error: synced ? undefined : (error ?? 'Download failed'),
+        error: synced || superseded ? undefined : (error ?? 'Download failed'),
       })
+      // Another full download of this board took over, and reports for itself.
+      if (superseded) return
       toast(
         synced
           ? `${label} rebuilt — ${problems.length.toLocaleString()} problems`
