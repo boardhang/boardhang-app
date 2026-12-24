@@ -601,6 +601,8 @@ describe('CatalogScreen — the ?newSince view', () => {
   it('from Home keeps the open problem when its send is logged', async () => {
     renderWithRouter(`${view}&newUnsent=1&problem=a`)
     expect(await screen.findByRole('heading', { name: 'Visible' })).toBeInTheDocument()
+    // Still in the list it pages through, beside the unsent one.
+    await waitFor(() => expect(screen.getByRole('button', { name: /previous problem/i })).toBeEnabled())
   })
 
   it('from Home says so when none are left to send', async () => {
