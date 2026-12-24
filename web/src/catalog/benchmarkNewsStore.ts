@@ -491,6 +491,16 @@ const NO_EVENTS: BenchmarkEvent[] = []
  *  change leaves it alone; it outlives Home so coming back draws the section at once. */
 const recent = new Map<string, BenchmarkEvent[]>()
 
+/** The date each of those lists was fetched from. */
+const fetchedSince = new WeakMap<BenchmarkEvent[], string>()
+
+/** Whether a list reaches back to `since`. One fetched for another account may not: it stays
+ *  up until this account's own has answered, and lacks what was added before it starts. */
+export function reachesBackTo(events: BenchmarkEvent[], since: string): boolean {
+  const from = fetchedSince.get(events)
+  return from !== undefined && Date.parse(from) <= Date.parse(since)
+}
+
 /** Per slab, how many `refreshRecentBenchmarks` were sent, and the number of the newest one
  *  whose answer was kept. */
 const recentRequests = new Map<string, { sent: number; answered: number }>()
@@ -508,12 +518,14 @@ export async function refreshRecentBenchmarks(
   recentRequests.set(slab, requests)
   const request = ++requests.sent
   const visitor = homeVisitor()
-  const events = await fetchEventsSince(layoutId, angle, newBenchmarksSince(layoutId, angle, now))
+  const since = newBenchmarksSince(layoutId, angle, now)
+  const events = await fetchEventsSince(layoutId, angle, since)
   // Dropped: an answer older than the one kept, or one asked for another account, whose list
   // may start from a later date. A later request that failed overtakes nothing.
   if (!events || request < requests.answered || homeVisitor() !== visitor) return null
   requests.answered = request
   const list = events.length === 0 ? NO_EVENTS : events
+  if (events.length > 0) fetchedSince.set(events, since)
   recent.set(slab, list)
   emit()
   return list

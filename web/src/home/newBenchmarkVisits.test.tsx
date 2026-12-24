@@ -49,7 +49,7 @@ vi.mock('../catalog/catalogSync', () => ({
 }))
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 
-import { __resetBenchmarkNewsForTests } from '../catalog/benchmarkNewsStore'
+import { __resetBenchmarkNewsForTests, syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
 import { createAscent, resetAscents } from '../logbook/ascents'
 import { NewBenchmarks } from './NewBenchmarks'
 
@@ -180,6 +180,26 @@ describe('visits to Home', () => {
     await screen.findByText('v6')
     await settle()
     expect(visits()).toBe(before)
+  })
+})
+
+describe('the clear button after signing in', () => {
+  it('waits for a list that reaches back as far as this account’s does', async () => {
+    h.answer = events('v9')
+    cache('v9')
+    // This account was last here 60 days ago, so its list starts then; signed out it is 30 days.
+    const last = new Date(Date.now() - 60 * 86_400_000).toISOString()
+    localStorage.setItem('benchmarkHome_u_3_40', JSON.stringify({ visits: [last], clearedAt: null }))
+    render(<NewBenchmarks board={board} />)
+    await screen.findByRole('button', { name: 'Clear new benchmarks' })
+    h.answer = { data: null, error: { message: 'offline' } }
+    act(() => syncBenchmarkNewsIdentity('u'))
+    await settle()
+    expect(screen.getByText('v9')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    h.answer = events('v9')
+    act(() => void window.dispatchEvent(new Event('online')))
+    expect(await screen.findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
   })
 })
 

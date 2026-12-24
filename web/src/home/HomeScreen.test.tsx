@@ -104,6 +104,7 @@ vi.mock('../catalog/benchmarkNewsStore', () => ({
   recordNewBenchmarksVisit: () => {},
   clearNewBenchmarks: (...a: unknown[]) => h.clear(...a),
   getWatermark: () => null,
+  reachesBackTo: () => true,
 }))
 
 vi.mock('../auth/SignInDialog', () => ({

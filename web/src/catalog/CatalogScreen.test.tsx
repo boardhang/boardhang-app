@@ -722,6 +722,20 @@ describe('CatalogScreen — the ?newSince view', () => {
     expect(resync).not.toHaveBeenCalled()
   })
 
+  it('says it could not load one the device lacks when the server cannot be asked, and asks again once online', async () => {
+    newsMock.held = [{ sourceCatalogId: 'x', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['x']
+    live.pull.mockResolvedValue(null)
+    const resync = vi.fn().mockReturnValue(new Promise(() => {}))
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    expect(resync).not.toHaveBeenCalled()
+    live.pull.mockResolvedValue(new Map([['x', {}]]))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+  })
+
   it('goes on with a download that was cut short, not from the start', async () => {
     const resync = vi.fn().mockResolvedValue(false)
     const refresh = vi.fn().mockResolvedValue(false)

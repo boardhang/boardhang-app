@@ -367,6 +367,7 @@ export function CatalogScreen() {
   // Guard the repair single-shot on the (newSince, slab) triple — otherwise revisiting the
   // same ?newSince value on another board/angle suppresses the repair on the second slab.
   const newSinceRepairRef = useRef<string | null>(null)
+  const [repairFailed, setRepairFailed] = useState(false)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
@@ -391,20 +392,36 @@ export function CatalogScreen() {
   // a cache can have lost rows that no delta sync returns to. Without this the deep link would
   // show "nothing" when it means "syncing". After a failed sync, go on from where it stopped;
   // after a good one, pull the whole slab again, but only for problems the server still has.
-  const repairKey = `${newSince}:${board.layoutId}:${angle}:${degraded}`
+  // Tried again, as on Home, when the connection returns or the app comes back to the front.
+  const [repairTries, setRepairTries] = useState(0)
+  const repairOwed = newSince !== '' && (degraded || repairFailed)
+  useEffect(() => {
+    if (!repairOwed) return
+    const retry = () => {
+      if (document.visibilityState === 'visible') setRepairTries((n) => n + 1)
+    }
+    document.addEventListener('visibilitychange', retry)
+    window.addEventListener('online', retry)
+    return () => {
+      document.removeEventListener('visibilitychange', retry)
+      window.removeEventListener('online', retry)
+    }
+  }, [repairOwed])
+  const repairKey = `${newSince}:${board.layoutId}:${angle}:${degraded}:${repairTries}`
   useEffect(() => {
     if (newSinceState.kind !== 'ready' || loading) return
     const inSlab = new Set(problems.map((p) => p.source_catalog_id))
     const lacking = [...newSinceState.ids].filter((id) => !inSlab.has(id))
     if (lacking.length === 0 || newSinceRepairRef.current === repairKey) return
     newSinceRepairRef.current = repairKey
+    setRepairFailed(false)
+    const failed = () => setRepairFailed(true)
     void trackPull(async () => {
       if (degraded) return refresh()
       const live = await pullCatalogProblems(lacking)
+      if (!live) failed()
       return live && live.size > 0 ? resyncSlab() : null
-    }).catch(() => {
-      /* best-effort: the strip says what is missing */
-    })
+    }).catch(failed)
   }, [newSinceState, problems, loading, degraded, repairKey, trackPull, refresh, resyncSlab])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
@@ -462,11 +479,11 @@ export function CatalogScreen() {
     if (!newSinceReadyIds || displayed.length > 0) return null
     if (loading || pulls > 0 || awaitingSends) return 'loading'
     const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
-    if (degraded && [...newSinceReadyIds].some((id) => !benchmarks.has(id))) return 'unreachable'
+    if ((degraded || repairFailed) && [...newSinceReadyIds].some((id) => !benchmarks.has(id))) return 'unreachable'
     const inView = problems.filter(inNewView)
     if (inView.length === 0) return 'none'
     return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
-  }, [newSinceReadyIds, displayed.length, loading, pulls, awaitingSends, degraded, problems, inNewView, context])
+  }, [newSinceReadyIds, displayed.length, loading, pulls, awaitingSends, degraded, repairFailed, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,

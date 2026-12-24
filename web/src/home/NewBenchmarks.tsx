@@ -26,6 +26,7 @@ import {
   type BenchmarkEvent,
   clearNewBenchmarks,
   markSeen,
+  reachesBackTo,
   recordNewBenchmarksVisit,
   refreshRecentBenchmarks,
   useHomeVisitor,
@@ -49,7 +50,7 @@ const NEW_BENCHMARK_ROWS = 3
 interface Listed {
   problems: CatalogProblem[]
   /** The date to clear the section through: the newest of `problems`. Null while the catalog
-   *  still owes us one. */
+   *  still owes us one, or the list may lack older ones: a clear would take those too. */
   clearThrough: string | null
   /** Everything the list depends on has answered, so it is final, empty or not. */
   settled: boolean
@@ -198,7 +199,7 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
     return {
       problems: orderNewBenchmarks(listed, topGradeIndex(ascents, layoutId)),
       // The events come newest first, so the first listed is the newest.
-      clearThrough: settled ? listed[0].createdAt : null,
+      clearThrough: settled && reachesBackTo(events, since) ? listed[0].createdAt : null,
       settled,
     }
   }, [known, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
