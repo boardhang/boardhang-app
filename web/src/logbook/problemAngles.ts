@@ -6,7 +6,7 @@
 // A climb whose angle can't be found (offline, or the user's own problem) shows at every
 // angle: better in one list too many than missing from both.
 
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getAngle } from '../board/boardStore'
 import { getCatalogProblemsByIds } from '../catalog/catalogSync'
@@ -31,8 +31,14 @@ function readStored(): Record<string, number> {
   }
 }
 
+/** Add answers. "Not found" never replaces an angle: lookups overlap (Home and the Logbook
+ *  ask for the same climbs), and one may fail after another has found it. */
 function publish(found: Iterable<[string, number | null]>): void {
-  angles = new Map([...angles, ...found])
+  const next = new Map(angles)
+  for (const [id, angle] of found) {
+    if (angle !== null || typeof next.get(id) !== 'number') next.set(id, angle)
+  }
+  angles = next
   for (const l of listeners) l()
 }
 
@@ -86,9 +92,10 @@ export async function resolveAngles(ids: string[]): Promise<void> {
 export interface AngleAscents {
   /** The climbs on the board at its current angle, plus those whose angle can't be found. */
   ascents: Ascent[]
-  /** Climbs on the board at its other angle. */
-  otherAngleCount: number
-  /** False while some angles are still being looked up (their climbs are left out). */
+  /** The climbs on the board at its other angle. */
+  otherAngle: Ascent[]
+  /** False until the board's first lookup is done: `ascents` is then missing climbs, so show
+   *  none of it. Climbs added later don't turn a filled list back to loading. */
   ready: boolean
 }
 
@@ -107,16 +114,28 @@ export function useAngleAscents(all: Ascent[], board: CatalogBoardDef): AngleAsc
     void resolveAngles(onBoard.map((a) => a.sourceCatalogId).filter((x): x is string => x !== null))
   }, [byAngle, onBoard])
 
-  return useMemo(() => {
-    if (!byAngle) return { ascents: onBoard, otherAngleCount: 0, ready: true }
-    let otherAngleCount = 0
-    let ready = true
+  const split = useMemo(() => {
+    if (!byAngle) return { ascents: onBoard, otherAngle: [], allKnown: true }
+    const otherAngle: Ascent[] = []
+    let allKnown = true
     const ascents = onBoard.filter((a) => {
       const own = a.sourceCatalogId === null ? null : known.get(a.sourceCatalogId)
-      if (own === undefined) ready = false
-      else if (own !== null && own !== angle) otherAngleCount++
+      if (own === undefined) allKnown = false
+      else if (own !== null && own !== angle) otherAngle.push(a)
       return own === null || own === angle
     })
-    return { ascents, otherAngleCount, ready }
+    return { ascents, otherAngle, allKnown }
   }, [byAngle, onBoard, known, angle])
+
+  // The board whose first lookup is done. An empty logbook (not loaded yet, or signed out)
+  // has had none.
+  const [settledBoard, setSettledBoard] = useState<number | null>(null)
+  const settled = onBoard.length === 0 ? null : split.allKnown ? board.layoutId : settledBoard
+  if (settled !== settledBoard) setSettledBoard(settled)
+
+  return {
+    ascents: split.ascents,
+    otherAngle: split.otherAngle,
+    ready: split.allKnown || (settled === board.layoutId && split.ascents.length > 0),
+  }
 }

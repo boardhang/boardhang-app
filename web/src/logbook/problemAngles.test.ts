@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   cached: {} as Record<string, number>,
   server: {} as Record<string, number>,
   offline: false,
+  /** When set, a request waits for its own release before answering. */
+  held: null as null | ((offline: boolean) => void)[],
   asked: [] as string[][],
 }))
 vi.mock('../catalog/catalogSync', () => ({
@@ -21,7 +23,9 @@ vi.mock('../supabase/client', () => ({
         in: (_col: string, ids: string[]) => ({
           abortSignal: async () => {
             h.asked.push(ids)
-            if (h.offline) return { data: null, error: { message: 'offline' } }
+            const held = h.held
+            const offline = held ? await new Promise<boolean>((r) => held.push(r)) : h.offline
+            if (offline) return { data: null, error: { message: 'offline' } }
             return {
               data: ids.filter((id) => id in h.server).map((id) => ({ source_catalog_id: id, angle: h.server[id] })),
               error: null,
@@ -39,11 +43,12 @@ const climb = (id: string | null, layoutId = board.layoutId) =>
 
 // The angles live in the module: a fresh copy per test.
 let useAngleAscents: typeof import('./problemAngles').useAngleAscents
+let resolveAngles: typeof import('./problemAngles').resolveAngles
 beforeEach(async () => {
-  Object.assign(h, { cached: {}, server: {}, offline: false, asked: [] })
+  Object.assign(h, { cached: {}, server: {}, offline: false, held: null, asked: [] })
   localStorage.clear()
   vi.resetModules()
-  ;({ useAngleAscents } = await import('./problemAngles'))
+  ;({ useAngleAscents, resolveAngles } = await import('./problemAngles'))
 })
 const shown = (r: { ascents: Ascent[] }) => r.ascents.map((a) => a.sourceCatalogId)
 
@@ -57,7 +62,7 @@ describe('useAngleAscents', () => {
     await waitFor(() => expect(result.current.ready).toBe(true))
     expect(h.asked).toEqual([['b']])
     expect(shown(result.current)).toEqual(['a'])
-    expect(result.current.otherAngleCount).toBe(1)
+    expect(result.current.otherAngle).toHaveLength(1)
     expect(JSON.parse(localStorage.getItem('problemAngles')!)).toEqual({ b: 25 })
   })
 
@@ -84,7 +89,7 @@ describe('useAngleAscents', () => {
     const all = [climb('m', 7)]
     const { result } = renderHook(() => useAngleAscents(all, mini))
     await act(async () => {})
-    expect(result.current).toMatchObject({ ready: true, otherAngleCount: 0 })
+    expect(result.current).toMatchObject({ ready: true, otherAngle: [] })
     expect(h.asked).toEqual([])
   })
 
@@ -96,5 +101,36 @@ describe('useAngleAscents', () => {
     act(() => setAngle(board.layoutId, 25))
     rerender()
     expect(shown(result.current)).toEqual(['b'])
+  })
+
+  it('keeps an angle one lookup found when an overlapping one fails', async () => {
+    h.server = { slab: 25 }
+    h.held = []
+    const both = [resolveAngles(['slab']), resolveAngles(['slab'])] // Home, then Logbook
+    await waitFor(() => expect(h.held).toHaveLength(2))
+    h.held[0](false)
+    await both[0]
+    h.held[1](true)
+    await both[1]
+    const all = [climb('slab')]
+    const { result } = renderHook(() => useAngleAscents(all, board))
+    expect(shown(result.current)).toEqual([])
+    expect(result.current.otherAngle).toHaveLength(1)
+  })
+
+  it('is not ready until the first lookup is done, then stays ready as climbs are added', async () => {
+    h.server = { a: 40, b: 40 }
+    h.held = []
+    const first = [climb(null), climb('a')]
+    const { result, rerender } = renderHook(({ all }) => useAngleAscents(all, board), {
+      initialProps: { all: [] as Ascent[] },
+    })
+    rerender({ all: first })
+    expect(result.current.ready).toBe(false) // the user's own problem is known, 'a' is not
+    await waitFor(() => expect(h.held).toHaveLength(1))
+    await act(async () => h.held![0](false))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    rerender({ all: [...first, climb('b')] })
+    expect(result.current.ready).toBe(true)
   })
 })

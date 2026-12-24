@@ -318,6 +318,35 @@ describe('HomeScreen — last session', () => {
     expect(screen.queryByRole('button', { name: 'Open Problem low' })).toBeNull()
   })
 
+  it('says when the other angle has climbs from that day or later, and only then', async () => {
+    h.ascents = [
+      ascent('low', '2026-12-18T20:00:00Z'),
+      ascent('low2', '2026-12-18T19:00:00Z'),
+      ascent('low3', '2026-12-01T19:00:00Z'),
+      ascent('a', '2026-12-17T20:00:00Z'),
+    ]
+    const { unmount } = render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByText(`2 more at 25° · ${lastSessionDay(new Date('2026-12-18T20:00:00Z'))}`)).toBeInTheDocument()
+    unmount()
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z'), ascent('low3', '2026-12-01T19:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
+    expect(screen.queryByText(/more at 25°/)).toBeNull()
+  })
+
+  it('names no last session until the angles are known', async () => {
+    h.ascents = [
+      ascent('late', '2026-12-17T20:00:00Z'),
+      ascent('own', '2026-10-01T20:00:00Z', { sourceCatalogId: null }),
+    ]
+    render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem late' })).toBeInTheDocument()
+  })
+
   it('lists the newest day on this board, at most three climbs', () => {
     h.ascents = [
       ascent('a', '2026-12-17T20:00:00Z', { tries: 1 }),

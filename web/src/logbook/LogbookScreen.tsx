@@ -8,7 +8,7 @@ import { getRouteApi } from '@tanstack/react-router'
 import { useAuth } from '../auth/AuthProvider'
 import { SignInPanel } from '../auth/SignInPanel'
 import { hasAngleChoice } from '../board/boards'
-import { getAngle, useBoardStore } from '../board/boardStore'
+import { getAngle, getOtherAngle, useBoardStore } from '../board/boardStore'
 import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
 import { useFavorites } from '../catalog/favoritesStore'
 import { ProblemDetail } from '../catalog/ProblemDetail'
@@ -49,7 +49,7 @@ export function LogbookScreen() {
   const [catalogById, setCatalogById] = useState<Map<string, CatalogProblem>>(new Map())
 
   // The pyramid + list follow the active board and the angle it is set to.
-  const { ascents: boardAscents, otherAngleCount, ready } = useAngleAscents(ascents, activeBoard)
+  const { ascents: boardAscents, otherAngle, ready } = useAngleAscents(ascents, activeBoard)
 
   // Enrich rows with cached catalog entries (setter / benchmark / thumbnail). Scoped to
   // the *active board's* ascents — not all ascents — so a `?problem` deep-link can only
@@ -171,7 +171,7 @@ export function LogbookScreen() {
   }
 
   // ── Loading (initial) ───────────────────────────────────────────────────────
-  if (isRestoring || (dataStatus === 'loading' && ascents.length === 0) || (!ready && boardAscents.length === 0)) {
+  if (isRestoring || (dataStatus === 'loading' && ascents.length === 0) || !ready) {
     return (
       <div className="flex flex-1 flex-col px-3">
         {header}
@@ -192,7 +192,7 @@ export function LogbookScreen() {
         <NoAscents
           board={activeBoard}
           loggedElsewhere={ascents.length > 0}
-          otherAngleCount={otherAngleCount}
+          otherAngleCount={otherAngle.length}
           className="mt-6"
         />
         {ascents.length === 0 && error && <ErrorNote error={error} />}
@@ -213,6 +213,13 @@ export function LogbookScreen() {
         <section className="mb-4 rounded-lg border border-border p-3">
           <GradePyramid ascents={boardAscents} />
         </section>
+      )}
+
+      {otherAngle.length > 0 && (
+        <p className="mb-3 px-1 text-xs text-muted-foreground">
+          {otherAngle.length} more logged at {getOtherAngle(activeBoard)}°. Change the board’s angle to see{' '}
+          {otherAngle.length === 1 ? 'it' : 'them'}.
+        </p>
       )}
 
       <div className="space-y-4">

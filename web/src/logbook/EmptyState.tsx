@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { hasAngleChoice, type CatalogBoardDef } from '../board/boards'
-import { getAngle } from '../board/boardStore'
+import { getAngle, getOtherAngle } from '../board/boardStore'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -51,7 +51,6 @@ export function NoAscents({
 }) {
   const navigate = useNavigate()
   const angle = getAngle(board)
-  const otherAngle = board.angles.find((a) => a !== angle)
   const importButton = (
     <Button variant="outline" onClick={() => void navigate({ to: '/logbook/import' })}>
       Import from MoonBoard
@@ -62,7 +61,7 @@ export function NoAscents({
       title={hasAngleChoice(board) ? `No ascents on ${board.name} at ${angle}°` : `No ascents on ${board.name}`}
       body={
         otherAngleCount > 0
-          ? `You have ${otherAngleCount} logged at ${otherAngle}°. Change the board’s angle to see ${otherAngleCount === 1 ? 'it' : 'them'}.`
+          ? `You have ${otherAngleCount} logged at ${getOtherAngle(board)}°. Change the board’s angle to see ${otherAngleCount === 1 ? 'it' : 'them'}.`
           : 'Switch boards to see ascents logged elsewhere, or bring in your history from the MoonBoard app.'
       }
       action={importButton}

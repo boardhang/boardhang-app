@@ -171,7 +171,8 @@ in the flash bucket.
   `ascents` stores no angle; each catalog problem has exactly one, so it is looked up by
   `source_catalog_id`: in the catalog cache, else on the server (including rows with `deleted` set),
   whose answers are kept in localStorage (`problemAngles`). A climb whose angle can't be found shows
-  at every angle. When only the other angle has climbs, the empty state says how many.
+  at every angle. Neither screen shows any climbs until the board's first lookup is done. The
+  Logbook says how many climbs are logged at the other angle, above the list or in the empty state.
 - **Grade pyramid** (`GradePyramidView`) includes only `sent == true` ascents, de-dupes to one
   ascent per distinct problem (earliest send kept, keyed by `sourceCatalogID` or `problemName`),
   groups by `problemGrade` (consensus, not the vote), and stacks by try bucket (flash / 2nd / 3rd /

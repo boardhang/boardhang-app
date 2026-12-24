@@ -487,4 +487,27 @@ describe('LogbookScreen — the board’s angle', () => {
     expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
     expect(screen.getByText('You have 1 logged at 40°. Change the board’s angle to see it.')).toBeInTheDocument()
   })
+
+  it('says when more climbs are logged at the other angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep3', 'STEEP THREE'), climb('slab3', 'SLAB THREE')]
+    catalogMap = new Map([entry('steep3', 40), entry('slab3', 25)])
+    setAngle(board.layoutId, 40)
+    render(<LogbookScreen />)
+    expect(await screen.findByRole('button', { name: 'Open STEEP THREE' })).toBeInTheDocument()
+    expect(screen.getByText('1 more logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+  })
+
+  it('shows no partial logbook while angles are looked up', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [{ ...climb('own', 'MY OWN'), sourceCatalogId: null }, climb('steep4', 'STEEP FOUR')]
+    catalogMap = new Map([entry('steep4', 40)])
+    setAngle(board.layoutId, 40)
+    render(<LogbookScreen />)
+    expect(screen.queryByText('MY OWN')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Open STEEP FOUR' })).toBeInTheDocument()
+    expect(screen.getByText('MY OWN')).toBeInTheDocument()
+  })
 })

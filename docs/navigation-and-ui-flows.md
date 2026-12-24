@@ -175,7 +175,8 @@ bottom:
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
   device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. A
-  "View more" link under the rows opens the Logbook. With
+  "View more" link under the rows opens the Logbook. When the board's other angle has climbs from
+  that day or later, a line says so ("2 more at 25° · today"). With
   nothing logged there it shows the Logbook tab's empty state (`NoAscents` in
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board> at <angle>" when
   there are climbs at the other angle or on other boards) and its Import from MoonBoard button. That appears

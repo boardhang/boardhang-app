@@ -22,7 +22,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronRight, Sparkles } from 'lucide-react'
-import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
+import { getActiveHoldSetsRaw, getAngle, getOtherAngle, useBoardStore } from '../board/boardStore'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { filterableSetIds, holdSetContext } from '../board/holdSetMembership'
 import { BoardPicture } from '../boards/BoardPicture'
@@ -107,7 +107,7 @@ function LastSessionOrSignIn({
 }) {
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
-  const { ascents: boardAscents, otherAngleCount, ready } = useAngleAscents(ascents, board)
+  const { ascents: boardAscents, otherAngle, ready } = useAngleAscents(ascents, board)
   // Every visit to Home reloads the logbook, which puts it back to "loading": once it has
   // loaded, keep the empty state up through reloads rather than blink it away. Signing out
   // clears the logbook ("idle"), so the next account starts over.
@@ -117,16 +117,20 @@ function LastSessionOrSignIn({
   // While the session restores we don't know which to show, so show neither.
   if (isRestoring) return null
   if (status === 'signedOut') return <LogbookSignInPrompt />
-  if (boardAscents.length > 0) return <LastSession board={board} boardAscents={boardAscents} />
+  // Some climbs' angles are still being looked up: the newest day isn't known yet.
+  if (!ready) return null
+  if (boardAscents.length > 0) {
+    return <LastSession board={board} boardAscents={boardAscents} otherAngle={otherAngle} />
+  }
   // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce || !ready || hideEmpty) return null
+  if (!loadedOnce || hideEmpty) return null
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
       <NoAscents
         board={board}
         loggedElsewhere={ascents.length > 0}
-        otherAngleCount={otherAngleCount}
+        otherAngleCount={otherAngle.length}
         heading="h3"
       />
     </section>
@@ -292,9 +296,21 @@ function ResumeRow({
 
 // ── The last session in the logbook ────────────────────────────────────────────
 
-function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAscents: Ascent[] }) {
+function LastSession({
+  board,
+  boardAscents,
+  otherAngle,
+}: {
+  board: CatalogBoardDef
+  boardAscents: Ascent[]
+  /** The climbs at the board's other angle. */
+  otherAngle: Ascent[]
+}) {
   const navigate = useNavigate()
   const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
+  // Climbs at the other angle, when they are as recent as the day shown: without a word about
+  // them, a climb just logged there would look lost.
+  const otherLast = useMemo(() => daySessions(otherAngle)[0], [otherAngle])
   // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
   const rows = useMemo(() => last?.ascents.slice(0, LAST_SESSION_ROWS) ?? [], [last])
@@ -327,6 +343,11 @@ function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAsc
           )
         })}
       </div>
+      {otherLast && otherLast.dayKey >= last.dayKey && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {`${otherLast.ascents.length} more at ${getOtherAngle(board)}° · ${lastSessionDay(otherLast.date)}`}
+        </p>
+      )}
       <div className="flex justify-center">
         <Button variant="link" size="sm" onClick={() => void navigate({ to: '/logbook' })}>
           View more
