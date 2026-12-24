@@ -12,10 +12,11 @@
 // board-gated), so they are not cases here. The control markup mirrors FilterControls so the two
 // surfaces match.
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { CatalogBoardDef } from '../board/boards'
 import { FONT_GRADES } from '../board/grades'
+import { GradeRangeButtons } from '../board/GradeRangeButtons'
 import { HoldFilterPicker } from './HoldFilterPicker'
 import { SessionStatusRows } from './SessionStatusRows'
 import { useSessionFilterRows } from './useSessionFilterRows'
@@ -50,7 +51,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
 import { Toggle } from '@/components/ui/toggle'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -70,7 +70,7 @@ interface FacetControlPopoverProps {
   filters: FilterState
   onChange: (next: FilterState) => void
   ctx: FacetContext
-  /** The slab's grade span (ordinal [min, max]) for the Grade slider. */
+  /** The slab's grade span (ordinal [min, max]) for the Grade buttons. */
   gradeSpan: [number, number]
   /** The active board — the HoldFilterPicker's geometry source. */
   board: CatalogBoardDef
@@ -120,6 +120,7 @@ export function FacetControlPopover({
 
   // Holds is not a popover — it opens the full-board picker, like the sheet's Holds row.
   const [holdPickerOpen, setHoldPickerOpen] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
   if (facetId === 'holds') {
     return (
       <>
@@ -159,7 +160,21 @@ export function FacetControlPopover({
       </PopoverTrigger>
       {/* w-80 for the session rows: a member line is an avatar + name + the three-segment control,
           and at w-72 the name column starves to ~7 characters. Still clears a 390px phone. */}
-      <PopoverContent align="start" className={cn('space-y-3', sessionStatus ? 'w-80' : 'w-64')}>
+      <PopoverContent
+        ref={contentRef}
+        align="start"
+        className={cn('space-y-3', sessionStatus ? 'w-80' : 'w-64')}
+        // By default the first button gets focus, and focusing the easiest grade would scroll the
+        // grade row away from the selection — so focus the selected grade. Touch focuses the popup
+        // itself, which is what Base UI does when no initialFocus is given.
+        initialFocus={(openType) =>
+          openType === 'touch'
+            ? contentRef.current
+            : ((facetId === 'grade' &&
+                contentRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')) ||
+              true)
+        }
+      >
         {sessionStatus ? (
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-muted-foreground">Ascent status</div>
@@ -284,8 +299,7 @@ function FacetBody({
   }
 }
 
-/** Grade range slider — committed on release (not per drag tick) so the popover isn't
- *  re-rendered through the URL round-trip on every intermediate value. */
+/** Grade range buttons, with the selected range spelled out in the label. */
 function GradeBody({
   filters,
   set,
@@ -295,27 +309,22 @@ function GradeBody({
   set: (patch: Partial<FilterState>) => void
   gradeSpan: [number, number]
 }) {
-  const range = filters.gradeRange ?? gradeSpan
-  const [drag, setDrag] = useState<[number, number] | null>(null)
-  const value = drag ?? [range[0], range[1]]
+  const range = filters.gradeRange
   return (
     <div className="space-y-1.5">
       <div className="text-xs font-medium text-muted-foreground">
-        {`Grade · ${FONT_GRADES[value[0]]} – ${FONT_GRADES[value[1]]}`}
+        {!range
+          ? 'Grade · Any'
+          : range[0] === range[1]
+            ? `Grade · ${FONT_GRADES[range[0]]}`
+            : `Grade · ${FONT_GRADES[range[0]]} – ${FONT_GRADES[range[1]]}`}
       </div>
-      <Slider
-        aria-label="Grade range"
-        min={gradeSpan[0]}
-        max={gradeSpan[1]}
-        step={1}
-        value={value}
-        onValueChange={(v) => setDrag([(v as number[])[0], (v as number[])[1]])}
-        onValueCommitted={(v) => {
-          const [lo, hi] = v as number[]
-          set({ gradeRange: lo === gradeSpan[0] && hi === gradeSpan[1] ? null : [lo, hi] })
-          setDrag(null)
-        }}
-        onPointerCancel={() => setDrag(null)}
+      {/* -mx-2.5: the row scrolls out to the popover's edges. */}
+      <GradeRangeButtons
+        span={gradeSpan}
+        value={range}
+        onChange={(gradeRange) => set({ gradeRange })}
+        className="-mx-2.5 px-2.5"
       />
     </div>
   )

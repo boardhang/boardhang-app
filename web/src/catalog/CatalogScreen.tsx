@@ -203,8 +203,8 @@ export function CatalogScreen() {
   // the render before the self-heal effect rewrites the URL.
   const effectiveFilters = useMemo<FilterState>(() => ({ ...filters, listFilter }), [filters, listFilter])
 
-  // The slab's actual grade span (ordinal) for the slider, floored at 6A+ (issue #96) —
-  // stray sub-6A+ catalog grades must not become the slider's lowest stop. (The Method
+  // The slab's actual grade span (ordinal) for the grade buttons, floored at 6A+ (issue #96) —
+  // stray sub-6A+ catalog grades must not become the lowest button. (The Method
   // filter uses a fixed label list, not slab-derived — see FilterControls / METHOD_LABELS.)
   const gradeSpan = useMemo<[number, number]>(() => {
     const idx = problems.map((p) => gradeIndex(p.grade)).filter((i) => i < FONT_GRADES.length)
