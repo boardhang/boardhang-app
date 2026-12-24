@@ -372,6 +372,7 @@ export function __resetBenchmarkNewsForTests(): void {
   cache.clear()
   recent.clear()
   recentRequest.clear()
+  unnotedVisit.clear()
   listeners.clear()
   slabGeneration.clear()
   identityGeneration = 0
@@ -493,9 +494,13 @@ const recent = new Map<string, BenchmarkEvent[]>()
 /** The number of each slab's latest `refreshRecentBenchmarks`. */
 const recentRequest = new Map<string, number>()
 
-/** A visit to Home's section: fetch the slab's benchmarks the section lists, then note the
- *  visit. A visit that got no answer is not noted: Home could not show what it missed, so
- *  those benchmarks must not start their 30 days. Best-effort: offline or on an error the
+/** Each slab's latest answered visit that is not on record yet: when it was, whose, and the
+ *  list it fetched. */
+const unnotedVisit = new Map<string, { at: Date; visitor: string; events: BenchmarkEvent[] }>()
+
+/** A visit to Home's section: fetch the slab's benchmarks the section lists. The visit goes on
+ *  record once Home could show them all (`noteVisitShown`), at once when there are none. Until
+ *  then, or without an answer, those benchmarks must not start their 30 days. Best-effort: offline or on an error the
  *  list fetched before stands. Unlike the unseen events above, the watermark plays no part. */
 export async function refreshRecentBenchmarks(layoutId: number, angle: number, now: Date = new Date()): Promise<void> {
   const slab = slabKey(layoutId, angle)
@@ -506,8 +511,25 @@ export async function refreshRecentBenchmarks(layoutId: number, angle: number, n
   // An answer that a later request, or another account, has overtaken is dropped: it may
   // start from a later date, and the visit would go on the wrong account's record.
   if (!events || recentRequest.get(slab) !== request || homeVisitor() !== visitor) return
-  recordNewBenchmarksVisit(layoutId, angle, now)
+  if (events.length === 0) {
+    unnotedVisit.delete(slab)
+    recordNewBenchmarksVisit(layoutId, angle, now)
+  } else {
+    unnotedVisit.set(slab, { at: now, visitor, events })
+  }
   recent.set(slab, events.length === 0 ? NO_EVENTS : events)
+  emit()
+}
+
+/** Home has every problem behind `events`, so the visit that fetched them goes on record, for
+ *  the time it was made. Does nothing for a list that a later fetch has replaced, or one
+ *  fetched for another account. */
+export function noteVisitShown(layoutId: number, angle: number, events: BenchmarkEvent[]): void {
+  const slab = slabKey(layoutId, angle)
+  const visit = unnotedVisit.get(slab)
+  if (visit?.events !== events || visit.visitor !== homeVisitor()) return
+  unnotedVisit.delete(slab)
+  recordNewBenchmarksVisit(layoutId, angle, visit.at)
   emit()
 }
 

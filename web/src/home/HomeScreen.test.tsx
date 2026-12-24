@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   rosters: {} as Record<string, unknown[]>,
   ascents: [] as unknown[],
   ascentsStatus: 'loaded' as string,
+  loadAscents: vi.fn(async () => {}),
+  clearStatusChips: vi.fn(),
   /** The last 30 days' new benchmarks by `layoutId:angle`, newest first. Each array keeps its identity. */
   recent: {} as Record<string, Array<{ sourceCatalogId: string; createdAt: string }>>,
   noRecent: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
@@ -61,6 +63,7 @@ vi.mock('../sessions/sessionsStore', async () => {
     useSessions: () => ({ activeSession: useSyncExternalStore(subscribe, () => h.activeSession), selfId: h.selfId }),
     listMyLiveSessions: async () => h.liveSessions,
     resumeSession: (...a: unknown[]) => h.resumeSession(...a),
+    clearAllMemberStatus: () => h.clearStatusChips(),
   }
 })
 
@@ -78,6 +81,7 @@ vi.mock('../sessions/sessionNav', () => ({
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
   useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
+  loadAscents: () => h.loadAscents(),
 }))
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -95,6 +99,7 @@ vi.mock('../catalog/benchmarkNewsStore', () => ({
   markSeen: (...a: unknown[]) => h.markSeen(...a),
   useNewBenchmarksSince: () => h.since,
   useHomeVisitor: () => h.visitor,
+  noteVisitShown: () => {},
   clearNewBenchmarks: (...a: unknown[]) => h.clear(...a),
   getWatermark: () => null,
 }))
@@ -190,6 +195,8 @@ beforeEach(() => {
   h.importView = { card: null, pending: false }
   h.navigate.mockClear()
   h.refreshRecent.mockClear()
+  h.loadAscents.mockClear()
+  h.clearStatusChips.mockClear()
   h.markSeen.mockClear()
   h.since = '2026-11-22T00:00:00.000Z'
   h.clear.mockReset()
@@ -308,6 +315,18 @@ describe('HomeScreen — new benchmarks', () => {
     expect(h.markSeen).toHaveBeenCalledWith(MB2024, 25)
     rerender(<HomeScreen />)
     expect(listedNames(await newSection())).toEqual(['Problem n1', 'Problem n2', 'Problem n3'])
+  })
+
+  it('opens them without the status chips of a session on this board, and leaves another board’s alone', async () => {
+    newBenchmarks(40, ['n1', 'n2', 'n3', 'n4'])
+    h.activeSession = { ...session('s1'), boardLayoutId: 7 }
+    render(<HomeScreen />)
+    const all = within(await newSection()).getByRole('button', { name: 'View all 4 new benchmarks' })
+    fireEvent.click(all)
+    expect(h.clearStatusChips).not.toHaveBeenCalled()
+    act(() => setActiveSession(session('s1')))
+    fireEvent.click(all)
+    expect(h.clearStatusChips).toHaveBeenCalledTimes(1)
   })
 
   it('with three or fewer there is no link: the rows are all of them', async () => {
@@ -533,6 +552,20 @@ describe('HomeScreen — new benchmarks', () => {
     rerender(<HomeScreen />)
     await act(async () => {})
     expect(h.refreshRecent).toHaveBeenCalledTimes(4)
+  })
+
+  it('loads a logbook that failed to load again too, and only that one', async () => {
+    const back = () => {
+      act(() => void window.dispatchEvent(new Event('online')))
+      act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    }
+    const { rerender } = render(<HomeScreen />)
+    back()
+    expect(h.loadAscents).not.toHaveBeenCalled()
+    h.ascentsStatus = 'error'
+    rerender(<HomeScreen />)
+    back()
+    expect(h.loadAscents).toHaveBeenCalledTimes(2)
   })
 
   it('marks the ones in the active session’s queue', async () => {

@@ -201,7 +201,12 @@ export type PullResult = Omit<SyncResult, 'problems'>
 
 /** Each slab's latest pull. While it runs, `pullSlab` hands it to every caller, so Home and
  *  the catalog never download the same slab side by side. */
-const pulls = new Map<string, { result: Promise<PullResult>; running: boolean }>()
+const pulls = new Map<string, { result: Promise<PullResult>; running: boolean; progressAt: number }>()
+
+/** A running pull that has not stored a page for this long may have hung (the phone slept, or
+ *  changed network), so the next `pullSlab` starts over instead of joining it. The new one
+ *  goes on from the cursor, so the pages that did land are not downloaded again. */
+const STALLED_AFTER_MS = 10_000
 
 /** Start a pull and make it the slab's latest. One still running is overtaken: it writes
  *  nothing more, and its callers get this pull's result. `prepare` runs first, as part of the
@@ -212,13 +217,13 @@ function startPull(layoutId: number, angle: number, prepare?: () => void | Promi
   const run = async (): Promise<PullResult> => {
     try {
       await prepare?.()
-      const result = await runPull(layoutId, angle, isLatest)
+      const result = await runPull(layoutId, angle, isLatest, () => (pull.progressAt = Date.now()))
       return isLatest() ? result : await pulls.get(slab)!.result
     } finally {
       pull.running = false
     }
   }
-  const pull = { result: undefined as unknown as Promise<PullResult>, running: true }
+  const pull = { result: undefined as unknown as Promise<PullResult>, running: true, progressAt: Date.now() }
   pulls.set(slab, pull)
   pull.result = run()
   return pull.result
@@ -227,11 +232,12 @@ function startPull(layoutId: number, angle: number, prepare?: () => void | Promi
 /**
  * Pull catalog deltas for one board+angle slab from Supabase, merge them into IndexedDB,
  * and advance the high-water-mark cursor, without reading the slab back. Joins a pull of the
- * slab that is already running. Best-effort, like `syncSlab`.
+ * slab that is already running, unless it has stalled. Best-effort, like `syncSlab`.
  */
 export function pullSlab(layoutId: number, angle: number): Promise<PullResult> {
   const latest = pulls.get(cursorKey(layoutId, angle))
-  return latest?.running ? latest.result : startPull(layoutId, angle)
+  const joinable = latest?.running && Date.now() - latest.progressAt < STALLED_AFTER_MS
+  return joinable ? latest.result : startPull(layoutId, angle)
 }
 
 /**
@@ -245,8 +251,14 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
   return { problems: await readSlab(layoutId, angle), ...pulled }
 }
 
-/** The pull itself. `isLatest` turns false once another pull of the slab has overtaken it. */
-async function runPull(layoutId: number, angle: number, isLatest: () => boolean): Promise<PullResult> {
+/** The pull itself. `isLatest` turns false once another pull of the slab has overtaken it;
+ *  `onProgress` is called for each page stored. */
+async function runPull(
+  layoutId: number,
+  angle: number,
+  isLatest: () => boolean,
+  onProgress: () => void,
+): Promise<PullResult> {
   const key = cursorKey(layoutId, angle)
   const cursor = localStorage.getItem(key) ?? EPOCH
   let synced = true
@@ -266,6 +278,7 @@ async function runPull(layoutId: number, angle: number, isLatest: () => boolean)
         // leaves a shorter — never a gappy — slab. Safe against equal `updated_at` values
         // because the next pull re-fetches the boundary with `>=` (idempotent `put`).
         if (newest > (localStorage.getItem(key) ?? EPOCH)) localStorage.setItem(key, newest)
+        onProgress()
       })
     }
   } catch (err) {

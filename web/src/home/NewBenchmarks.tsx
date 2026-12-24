@@ -26,6 +26,7 @@ import {
   type BenchmarkEvent,
   clearNewBenchmarks,
   markSeen,
+  noteVisitShown,
   refreshRecentBenchmarks,
   useHomeVisitor,
   useNewBenchmarksSince,
@@ -34,9 +35,9 @@ import {
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
 import { getCatalogProblemsByIds, pullSlab, type CatalogProblem } from '../catalog/catalogSync'
-import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { loadAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
 import { useSessionQueue } from '../sessions/queueStore'
-import { useSessions } from '../sessions/sessionsStore'
+import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 import { sectionTitle } from './sectionTitle'
@@ -68,6 +69,9 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
   const count = problems.length
   const openView = (problem: string) => {
     const target = catalogNavTarget(board)
+    // The view opens with every filter reset, and in a session on this board the status chips
+    // are filters too: left on, they would hide some of what is listed here.
+    if (activeSession?.boardLayoutId === board.layoutId) clearAllMemberStatus()
     void navigate({
       ...target,
       search: { ...target.search, ...newBenchmarksSearch(board.layoutId, angle, since), problem },
@@ -153,6 +157,21 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
 
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
+  // Nothing else loads a logbook again that failed to, and until it has loaded, sent
+  // benchmarks are listed as new.
+  useEffect(() => {
+    if (logbookStatus !== 'error') return
+    const retry = () => void loadAscents()
+    const retryIfVisible = () => {
+      if (document.visibilityState === 'visible') retry()
+    }
+    document.addEventListener('visibilitychange', retryIfVisible)
+    window.addEventListener('online', retry)
+    return () => {
+      document.removeEventListener('visibilitychange', retryIfVisible)
+      window.removeEventListener('online', retry)
+    }
+  }, [logbookStatus])
   // Signed in, the list waits for the logbook, or a sent benchmark would show and then go.
   // A logbook that failed to load holds nothing back: nothing counts as sent.
   const sendsKnown =
@@ -197,7 +216,7 @@ const isMissing = (e: BenchmarkEvent, entries: Map<string, CatalogProblem>) =>
 
 /** The events' problems as this device's catalog cache holds them. When some are missing,
  *  the slab's changes are pulled (`pullSlab` joins a pull already running) and the cache is
- *  read again. A pull that could not reach the server is tried again with the next fetch of
+ *  read again. With none missing any more, the visit goes on record. A pull that could not reach the server is tried again with the next fetch of
  *  the events. */
 function useCachedProblems(layoutId: number, angle: number, events: BenchmarkEvent[]): Map<string, CatalogProblem> {
   const [entries, setEntries] = useState(() => lastRead.get(events) ?? NO_ENTRIES)
@@ -216,11 +235,13 @@ function useCachedProblems(layoutId: number, angle: number, events: BenchmarkEve
       try {
         const cached = await read()
         show(cached)
-        if (cancelled || !events.some((e) => isMissing(e, cached))) return
+        if (cancelled) return
+        if (!events.some((e) => isMissing(e, cached))) return noteVisitShown(layoutId, angle, events)
         const { synced } = await pullSlab(layoutId, angle)
         const pulled = await read()
         if (synced) for (const e of events) if (isMissing(e, pulled)) undelivered.add(eventKey(e))
         show(pulled)
+        if (!cancelled && !events.some((e) => isMissing(e, pulled))) noteVisitShown(layoutId, angle, events)
       } catch {
         /* best-effort: the section lists what the cache holds */
       }

@@ -9,6 +9,7 @@ import {
   clearNewBenchmarks,
   newBenchmarksCutoff,
   newBenchmarksSince,
+  noteVisitShown,
   recordNewBenchmarksVisit,
   recentBenchmarks,
   refreshBenchmarkNews,
@@ -389,14 +390,16 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
   })
 
-  it('a refresh counts as a visit and asks for the undiscarded events since then, whatever the watermark', async () => {
+  it('a refresh asks for the undiscarded events since the last visit, and counts as one once shown', async () => {
     recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
     markSeen(3, 40)
     h.calls = []
     h.responses['3_40'] = { data: rows, error: null }
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
     expect(h.calls).toEqual([{ layoutId: 3, angle: 40, discardedIsNull: true, gt: '2026-10-01T09:00:00.000Z' }])
-    // The visit is on record: 31 days on, that day's benchmarks are the oldest left.
+    expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-10-01T09:00:00.000Z')
+    noteVisitShown(3, 40, recentBenchmarks(3, 40))
+    // The visit is on record, for when it was made: 31 days on, that day's benchmarks are the oldest left.
     expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
     expect(recentBenchmarks(3, 40)).toEqual([
       { sourceCatalogId: 'new', createdAt: '2026-12-20T10:00:00+00:00' },

@@ -266,6 +266,45 @@ describe('syncSlab cache maintenance', () => {
     expect(h.rangeCalls).toHaveLength(4)
   })
 
+  it('starts over instead of joining a pull that has got nowhere for a while', async () => {
+    const now = vi.spyOn(Date, 'now')
+    try {
+      h.gate = new Promise(() => {}) // a request that never settles
+      void pullSlab(7, 40)
+      await vi.waitFor(() => expect(h.rangeCalls).toHaveLength(1))
+      h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+      now.mockReturnValue(Date.now() + 10_000)
+      const catalog = await Promise.race([syncSlab(7, 40), new Promise((r) => setTimeout(r, 500, 'hung'))])
+      expect(catalog).toMatchObject({ synced: true, problems: [{ source_catalog_id: 'a' }] })
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('keeps joining a slow pull while its pages arrive', async () => {
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const start = Date.now()
+      let first = () => {}
+      let second = () => {}
+      h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+      h.gate = new Promise((resolve) => (first = resolve))
+      const slow = pullSlab(7, 40)
+      await vi.waitFor(() => expect(h.rangeCalls).toEqual([0]))
+      h.gate = new Promise((resolve) => (second = resolve))
+      now.mockReturnValue(start + 9_000)
+      first()
+      await vi.waitFor(() => expect(h.rangeCalls).toEqual([0, 1]))
+      now.mockReturnValue(start + 15_000)
+      const joined = pullSlab(7, 40)
+      second()
+      expect((await Promise.all([slow, joined])).map((r) => r.synced)).toEqual([true, true])
+      expect(h.rangeCalls).toEqual([0, 1])
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('does not share between boards or angles', async () => {
     await Promise.all([pullSlab(7, 40), pullSlab(7, 25), pullSlab(5, 40)])
     expect(h.rangeCalls).toEqual([0, 0, 0])

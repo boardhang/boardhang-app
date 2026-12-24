@@ -42,6 +42,7 @@ import { saveSeed } from './filterSeed'
 import { useFavorites } from './favoritesStore'
 import {
   fetchEventIdsSince,
+  recentBenchmarks,
   filterNewsIds,
   markSeen,
   refreshBenchmarkNews,
@@ -299,12 +300,22 @@ export function CatalogScreen() {
   // Deep link: `?newSince=<iso>` renders only the events promoted after that timestamp on this
   // slab. Independent of the watermark — a shared URL resolves the same set for anyone.
   const newSince = search.newSince
+  // The view Home opens: only what the climber has not sent.
+  const newUnsent = newSince !== '' && search.newUnsent === 1
+  // Home has just listed these benchmarks, so its view starts from the ones it holds and
+  // keeps them if the server cannot be reached. Null when it holds none (a shared link).
+  const heldByHome = useCallback(() => {
+    if (!newUnsent) return null
+    const from = Date.parse(newSince)
+    const held = recentBenchmarks(board.layoutId, angle).filter((e) => Date.parse(e.createdAt) > from)
+    return held.length > 0 ? { kind: 'ready' as const, ids: new Set(held.map((e) => e.sourceCatalogId)) } : null
+  }, [newUnsent, newSince, board.layoutId, angle])
   const [newSinceState, setNewSinceState] = useState<
     { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
     // Seed with 'loading' when the URL already carries ?newSince on mount — otherwise the
     // first render hits the strip's else branch and briefly shows "Showing new benchmarks"
     // before the fetch effect flips state to 'loading'.
-  >(newSince ? { kind: 'loading' } : { kind: 'idle' })
+  >(() => (newSince ? (heldByHome() ?? { kind: 'loading' }) : { kind: 'idle' }))
   // Guard the resync single-shot on the (newSince, slab) triple — otherwise revisiting the
   // same ?newSince value on another board/angle suppresses the resync on the second slab.
   const newSinceResyncRef = useRef<string | null>(null)
@@ -315,16 +326,17 @@ export function CatalogScreen() {
       return
     }
     let cancelled = false
-    setNewSinceState({ kind: 'loading' })
+    const held = heldByHome()
+    setNewSinceState(held ?? { kind: 'loading' })
     void fetchEventIdsSince(board.layoutId, angle, newSince).then((res) => {
       if (cancelled) return
-      if (res.error) setNewSinceState({ kind: 'error' })
+      if (res.error) setNewSinceState(held ?? { kind: 'error' })
       else setNewSinceState({ kind: 'ready', ids: new Set(res.ids) })
     })
     return () => {
       cancelled = true
     }
-  }, [newSince, board.layoutId, angle])
+  }, [newSince, board.layoutId, angle, heldByHome])
 
   // If the events resolved to ids we don't have in the slab yet, force one resync — the events
   // row can precede the slab rows locally, and without this the deep link would show "nothing"
@@ -361,9 +373,8 @@ export function CatalogScreen() {
     void newsVersion
     return new Set(filterNewsIds(board.layoutId, angle, () => true))
   }, [newSinceReadyIds, newsVersion, board.layoutId, angle])
-  // The view Home opens leaves out what the climber has sent. The open problem stays until it
-  // is closed or paged away from, so logging its send does not pull it out from under them.
-  const newUnsent = newSince !== '' && search.newUnsent === 1
+  // In the view Home opens, the open problem stays until it is closed or paged away from, so
+  // logging its send does not pull it out from under the climber.
   const openInNewView = newUnsent ? search.problem : ''
   const hiddenSentIds = useMemo(() => {
     if (!newUnsent) return null

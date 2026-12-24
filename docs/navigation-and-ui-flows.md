@@ -187,7 +187,9 @@ bottom:
   - **"All 4"** beside the heading, only with more than three, opens that view. It also
     advances the slab's watermark, so the catalog banner does not announce the same
     benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
-    as the section does; the banner's view lists them too.
+    as the section does; the banner's view lists them too. The view starts from the
+    benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
+    resets the catalog's filters, the status chips of a session on this board included.
   - **The X** beside the heading clears the section: everything listed is gone for good, and
     only a benchmark added later brings the section back. It advances the watermark too. It
     is not there while a listed event's problem is still being fetched, as it would clear
@@ -195,13 +197,17 @@ bottom:
   - In a session on this board a row can be swiped to the queue, and shows its in-queue
     marker, as in the catalog.
   - The section is fetched again when the app comes back to the front, when the connection
-    returns and when the account changes.
+    returns and when the account changes. A logbook that failed to load is loaded again at
+    the first two as well.
+  - A visit goes on record, and so starts the 30 days, only once the catalog cache holds
+    every listed event's problem (`noteVisitShown`).
   - With nothing to list the section is hidden.
   - The rows come from the device's catalog cache; when it lacks one, or holds one from
     before it became a benchmark, Home pulls the slab's changes (`pullSlab`). One that a
     completed pull does not deliver (retired, or no longer a benchmark) is left out and not
     asked for again until the app reloads. Overlapping pulls of a slab share one download, so
-    opening the catalog meanwhile joins Home's.
+    opening the catalog meanwhile joins Home's, unless it has stored nothing for 10 seconds:
+    then it may have hung, and a new one takes over from the cursor.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this

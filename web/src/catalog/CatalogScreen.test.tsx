@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogProblem } from './catalogSync'
 import { recordRecent } from './recentsStore'
@@ -84,10 +84,21 @@ const SLAB = [
 vi.mock('./useSlab', () => ({ useSlab: vi.fn() }))
 
 // The ?newSince view's ids come from the server.
-const newsMock = vi.hoisted(() => ({ ids: [] as string[] }))
+const newsMock = vi.hoisted(() => ({
+  ids: [] as string[],
+  /** What the server's answer waits for, and whether it is an error. */
+  gate: null as Promise<void> | null,
+  error: false,
+  /** What Home last fetched. */
+  held: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
+}))
 vi.mock('./benchmarkNewsStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./benchmarkNewsStore')>()),
-  fetchEventIdsSince: async () => ({ ids: newsMock.ids, error: false }),
+  fetchEventIdsSince: async () => {
+    await newsMock.gate
+    return newsMock.error ? { ids: [], error: true } : { ids: newsMock.ids, error: false }
+  },
+  recentBenchmarks: () => newsMock.held,
 }))
 
 // Control the logbook store the sent-check derives from. addAttemptTries is also
@@ -573,6 +584,9 @@ describe('CatalogScreen — the ?newSince view', () => {
   const view = `/board/${LAYOUT}/catalog?newSince=2026-12-01T00:00:00.000Z`
   beforeEach(() => {
     newsMock.ids = ['a', 'b', 'c']
+    newsMock.gate = null
+    newsMock.error = false
+    newsMock.held = []
     // 'c' has lost its benchmark status since.
     const problems = SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id !== 'c' }))
     vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
@@ -603,6 +617,30 @@ describe('CatalogScreen — the ?newSince view', () => {
     expect(await screen.findByRole('heading', { name: 'Visible' })).toBeInTheDocument()
     // Still in the list it pages through, beside the unsent one.
     await waitFor(() => expect(screen.getByRole('button', { name: /previous problem/i })).toBeEnabled())
+  })
+
+  it('from Home lists what Home held while the server is asked, and when it cannot be reached', async () => {
+    newsMock.held = [
+      { sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' },
+      { sourceCatalogId: 'd', createdAt: '2026-11-20T10:00:00+00:00' }, // from before the view starts
+    ]
+    const problems = ['a', 'b', 'd'].map((id) => ({ ...problem(id, `Problem ${id}`, 0), is_benchmark: true }))
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [], error: null })
+    newsMock.error = true
+    let answer = () => {}
+    newsMock.gate = new Promise((resolve) => (answer = resolve))
+    renderWithRouter(`${view}&newUnsent=1`)
+    const onlyHeld = () => {
+      expect(screen.getByText('Showing new benchmarks')).toBeInTheDocument()
+      expect(screen.getByText('Problem b')).toBeInTheDocument()
+      expect(screen.queryByText('Problem a')).toBeNull()
+      expect(screen.queryByText('Problem d')).toBeNull()
+    }
+    await screen.findByText('Problem b')
+    onlyHeld()
+    await act(async () => answer())
+    onlyHeld()
   })
 
   it('from Home says so when none are left to send', async () => {
