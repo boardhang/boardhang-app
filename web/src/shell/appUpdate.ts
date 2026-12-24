@@ -5,8 +5,8 @@
 // connection to the board, so it must never happen unasked. A person who ignores the
 // banner gets the new version the next time they refresh, or fully close and reopen the app.
 //
-// The refresh matters when a release crashes: the banner then never renders, and without it
-// a refresh would load the same broken version again.
+// The switch on refresh is a script in index.html, not here: it is the way out of a release
+// that crashes while loading, when nothing in this bundle runs.
 //
 // Browsers look for a new worker on page load, but an installed app can stay open for
 // days, so we also ask when the app comes back to the screen and once an hour.
@@ -20,6 +20,7 @@ import { isThisBuild } from './version'
 
 const HOUR_MS = 60 * 60 * 1000
 const RETURN_CHECK_MS = 10 * 60 * 1000
+/** Keep in sync with the switch-on-refresh script in index.html. */
 const SWITCH_TIMEOUT_MS = 5 * 1000
 
 /** The downloaded version waiting to be applied, 'on-server' when a reload is all it takes
@@ -78,7 +79,7 @@ function isRefresh(): boolean {
   return entry?.type === 'reload'
 }
 
-export async function initAppUpdate(reload: () => void = reloadPage): Promise<void> {
+export async function initAppUpdate(): Promise<void> {
   if (!('serviceWorker' in navigator)) return watchServer()
   let registration: ServiceWorkerRegistration
   try {
@@ -98,7 +99,8 @@ export async function initAppUpdate(reload: () => void = reloadPage): Promise<vo
   }
   const waiting = registration.waiting
   if (waiting && registration.active) {
-    if (isRefresh()) switchTo(waiting, () => setOffered(waiting), reload)
+    // On a refresh, index.html is already switching to it: offer it only if that stalls.
+    if (isRefresh()) setTimeout(() => setOffered(waiting), SWITCH_TIMEOUT_MS)
     else setOffered(waiting)
   }
   watch(registration.installing)

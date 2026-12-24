@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,12 +35,12 @@ let registration: FakeRegistration
 const banner = () => screen.queryByRole('button', { name: /New version ready/ })
 
 // The store is module state, so each test loads a fresh copy.
-async function start(reload = vi.fn()) {
+async function start() {
   vi.resetModules()
   const store = await import('./appUpdate')
   const { UpdateBanner } = await import('./UpdateBanner')
   render(<UpdateBanner />)
-  await act(() => store.initAppUpdate(reload))
+  await act(() => store.initAppUpdate())
   return store
 }
 
@@ -55,7 +57,10 @@ beforeEach(() => {
   h.state = 'disconnected'
   registration = new FakeRegistration()
   Object.defineProperty(navigator, 'serviceWorker', {
-    value: { register: vi.fn(async () => registration) },
+    value: {
+      register: vi.fn(async () => registration),
+      getRegistration: vi.fn(async () => registration),
+    },
     configurable: true,
   })
 })
@@ -72,6 +77,47 @@ afterEach(() => {
   navigationSpy = undefined
   vi.useRealTimers()
   delete (navigator as { serviceWorker?: unknown }).serviceWorker
+})
+
+describe('the switch-on-refresh script in index.html', () => {
+  const html = readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8')
+  const code = /<script id="switch-on-refresh">([\s\S]*?)<\/script>/.exec(html)![1]
+  async function run() {
+    const reload = vi.fn()
+    new Function('location', code)({ reload })
+    await vi.advanceTimersByTimeAsync(0)
+    return reload
+  }
+
+  it('switches to a waiting version, then reloads into it', async () => {
+    openedBy('reload')
+    registration.active = new FakeWorker('activated')
+    const waiting = (registration.waiting = new FakeWorker('installed'))
+    const reload = await run()
+    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' })
+    waiting.become('activating')
+    expect(reload).not.toHaveBeenCalled()
+    waiting.become('activated')
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('never reloads late', async () => {
+    openedBy('reload')
+    registration.active = new FakeWorker('activated')
+    const waiting = (registration.waiting = new FakeWorker('installed'))
+    const reload = await run()
+    vi.advanceTimersByTime(5000)
+    waiting.become('activated')
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the page was opened, not refreshed', async () => {
+    openedBy('navigate')
+    registration.active = new FakeWorker('activated')
+    const waiting = (registration.waiting = new FakeWorker('installed'))
+    await run()
+    expect(waiting.postMessage).not.toHaveBeenCalled()
+  })
 })
 
 describe('app update', () => {
@@ -105,29 +151,15 @@ describe('app update', () => {
     expect(banner()).toBeInTheDocument()
   })
 
-  it('switches to a waiting version on refresh, without the banner', async () => {
+  it('leaves the switch on refresh to index.html, and offers the version if that stalls', async () => {
     openedBy('reload')
     registration.active = new FakeWorker('activated')
     const waiting = (registration.waiting = new FakeWorker('installed'))
-    const reload = vi.fn()
-    await start(reload)
-    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' })
+    await start()
+    expect(waiting.postMessage).not.toHaveBeenCalled()
     expect(banner()).toBeNull()
-    expect(reload).not.toHaveBeenCalled()
-    waiting.become('activated')
-    expect(reload).toHaveBeenCalledOnce()
-  })
-
-  it('falls back to the banner when the switch on refresh stalls, and never reloads late', async () => {
-    openedBy('reload')
-    registration.active = new FakeWorker('activated')
-    const waiting = (registration.waiting = new FakeWorker('installed'))
-    const reload = vi.fn()
-    await start(reload)
     act(() => void vi.advanceTimersByTime(5000))
     expect(banner()).toBeInTheDocument()
-    waiting.become('activated')
-    expect(reload).not.toHaveBeenCalled()
   })
 
   it('lets the person tap Update again when the switch stalls', async () => {

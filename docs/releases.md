@@ -64,5 +64,6 @@ at the same times, and shows the same banner.
 
 It never reloads unasked, because a reload drops the Bluetooth connection to the board. A
 refresh counts as asking: the page then reloads a second time, into the new version. That is
-also the way out of a release that crashes before it can show the banner. The
-code is `web/src/shell/appUpdate.ts` and `UpdateBanner.tsx`.
+also the way out of a release that crashes before it can show the banner, so the switch on
+refresh is a small script in `web/index.html` that does not need the app to load. The rest of
+the code is `web/src/shell/appUpdate.ts` and `UpdateBanner.tsx`.
