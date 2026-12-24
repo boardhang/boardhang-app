@@ -47,6 +47,7 @@ vi.mock('../supabase/client', () => {
 })
 import { addBoard } from '../board/boardStore'
 import { refreshBenchmarkNews } from './benchmarkNewsStore'
+import { clearSlab } from './catalogSync'
 import { renderWithRouter } from '../test/renderWithRouter'
 
 const WM = 'benchmarkSeen_7_40'
@@ -63,7 +64,8 @@ const promote = (id: string) => {
 }
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 400)))
 
-beforeEach(() => {
+beforeEach(async () => {
+  await clearSlab(7, 40)
   localStorage.clear()
   window.dispatchEvent(new StorageEvent('storage'))
   server.tables.catalog_problems = [row('a', 'Alpha'), row('b', 'Beta')]

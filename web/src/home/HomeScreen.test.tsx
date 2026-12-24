@@ -26,7 +26,7 @@ const h = vi.hoisted(() => ({
   noRecent: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
   /** Catalog fields of a cached problem, by id, over the bare entry every id gets. */
   problems: {} as Record<string, Record<string, unknown>>,
-  syncSlab: vi.fn(),
+  pullProblems: vi.fn(),
   refreshRecent: vi.fn(async (_layoutId: number, _angle: number) => {}),
   /** The section lists what was added after this. */
   since: '2026-11-22T00:00:00.000Z',
@@ -91,7 +91,7 @@ vi.mock('../catalog/catalogSync', async (orig) => ({
         .filter((id) => h.cachedIds === null || h.cachedIds.has(id))
         .map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds, ...h.problems[id] }]),
     ),
-  syncSlab: (...a: unknown[]) => h.syncSlab(...a),
+  pullCatalogProblems: (...a: unknown[]) => h.pullProblems(...a),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshRecentBenchmarks: (layoutId: number, angle: number) => h.refreshRecent(layoutId, angle),
@@ -191,7 +191,7 @@ beforeEach(() => {
   h.cachedHolds = undefined
   h.recent = {}
   h.problems = {}
-  h.syncSlab.mockReset().mockResolvedValue({ synced: true })
+  h.pullProblems.mockReset().mockResolvedValue(true)
   h.importView = { card: null, pending: false }
   h.navigate.mockClear()
   h.refreshRecent.mockClear()
@@ -457,33 +457,33 @@ describe('HomeScreen — new benchmarks', () => {
   it('fetches a benchmark this device’s catalog does not hold yet, once', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
-    h.syncSlab.mockImplementation(async () => {
+    h.pullProblems.mockImplementation(async () => {
       h.cachedIds!.add('n2')
-      return { synced: true }
+      return true
     })
     render(<HomeScreen />)
     const section = await newSection()
     await waitFor(() => expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2']))
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
-    expect(h.syncSlab).toHaveBeenCalledWith(MB2024, 40)
+    expect(h.pullProblems).toHaveBeenCalledTimes(1)
+    expect(h.pullProblems).toHaveBeenCalledWith(['n1', 'n2'])
   })
 
   it('still lists it when the benchmarks are fetched again while that fetch runs', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
     let arrive = () => {}
-    h.syncSlab.mockImplementation(
+    h.pullProblems.mockImplementation(
       () =>
         new Promise((resolve) => {
           arrive = () => {
             h.cachedIds!.add('n2')
-            resolve({ synced: true })
+            resolve(true)
           }
         }),
     )
     const { rerender } = render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
     refetch(40)
     rerender(<HomeScreen />)
     await act(async () => {})
@@ -494,36 +494,36 @@ describe('HomeScreen — new benchmarks', () => {
   it('fetches again a problem the catalog holds from before it became a benchmark', async () => {
     newBenchmarks(40, ['n1'])
     h.problems.n1.is_benchmark = false
-    h.syncSlab.mockImplementation(async () => {
+    h.pullProblems.mockImplementation(async () => {
       h.problems.n1.is_benchmark = true
-      return { synced: true }
+      return true
     })
     render(<HomeScreen />)
     const section = await newSection()
     expect(await within(section).findByRole('img', { name: 'Benchmark' })).toBeTruthy()
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
+    expect(h.pullProblems).toHaveBeenCalledTimes(1)
   })
 
   it('offers no clear button while one is still on its way, and clears through the newest listed', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
     let arrive = () => {}
-    h.syncSlab.mockImplementation(
+    h.pullProblems.mockImplementation(
       () =>
         new Promise((resolve) => {
-          arrive = () => resolve({ synced: true })
+          arrive = () => resolve(true)
         }),
     )
     render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalled())
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
     expect(within(section).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
     h.cachedIds.add('n2')
     await act(async () => arrive())
     expect(await within(section).findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
   })
 
-  it('leaves out one that is no longer a benchmark, and asks the catalog about it only once', async () => {
+  it('leaves out one that is no longer a benchmark, and asks about it once for each fetch', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.recent[`${MB2024}:40`][0].createdAt = '2026-12-20T11:11:11+00:00' // an event no other test uses
     h.problems.n1.is_benchmark = false
@@ -533,11 +533,10 @@ describe('HomeScreen — new benchmarks', () => {
     // Asked and answered: the clear button is there.
     await within(section).findByRole('button', { name: 'Clear new benchmarks' })
     first.unmount()
-    refetch(40)
     render(<HomeScreen />)
     expect(listedNames(await newSection())).toEqual(['Problem n2'])
     await act(async () => {})
-    expect(h.syncSlab).toHaveBeenCalledTimes(1)
+    expect(h.pullProblems).toHaveBeenCalledTimes(1)
   })
 
   it('asks again when the app comes back to the front, when the connection returns, and for another account', async () => {
@@ -581,20 +580,20 @@ describe('HomeScreen — new benchmarks', () => {
   it('tries the fetch again after one that could not reach the server', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
-    h.syncSlab.mockResolvedValueOnce({ synced: false })
-    h.syncSlab.mockImplementationOnce(async () => {
+    h.pullProblems.mockResolvedValueOnce(false)
+    h.pullProblems.mockImplementationOnce(async () => {
       h.cachedIds!.add('n2')
-      return { synced: true }
+      return true
     })
     const { rerender } = render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(listedNames(section)).toEqual(['Problem n1'])
     refetch(40)
     rerender(<HomeScreen />)
     await waitFor(() => expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2']))
-    expect(h.syncSlab).toHaveBeenCalledTimes(2)
+    expect(h.pullProblems).toHaveBeenCalledTimes(2)
   })
 
   it('leaves out one the catalog still does not hold after that', async () => {
@@ -602,16 +601,30 @@ describe('HomeScreen — new benchmarks', () => {
     h.cachedIds = new Set(['n1'])
     render(<HomeScreen />)
     const section = await newSection()
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(listedNames(section)).toEqual(['Problem n1'])
   })
 
-  it('does not fetch when the catalog holds them all', async () => {
-    newBenchmarks(40, ['n1'])
+  it('lists what the catalog holds at once, and drops one the server says is no longer a benchmark', async () => {
+    newBenchmarks(40, ['n1', 'n2', 'n3'])
+    let arrive = () => {}
+    h.pullProblems.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          arrive = () => {
+            h.problems.n1.is_benchmark = false
+            h.cachedIds = new Set(['n1', 'n2']) // n3 was retired
+            resolve(true)
+          }
+        }),
+    )
     render(<HomeScreen />)
-    await newSection()
-    expect(h.syncSlab).not.toHaveBeenCalled()
+    const section = await newSection()
+    expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2', 'Problem n3'])
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
+    await act(async () => arrive())
+    await waitFor(() => expect(listedNames(section)).toEqual(['Problem n2']))
   })
 })
 

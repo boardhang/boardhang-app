@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   /** The server's answer to a request for the benchmarks. */
   answer: null as unknown,
   cached: new Map<string, unknown>(),
-  syncSlab: vi.fn(),
+  pullProblems: vi.fn(),
   auth: 'signedOut',
   /** The logbook read: one gate per request. */
   logbook: [] as Array<(v: unknown) => void>,
@@ -21,6 +21,9 @@ vi.mock('../supabase/client', () => {
     const b: Record<string, unknown> = {}
     for (const m of ['select', 'eq', 'is', 'gt', 'gte', 'lt', 'lte', 'or', 'order', 'range']) b[m] = () => b
     b.limit = () => (table === 'ascents' ? b : Promise.resolve(h.answer))
+    // A save the server never answers: the climb stays in the list as logged on this device.
+    b.upsert = () => b
+    b.single = () => new Promise(() => {})
     b.then = (ok: (v: unknown) => void) => void h.logbook.push(ok)
     return b
   }
@@ -42,12 +45,12 @@ vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems
 vi.mock('../catalog/catalogSync', () => ({
   getCatalogProblemsByIds: async (ids: string[]) =>
     new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)])),
-  syncSlab: () => h.syncSlab(),
+  pullCatalogProblems: () => h.pullProblems(),
 }))
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 
 import { __resetBenchmarkNewsForTests } from '../catalog/benchmarkNewsStore'
-import { resetAscents } from '../logbook/ascents'
+import { createAscent, resetAscents } from '../logbook/ascents'
 import { NewBenchmarks } from './NewBenchmarks'
 
 const board = boardByLayoutId(3)!
@@ -67,7 +70,7 @@ beforeEach(() => {
   addBoard(3)
   setAngle(3, 40)
   h.cached.clear()
-  h.syncSlab.mockReset().mockResolvedValue({ synced: true })
+  h.pullProblems.mockReset().mockResolvedValue(true)
 })
 
 const visibility = (v: string) => Object.defineProperty(document, 'visibilityState', { configurable: true, value: v })
@@ -105,14 +108,14 @@ describe('visits to Home', () => {
 
   it('do not count while a benchmark could not be fetched, and do once it has been', async () => {
     h.answer = events('v2')
-    h.syncSlab.mockResolvedValueOnce({ synced: false })
+    h.pullProblems.mockResolvedValueOnce(false)
     render(<NewBenchmarks board={board} />)
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
     await settle()
     expect(visits()).toBeNull()
-    h.syncSlab.mockImplementationOnce(async () => {
+    h.pullProblems.mockImplementationOnce(async () => {
       cache('v2')
-      return { synced: true }
+      return true
     })
     act(() => void window.dispatchEvent(new Event('online')))
     await screen.findByText('v2')
@@ -122,9 +125,9 @@ describe('visits to Home', () => {
   it('do not count when Home is left before the benchmark arrives', async () => {
     h.answer = events('v3')
     let arrive = () => {}
-    h.syncSlab.mockImplementation(() => new Promise((r) => (arrive = () => r({ synced: true }))))
+    h.pullProblems.mockImplementation(() => new Promise((r) => (arrive = () => r(true))))
     const { unmount } = render(<NewBenchmarks board={board} />)
-    await waitFor(() => expect(h.syncSlab).toHaveBeenCalled())
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
     unmount()
     cache('v3')
     await act(async () => arrive())
@@ -194,5 +197,24 @@ describe('the section with a logbook that failed to load', () => {
     expect(screen.getByText('v7')).toBeInTheDocument()
     await answerLogbook(failure)
     expect(screen.getByText('v7')).toBeInTheDocument()
+  })
+})
+
+describe('a climb logged while the logbook first loads', () => {
+  it('does not stand for the whole logbook: sent benchmarks stay out, and no visit counts', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v8')
+    cache('v8')
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    await act(async () => {
+      void createAscent({
+        id: 'new', date: new Date().toISOString(), sourceCatalogId: 'other', problemName: 'Other', problemGrade: '6B',
+        votedGrade: '6B', tries: 1, stars: 0, comment: '', sent: true, boardLayoutId: 3,
+      })
+    })
+    await settle()
+    expect(screen.queryByText('v8')).toBeNull()
+    expect(localStorage.getItem('benchmarkHome_anon_3_40')).toBeNull()
   })
 })

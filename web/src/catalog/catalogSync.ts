@@ -178,16 +178,20 @@ async function fetchPage(
 
 /** Merge one page into IndexedDB (tombstones delete, rest upsert); returns the page's
  *  newest `updated_at` so the caller can advance the high-water mark. */
-async function applyPage(rows: CatalogRow[]): Promise<string> {
+async function applyPage(rows: CatalogRow[], keepNewer = false): Promise<string> {
   const db = await openDB()
   try {
     const tx = db.transaction(STORE, 'readwrite')
     const store = tx.objectStore(STORE)
     let newest = EPOCH
     for (const row of rows) {
+      if (row.updated_at > newest) newest = row.updated_at
+      if (keepNewer) {
+        const held = await requestResult<CatalogRow | undefined>(store.get(row.source_catalog_id))
+        if (held && held.updated_at > row.updated_at) continue
+      }
       if (row.deleted) store.delete(row.source_catalog_id)
       else store.put(row)
-      if (row.updated_at > newest) newest = row.updated_at
     }
     await txDone(tx)
     return newest
@@ -195,6 +199,11 @@ async function applyPage(rows: CatalogRow[]): Promise<string> {
     db.close()
   }
 }
+
+/** Per slab, how many times it was cleared. A sync that was running when its slab was cleared
+ *  must not write the cursor back: the pull that follows would start from there and never
+ *  fetch the rows before it. */
+const clears = new Map<string, number>()
 
 /**
  * Pull catalog deltas for one board+angle slab from Supabase, merge them into IndexedDB,
@@ -206,6 +215,10 @@ async function applyPage(rows: CatalogRow[]): Promise<string> {
 export async function syncSlab(layoutId: number, angle: number): Promise<SyncResult> {
   const key = cursorKey(layoutId, angle)
   const cursor = localStorage.getItem(key) ?? EPOCH
+  const clearsBefore = clears.get(key)
+  const stopIfCleared = () => {
+    if (clears.get(key) !== clearsBefore) throw new Error('The catalog was cleared during the sync')
+  }
   let synced = true
   let error: string | undefined
   try {
@@ -214,7 +227,9 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     // data" (the app still runs) rather than failing — same as the old anon REST path.
     if (supabase) {
       await eachCatalogDeltaPage(supabase, layoutId, angle, cursor, async (page) => {
+        stopIfCleared()
         const newest = await applyPage(page)
+        stopIfCleared()
         // Persist per page, not once at the end: pages arrive oldest-first, so every row
         // older than `newest` is already committed and a pull that dies on a later page
         // leaves a shorter — never a gappy — slab. Safe against equal `updated_at` values
@@ -263,7 +278,9 @@ export async function rebuildSlab(layoutId: number, angle: number): Promise<Sync
 
 /** Delete one slab's cached rows and forget its cursor (leaves other boards alone). */
 export async function clearSlab(layoutId: number, angle: number): Promise<void> {
-  localStorage.removeItem(cursorKey(layoutId, angle))
+  const key = cursorKey(layoutId, angle)
+  clears.set(key, (clears.get(key) ?? 0) + 1)
+  localStorage.removeItem(key)
   const db = await openDB()
   try {
     const tx = db.transaction(STORE, 'readwrite')
@@ -271,7 +288,7 @@ export async function clearSlab(layoutId: number, angle: number): Promise<void> 
     const keys = await requestResult<IDBValidKey[]>(
       store.index('slab').getAllKeys(IDBKeyRange.only([layoutId, angle])),
     )
-    for (const key of keys) store.delete(key)
+    for (const id of keys) store.delete(id)
     await txDone(tx)
   } finally {
     db.close()
@@ -312,6 +329,29 @@ export async function getCatalogProblemsByIds(
     if (problem) result.set(problem.source_catalog_id, problem)
   }
   return result
+}
+
+/** Ids per request in `pullCatalogProblems`, to keep the URL short. */
+const PULL_IDS = 100
+
+/**
+ * Fetch these problems as they are on the server now and put them in the cache, removing the
+ * retired ones: a few rows by id, for a caller that has no use for the rest of the slab. The
+ * slab's cursor stays where it is. Resolves to whether the server answered.
+ */
+export async function pullCatalogProblems(ids: string[]): Promise<boolean> {
+  if (!supabase) return true
+  const unique = [...new Set(ids)]
+  for (let from = 0; from < unique.length; from += PULL_IDS) {
+    const { data, error } = await supabase
+      .from('catalog_problems')
+      .select('*')
+      .in('source_catalog_id', unique.slice(from, from + PULL_IDS))
+    if (error) return false
+    // A sync that overlapped this may have written a newer copy, and its cursor is past it now.
+    await applyPage((data ?? []) as CatalogRow[], true)
+  }
+  return true
 }
 
 /** Read a slab's cached problems from IndexedDB (used offline and after a sync). */

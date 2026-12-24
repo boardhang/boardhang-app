@@ -202,12 +202,12 @@ bottom:
   - A visit goes on record, and so starts the 30 days, in one place: when Home is in front
     of the climber and the section has settled, with something to list or not. Settled means
     that the server has answered this visit, the logbook is known, and the catalog cache
-    holds every listed event's problem. A hidden tab fetches and records nothing.
+    holds every listed event's problem or the server has answered for them. A hidden tab fetches and records nothing.
   - With nothing to list the section is hidden.
-  - The rows come from the device's catalog cache; when it lacks one, or holds one from
-    before it became a benchmark, Home syncs the slab (`syncSlab`). One that a
-    completed sync does not deliver (retired, or no longer a benchmark) is left out and not
-    asked for again until the app reloads.
+  - The rows come from the device's catalog cache. Each time the benchmarks are fetched, Home
+    also fetches those problems by id (`pullCatalogProblems`, not a sync of the slab) and
+    updates the cache with them. That brings one the cache lacks, and leaves out one that
+    was retired or is no longer a benchmark.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
