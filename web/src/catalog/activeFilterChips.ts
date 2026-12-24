@@ -2,7 +2,7 @@
 // Every active facet is emitted here. FilterPillBar suppresses the chip for any facet the
 // user has PINNED (it renders as a pinned control instead); an unpinned-but-active facet
 // falls through to its removable chip. Each descriptor carries the exact FilterState patch to
-// apply on removal, so the component stays dumb: tap → onChange({ ...filters, ...patch }).
+// apply on removal, so the component stays dumb: tap → onChange(patch).
 //
 // Ordering and gating deliberately mirror activeFilterCount/applyFilters so a pill never
 // appears for a filter the list isn't actually applying:

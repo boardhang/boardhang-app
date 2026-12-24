@@ -28,7 +28,8 @@ import { cn } from '@/lib/utils'
 
 interface FilterPillBarProps {
   filters: FilterState
-  onChange: (next: FilterState) => void
+  /** Receives only the changed fields; the caller merges them into the current filters. */
+  onChange: (patch: Partial<FilterState>) => void
   /** A collab session targets this board → status is per-member: the Status control and chip
    *  read and write the sessions store, not `statusFilters` (which applyFilters ignores here). */
   inSession: boolean
@@ -120,7 +121,7 @@ export function FilterPillBar({
                 variant="outline"
                 size="sm"
                 pressed={filters.benchmarkOnly}
-                onPressedChange={(v) => onChange({ ...filters, benchmarkOnly: v })}
+                onPressedChange={(v) => onChange({ benchmarkOnly: v })}
                 className="h-6 shrink-0 px-2 text-xs"
               >
                 {BENCHMARK_LABEL}
@@ -133,7 +134,7 @@ export function FilterPillBar({
                 variant="outline"
                 size="sm"
                 pressed={filters.favoritesOnly}
-                onPressedChange={(v) => onChange({ ...filters, favoritesOnly: v })}
+                onPressedChange={(v) => onChange({ favoritesOnly: v })}
                 className="h-6 shrink-0 px-2 text-xs"
               >
                 {FAVORITES_LABEL}
@@ -214,7 +215,7 @@ export function FilterPillBar({
         <button
           key={chip.id}
           type="button"
-          onClick={() => (chip.onRemove ? chip.onRemove() : onChange({ ...filters, ...chip.patch }))}
+          onClick={() => (chip.onRemove ? chip.onRemove() : onChange(chip.patch))}
           // A paused chip is dimmed, but dimming is not a message a screen reader (or a
           // colour-blind user) receives — so the state goes in the accessible name too.
           aria-label={
@@ -244,7 +245,7 @@ export function FilterPillBar({
           onOpenChange={setListSheetOpen}
           boardLists={boardLists}
           selected={filters.listFilter}
-          onChange={(listFilter) => onChange({ ...filters, listFilter })}
+          onChange={(listFilter) => onChange({ listFilter })}
         />
       )}
 
@@ -253,7 +254,7 @@ export function FilterPillBar({
         onOpenChange={setSetterSheetOpen}
         getOptions={getSetterOptions}
         selected={filters.setterFilter}
-        onChange={(setterFilter) => onChange({ ...filters, setterFilter })}
+        onChange={(setterFilter) => onChange({ setterFilter })}
       />
     </div>
   )
