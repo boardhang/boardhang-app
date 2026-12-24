@@ -1,8 +1,9 @@
-// Grade range picker: one sideways-scrolling row with a button per grade. Tap one grade for
+// Grade range picker: one button per grade, in a sideways-scrolling row (wrapped onto several
+// lines when there is a mouse). Tap one grade for
 // just that grade, tap a second to fill in everything between (see `tapGrade`). Shared by the
 // catalog's filter sheet, its pinned Grade control and the Logbook's benchmark card.
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toggle } from '@/components/ui/toggle'
 import { cn } from '@/lib/utils'
 import { FONT_GRADES } from './grades'
@@ -18,6 +19,9 @@ interface GradeRangeButtonsProps {
   className?: string
 }
 
+/** How long a tap is shown without `value` following it. */
+const PENDING_MS = 1000
+
 const rangeKey = (range: GradeRange | null) => range?.join('-') ?? ''
 
 export function GradeRangeButtons({ span, value, onChange, className }: GradeRangeButtonsProps) {
@@ -30,6 +34,12 @@ export function GradeRangeButtons({ span, value, onChange, className }: GradeRan
     setSeenValue(rangeKey(value))
     setPending(null)
   }
+  // If `value` never follows (say "Clear filters" right after a tap), stop showing the tap.
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING_MS)
+    return () => clearTimeout(timer)
+  }, [pending])
   const shown = pending ? pending.range : value
 
   // Open on the selected grades, which may sit off the right edge. Only on mount and when the
@@ -63,7 +73,8 @@ export function GradeRangeButtons({ span, value, onChange, className }: GradeRan
         aria-label="Grade range"
         // py/-my: room for the focus ring, which the scroll box would otherwise clip.
         // No scrollbar: it sits on top of the buttons. The edge fade shows there are more grades.
-        className={cn('no-scrollbar scroll-fade-x scroll-fade-6 relative -my-1 flex gap-1.5 overflow-x-auto overscroll-x-contain py-1', className)}
+        // A wheel mouse can't scroll sideways, so with a mouse the row wraps to show every grade.
+        className={cn('no-scrollbar scroll-fade-x scroll-fade-6 relative -my-1 flex gap-1.5 overflow-x-auto overscroll-x-contain py-1 pointer-fine:flex-wrap pointer-fine:mask-none', className)}
       >
         {grades.map((grade) => {
           const isEnd = shown !== null && (grade === shown[0] || grade === shown[1])

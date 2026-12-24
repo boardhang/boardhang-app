@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { GradeRangeButtons } from './GradeRangeButtons'
 import { tapGrade, type GradeRange } from './gradeRange'
@@ -60,5 +60,18 @@ describe('GradeRangeButtons', () => {
     rerender(<GradeRangeButtons span={SPAN} value={[ord('6C'), ord('7A')]} onChange={onChange} />)
     rerender(<GradeRangeButtons span={SPAN} value={null} onChange={onChange} />)
     expect(pressed()).toEqual([])
+  })
+
+  it('lets go of a tap the parent never takes', () => {
+    vi.useFakeTimers()
+    try {
+      render(<GradeRangeButtons span={SPAN} value={null} onChange={() => {}} />)
+      tap('7A')
+      expect(pressed()).toEqual(['7A'])
+      act(() => void vi.advanceTimersByTime(1000))
+      expect(pressed()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
