@@ -63,7 +63,7 @@ import { useSessionQueue } from '../sessions/queueStore'
 import { useMemberAscents, withSelfSends } from '../sessions/memberAscentsStore'
 import { useBoardSelfSends } from './useBoardSelfSends'
 import { useMemberSenders } from './useMemberSenders'
-import type { CatalogProblem } from './catalogSync'
+import { pullCatalogProblems, type CatalogProblem } from './catalogSync'
 
 const routeApi = getRouteApi('/board/$layoutId/catalog')
 
@@ -104,16 +104,16 @@ export function CatalogScreen() {
   }, [board, angle, navigate])
 
   const { problems, loading, degraded, resync: resyncSlab, refresh } = useSlab(board.layoutId, angle)
-  // Full pulls under way: by hand and for the ?newSince view, and one can overtake the other.
-  const [resyncs, setResyncs] = useState(0)
-  const resync = useCallback(async () => {
-    setResyncs((n) => n + 1)
+  // Pulls under way: by hand and for the ?newSince view, and one can overtake the other.
+  const [pulls, setPulls] = useState(0)
+  const trackPull = useCallback(async (pull: () => Promise<boolean | null>) => {
+    setPulls((n) => n + 1)
     try {
-      return await resyncSlab()
+      return await pull()
     } finally {
-      setResyncs((n) => n - 1)
+      setPulls((n) => n - 1)
     }
-  }, [resyncSlab])
+  }, [])
   const { favoriteIds } = useFavorites()
 
   // Logged sends → the green "sent" check on rows/detail (iOS parity). The ascents
@@ -364,13 +364,13 @@ export function CatalogScreen() {
     // first render hits the strip's else branch and briefly shows "Showing new benchmarks"
     // before the fetch effect flips state to 'loading'.
   >(() => (newSince ? (heldByHome() ?? { kind: 'loading' }) : { kind: 'idle' }))
-  // Guard the resync single-shot on the (newSince, slab) triple — otherwise revisiting the
-  // same ?newSince value on another board/angle suppresses the resync on the second slab.
-  const newSinceResyncRef = useRef<string | null>(null)
+  // Guard the repair single-shot on the (newSince, slab) triple — otherwise revisiting the
+  // same ?newSince value on another board/angle suppresses the repair on the second slab.
+  const newSinceRepairRef = useRef<string | null>(null)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
-      newSinceResyncRef.current = null
+      newSinceRepairRef.current = null
       return
     }
     let cancelled = false
@@ -386,22 +386,26 @@ export function CatalogScreen() {
     }
   }, [newSince, board.layoutId, angle, heldByHome])
 
-  // If the events resolved to ids we don't have in the slab yet, force one resync — the events
-  // row can precede the slab rows locally, and without this the deep link would show "nothing"
-  // when it means "syncing". Guard-key includes the slab so a repeated ?newSince value on a
-  // different board/angle still gets its own single-shot resync.
-  const resyncGuardKey = `${newSince}:${board.layoutId}:${angle}`
+  // When the slab lacks some of the events' problems, bring them, once per view and slab: the
+  // events row can precede the slab rows locally, a first download can have been cut short, and
+  // a cache can have lost rows that no delta sync returns to. Without this the deep link would
+  // show "nothing" when it means "syncing". After a failed sync, go on from where it stopped;
+  // after a good one, pull the whole slab again, but only for problems the server still has.
+  const repairKey = `${newSince}:${board.layoutId}:${angle}:${degraded}`
   useEffect(() => {
-    if (newSinceState.kind !== 'ready') return
-    if (loading) return
-    const ids = newSinceState.ids
-    if (ids.size === 0) return
-    const anyInSlab = problems.some((p) => ids.has(p.source_catalog_id))
-    if (anyInSlab) return
-    if (newSinceResyncRef.current === resyncGuardKey) return
-    newSinceResyncRef.current = resyncGuardKey
-    void resync()
-  }, [newSinceState, problems, loading, resyncGuardKey, resync])
+    if (newSinceState.kind !== 'ready' || loading) return
+    const inSlab = new Set(problems.map((p) => p.source_catalog_id))
+    const lacking = [...newSinceState.ids].filter((id) => !inSlab.has(id))
+    if (lacking.length === 0 || newSinceRepairRef.current === repairKey) return
+    newSinceRepairRef.current = repairKey
+    void trackPull(async () => {
+      if (degraded) return refresh()
+      const live = await pullCatalogProblems(lacking)
+      return live && live.size > 0 ? resyncSlab() : null
+    }).catch(() => {
+      /* best-effort: the strip says what is missing */
+    })
+  }, [newSinceState, problems, loading, degraded, repairKey, trackPull, refresh, resyncSlab])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
   // filters are left ALONE for the transform (the "view" tap resets them to defaults via the
@@ -456,13 +460,13 @@ export function CatalogScreen() {
   // Why the ?newSince view is empty, when it is: "none left" may only be said when that is so.
   const newViewEmpty = useMemo((): NewViewEmpty | null => {
     if (!newSinceReadyIds || displayed.length > 0) return null
-    if (loading || resyncs > 0 || awaitingSends) return 'loading'
+    if (loading || pulls > 0 || awaitingSends) return 'loading'
     const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
     if (degraded && [...newSinceReadyIds].some((id) => !benchmarks.has(id))) return 'unreachable'
     const inView = problems.filter(inNewView)
     if (inView.length === 0) return 'none'
     return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
-  }, [newSinceReadyIds, displayed.length, loading, resyncs, awaitingSends, degraded, problems, inNewView, context])
+  }, [newSinceReadyIds, displayed.length, loading, pulls, awaitingSends, degraded, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,
@@ -527,7 +531,8 @@ export function CatalogScreen() {
   // A deep link can request a problem before its slab has synced (cold cache / first
   // open). Keep the drawer open showing a spinner rather than nothing until the slab
   // resolves; if it loads and the id still isn't there, the drawer closes.
-  const problemPending = Boolean(openId) && !current && loading
+  const problemPending =
+    Boolean(openId) && !current && (loading || (pulls > 0 && Boolean(newSinceReadyIds?.has(openId))))
   const drawerOpen = current !== undefined || problemPending
 
   // Pull-to-refresh: a downward drag at the top of the list forces a full slab re-pull
@@ -538,7 +543,7 @@ export function CatalogScreen() {
   const pull = usePullToRefresh(
     pullAnchorRef,
     async () => {
-      const synced = await resync()
+      const synced = await trackPull(resyncSlab)
       if (synced === null) return // a later full pull reports for itself
       // Top-center: the gesture originates at the top of the list, so the confirmation
       // reads there rather than at the app-default bottom (per-toast position override).

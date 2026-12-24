@@ -82,6 +82,13 @@ const SLAB = [
   problem('c', 'HiddenC', 0, [H(4, 5)]),
 ]
 
+/** The listed problems the server still has, for the view's check of the ones this device lacks. */
+const live = vi.hoisted(() => ({ pull: vi.fn() }))
+vi.mock('./catalogSync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./catalogSync')>()),
+  pullCatalogProblems: (ids: string[]) => live.pull(ids),
+}))
+
 // The gesture itself is tested with its hook; here a test pulls by calling what it would.
 const pull = vi.hoisted(() => ({ refresh: async () => {} }))
 vi.mock('./usePullToRefresh', () => ({
@@ -227,6 +234,7 @@ beforeEach(() => {
   // slab this suite uses so an open in one test doesn't leak the bar into the next.
   dismissLastOpened(LAYOUT, ANGLE)
   vi.clearAllMocks()
+  live.pull.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, {}])))
   vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
   // clearAllMocks keeps mockReturnValue overrides, so reset the auth + ascents stubs
   // to their defaults each test (else a signed-in / ascent-heavy test leaks forward).
@@ -692,6 +700,36 @@ describe('CatalogScreen — the ?newSince view', () => {
     resync.mockReturnValue(new Promise(() => {}))
     renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+  })
+
+  it('downloads the catalog again when it lacks even one that the server still has', async () => {
+    newsMock.ids = ['a', 'x']
+    const resync = vi.fn().mockReturnValue(new Promise(() => {}))
+    const problems = [{ ...SLAB[0], is_benchmark: true }]
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    const { unmount } = renderWithRouter(`${view}&problem=x`)
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+    expect(live.pull).toHaveBeenCalledWith(['x'])
+    // The one that was opened is on its way.
+    expect(await screen.findByText('Loading problem…')).toBeInTheDocument()
+    unmount()
+    // Retired: there is nothing to fetch.
+    resync.mockClear()
+    live.pull.mockResolvedValue(new Map())
+    renderWithRouter(view)
+    await screen.findByText('Visible')
+    await act(() => new Promise<void>((r) => setTimeout(r, 50)))
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('goes on with a download that was cut short, not from the start', async () => {
+    const resync = vi.fn().mockResolvedValue(false)
+    const refresh = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh })
+    renderWithRouter(view)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    expect(resync).not.toHaveBeenCalled()
   })
 
   it('from Home waits for the logbook, so a sent one never shows and then goes', async () => {

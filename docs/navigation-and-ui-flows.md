@@ -443,8 +443,10 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   clear button advance the watermark like the banner's "View".
   `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
-  re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the
-  events resolve to ids the slab doesn't yet have (events row can precede slab rows locally).
+  re-opens a stale `?newSince` on cold launch. When the
+  slab lacks some of the events' problems, the catalog brings them, once per view: after a
+  failed sync it goes on from the cursor, and after a good one it re-pulls the slab, if the
+  server still has them (`pullCatalogProblems`).
   When the view is empty its strip says why: still loading, the catalog could not be reached,
   hold sets not on the wall, other filters, or none left (`NewViewEmpty`).
 - **Deferred**: scroll restoration (accepts jump-to-top on Back for now); the `holds` param is
