@@ -17,29 +17,35 @@ export interface SlabState {
   /** Force a full re-pull of this slab (pull-to-refresh). Resolves to whether the
    *  network pull succeeded, so the caller can toast success vs. offline. */
   resync: () => Promise<boolean>
+  /** Pull only what changed since the last sync. Resolves like `resync`. */
+  refresh: () => Promise<boolean>
 }
 
-const INITIAL: Omit<SlabState, 'resync'> = { problems: [], loading: true, degraded: false }
+type SlabData = Omit<SlabState, 'resync' | 'refresh'>
+
+const INITIAL: SlabData = { problems: [], loading: true, degraded: false }
 
 /**
  * Load and keep the given board+angle slab. Lazy per slab: changing `layoutId`
  * or `angle` reloads. Browsing works offline after a slab's first sync.
  */
 export function useSlab(layoutId: number, angle: number): SlabState {
-  const [state, setState] = useState<Omit<SlabState, 'resync'>>(INITIAL)
-  // Guard resync results against a slab switch mid-refresh (same cancel discipline
+  const [state, setState] = useState<SlabData>(INITIAL)
+  // Guard resync and refresh results against a slab switch mid-refresh (same cancel discipline
   // as the load effect): a resync resolving after the user changed board/angle must
   // not overwrite the new slab's rows.
   const slabRef = useRef({ layoutId, angle })
   slabRef.current = { layoutId, angle }
 
-  const resync = useCallback(async (): Promise<boolean> => {
-    const { problems, synced } = await resyncSlab(layoutId, angle)
+  const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean> => {
+    const { problems, synced } = await sync(layoutId, angle)
     if (slabRef.current.layoutId === layoutId && slabRef.current.angle === angle) {
       setState({ problems, loading: false, degraded: !synced })
     }
     return synced
   }, [layoutId, angle])
+  const resync = useCallback(() => pull(resyncSlab), [pull])
+  const refresh = useCallback(() => pull(syncSlab), [pull])
 
   useEffect(() => {
     let cancelled = false
@@ -75,5 +81,5 @@ export function useSlab(layoutId: number, angle: number): SlabState {
     }
   }, [layoutId, angle])
 
-  return { ...state, resync }
+  return { ...state, resync, refresh }
 }

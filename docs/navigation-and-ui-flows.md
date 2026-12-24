@@ -431,7 +431,8 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
-  uninstalled hold sets or is no longer a benchmark; not after a failed catalog sync) all advance the watermark, which drops the banner + tile mark in the same
+  uninstalled hold sets or is no longer a benchmark; not after a failed catalog sync, and an open
+  catalog whose copy disagrees with the news syncs first) all advance the watermark, which drops the banner + tile mark in the same
   frame. Home's section does not go by the watermark. The device keeps the last visit to
   Home of each day per slab, and the date of a clear, in
   `benchmarkHome_${userId or 'anon'}_${layoutId}_${angle}`: per account, so another account

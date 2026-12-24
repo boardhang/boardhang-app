@@ -102,7 +102,7 @@ export function CatalogScreen() {
     setAngle(board.layoutId, angle)
   }, [board, angle, navigate])
 
-  const { problems, loading, degraded, resync } = useSlab(board.layoutId, angle)
+  const { problems, loading, degraded, resync, refresh } = useSlab(board.layoutId, angle)
   const { favoriteIds } = useFavorites()
 
   // Logged sends → the green "sent" check on rows/detail (iOS parity). The ascents
@@ -292,20 +292,47 @@ export function CatalogScreen() {
     })
   }, [newsVersion, problems, loading, board.layoutId, angle, context])
 
+  // The news can be newer than the problems on screen: the boards drawer fetches it again over
+  // an open catalog. When an unseen event's problem is missing here or not a benchmark, pull
+  // the slab's changes once per arrival of news, so only a copy synced after the news decides.
+  const hasStaleUnseen = useMemo(() => {
+    void newsVersion
+    if (loading) return false
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    return filterNewsIds(board.layoutId, angle, (id) => !benchmarks.has(id)).length > 0
+  }, [newsVersion, problems, loading, board.layoutId, angle])
+  const newsKey = `${board.layoutId}:${angle}:${newsVersion}`
+  const [syncedNewsKey, setSyncedNewsKey] = useState<string | null>(null)
+  const awaitingSync = hasStaleUnseen && syncedNewsKey !== newsKey
+  useEffect(() => {
+    if (!awaitingSync) return
+    let cancelled = false
+    refresh()
+      .then((synced) => {
+        if (synced && !cancelled) setSyncedNewsKey(newsKey)
+      })
+      .catch(() => {
+        /* best-effort: the news stays unseen until the next fetch of it */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [awaitingSync, newsKey, refresh])
+
   // R3 no-dead-end: when the slab has unseen events but ALL are hold-set-filtered, silently
   // advance the watermark so the banner never dead-ends AND the Boards-page dot clears. Only
   // runs when the slab is loaded (so a mid-load partial doesn't spuriously advance) and there
-  // was at least one raw unseen event to begin with. Not after a failed sync: the cached copy
-  // may be from before the promotion, and the news would be lost.
+  // was at least one raw unseen event to begin with. Not after a failed sync, nor before the
+  // one above: the copy may be from before the promotion, and the news would be lost.
   const rawUnseenCount = useMemo(() => {
     void newsVersion
     return filterNewsIds(board.layoutId, angle, () => true).length
   }, [newsVersion, board.layoutId, angle])
   useEffect(() => {
-    if (!loading && !degraded && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
+    if (!loading && !degraded && !awaitingSync && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
       markSeen(board.layoutId, angle)
     }
-  }, [loading, degraded, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
+  }, [loading, degraded, awaitingSync, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
 
   // Deep link: `?newSince=<iso>` renders only the events promoted after that timestamp on this
   // slab. Independent of the watermark — a shared URL resolves the same set for anyone.

@@ -213,7 +213,7 @@ beforeEach(() => {
   // slab this suite uses so an open in one test doesn't leak the bar into the next.
   dismissLastOpened(LAYOUT, ANGLE)
   vi.clearAllMocks()
-  vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+  vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
   // clearAllMocks keeps mockReturnValue overrides, so reset the auth + ascents stubs
   // to their defaults each test (else a signed-in / ascent-heavy test leaks forward).
   vi.mocked(useAuth).mockReturnValue(authValue('signedOut'))
@@ -350,7 +350,7 @@ describe('CatalogScreen — last-opened bar', () => {
 
 describe('CatalogScreen — deep-linked problem loading', () => {
   it('shows a loading state for a deep-linked problem while its slab is still syncing', async () => {
-    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
     addBoard(LAYOUT)
     renderWithRouter(`/board/${LAYOUT}/catalog?problem=782b2b3b`)
     // The slab hasn't resolved, so the drawer opens on a spinner rather than nothing.
@@ -559,7 +559,7 @@ describe('CatalogScreen — setter filter over routing', () => {
     { ...problem('c', 'HiddenC', 0, [H(4, 5)]), setter: 'Alice' },
   ]
   const useSetterSlab = () =>
-    vi.mocked(useSlab).mockReturnValue({ problems: slab, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems: slab, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
 
   it('narrows the list to the selected setter from a ?setter= deep link', async () => {
     addBoard(LAYOUT)
@@ -595,7 +595,7 @@ describe('CatalogScreen — the ?newSince view', () => {
     newsMock.held = []
     // 'c' has lost its benchmark status since.
     const problems = SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id !== 'c' }))
-    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
     vi.mocked(useAuth).mockReturnValue(authValue('signedInWithProfile'))
     vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [ascent()], error: null })
   })
@@ -631,7 +631,7 @@ describe('CatalogScreen — the ?newSince view', () => {
       { sourceCatalogId: 'd', createdAt: '2026-11-20T10:00:00+00:00' }, // from before the view starts
     ]
     const problems = ['a', 'b', 'd'].map((id) => ({ ...problem(id, `Problem ${id}`, 0), is_benchmark: true }))
-    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
     vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [], error: null })
     newsMock.error = true
     let answer = () => {}
@@ -658,7 +658,7 @@ describe('CatalogScreen — the ?newSince view', () => {
   it('from Home says it is loading, not that none are left, until the catalog has been read', async () => {
     newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
     newsMock.ids = ['b']
-    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
     renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
     expect(screen.queryByText('No new benchmarks left to send')).toBeNull()
@@ -671,7 +671,7 @@ describe('CatalogScreen — the new-benchmarks banner', () => {
       problems: SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id === 'a' })),
       loading: false,
       degraded,
-      resync: vi.fn().mockResolvedValue(true),
+      resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true),
     })
   beforeEach(() => {
     addBoard(LAYOUT)
@@ -708,7 +708,7 @@ describe('CatalogScreen — quick filter taps', () => {
       problems: [SLAB[0], { ...SLAB[1], grade: '7A' }],
       loading: false,
       degraded: false,
-      resync: vi.fn().mockResolvedValue(true),
+      resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true),
     })
     const { router } = renderWithRouter(`/board/${LAYOUT}/catalog`)
     await screen.findByText('Visible')
