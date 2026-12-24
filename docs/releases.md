@@ -28,7 +28,8 @@ one unfinished feature holds back the rest. Larger work goes in switched off.
 3. Open a pull request from `main` into `production`, titled `release: x.y.z`, listing what
    is new. The `Release` check fails if the number was used before,
    and `production` does not accept the merge until it passes.
-4. List the new migrations: `git diff --name-only origin/production origin/main -- supabase/migrations`.
+4. List the new migrations:
+   `git fetch origin && git diff --name-only origin/production origin/main -- supabase/migrations`.
    Apply them to the production project by hand, before merging. The version users have
    keeps running against the changed database, so a migration must not break it: add first,
    and remove what is old in a later release.
@@ -74,7 +75,8 @@ opens, when it returns to the screen after ten minutes or more, and once an hour
 
 Bluefy on the iPhone cannot store the app, so it loads the newest version whenever the page
 loads. For a page that stays open, the app compares itself with `/version.json` on the server
-at the same times, and shows the same banner.
+at the same times, and shows the same banner. Update reloads only if the server answers, because
+without a signal the reload would lose the running app.
 
 It never reloads unasked, because a reload drops the Bluetooth connection to the board. A
 refresh counts as asking: the page then reloads a second time, into the new version. That is

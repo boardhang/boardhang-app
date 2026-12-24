@@ -269,7 +269,32 @@ describe('app update', () => {
       expect(banner()).toBeInTheDocument()
       const reload = vi.fn()
       store.applyUpdate(vi.fn(), reload)
+      await vi.advanceTimersByTimeAsync(0)
       expect(reload).toHaveBeenCalledOnce()
+    })
+
+    it('keeps the running app when the server cannot be reached on Update', async () => {
+      serve('99.0.0')
+      const store = await start()
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(banner()).toBeInTheDocument()
+      const reload = vi.fn()
+      const onStalled = vi.fn()
+
+      fetchVersion.mockRejectedValue(new TypeError('offline'))
+      store.applyUpdate(onStalled, reload)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onStalled).toHaveBeenCalledOnce()
+
+      // A signal too weak to answer: give up after five seconds.
+      fetchVersion.mockImplementation(
+        (_url: string, { signal }: RequestInit) =>
+          new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))),
+      )
+      store.applyUpdate(onStalled, reload)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(onStalled).toHaveBeenCalledTimes(2)
+      expect(reload).not.toHaveBeenCalled()
     })
 
     it('says nothing when the server cannot be reached', async () => {

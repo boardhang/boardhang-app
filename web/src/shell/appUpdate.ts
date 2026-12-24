@@ -13,7 +13,7 @@
 //
 // Some browsers have no service worker for us (Bluefy, where iPhone users connect to their
 // board). They load the newest version on every page load, so there we only compare this
-// build with the server's version.json, and Update is a plain reload.
+// build with the server's version.json, and Update is a plain reload once the server answers.
 
 import { useSyncExternalStore } from 'react'
 import { isThisBuild } from './version'
@@ -47,8 +47,24 @@ const reloadPage = () => window.location.reload()
 
 /** Switch to the offered version, then reload into it. `onStalled`: it did not take over in time. */
 export function applyUpdate(onStalled: () => void, reload: () => void = reloadPage): void {
-  if (offered === 'on-server') reload()
+  if (offered === 'on-server') void reloadIfReachable(onStalled, reload)
   else if (offered) switchTo(offered, onStalled, reload)
+}
+
+/** These browsers keep no copy of the app, so a reload without a signal would replace the
+ *  running app with an error page and drop the board. */
+async function reloadIfReachable(onStalled: () => void, reload: () => void): Promise<void> {
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), SWITCH_TIMEOUT_MS)
+  try {
+    const response = await fetch('/version.json', { cache: 'no-store', signal: abort.signal })
+    if (!response.ok) return onStalled()
+  } catch {
+    return onStalled()
+  } finally {
+    clearTimeout(timer)
+  }
+  reload()
 }
 
 function switchTo(worker: ServiceWorker, onStalled: () => void, reload: () => void): void {
