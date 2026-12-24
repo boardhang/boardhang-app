@@ -655,6 +655,25 @@ describe('CatalogScreen — the ?newSince view', () => {
     expect(await screen.findByText('No new benchmarks left to send')).toBeInTheDocument()
   })
 
+  it('from Home never says none are left when one is only out of sight', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    // Hidden by a filter.
+    const first = renderWithRouter(`${view}&newUnsent=1&stars=1`)
+    expect(await screen.findByText('No new benchmarks match your filters')).toBeInTheDocument()
+    first.unmount()
+    // Not on this device, and the catalog could not be synced.
+    const resync = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
+    const second = renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    second.unmount()
+    // Not on this device yet, and being fetched.
+    resync.mockReturnValue(new Promise(() => {}))
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+  })
+
   it('from Home says it is loading, not that none are left, until the catalog has been read', async () => {
     newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
     newsMock.ids = ['b']

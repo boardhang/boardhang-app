@@ -91,6 +91,9 @@ export interface SyncResult {
   /** True when the delta pull completed (including a valid empty/unconfigured result);
    *  false when it failed (offline, 5xx, CORS, timeout) and the slab is served stale. */
   synced: boolean
+  /** True when it stopped because a full pull of the slab started meanwhile, which has the
+   *  say from there: this result is no news about the connection. */
+  superseded?: boolean
   /** Why the pull failed, when `synced` is false. Surfaced by the Settings rebuild so a
    *  repeatable failure (quota, CORS, 5xx) is diagnosable instead of a silent short slab. */
   error?: string
@@ -200,10 +203,15 @@ async function applyPage(rows: CatalogRow[], keepNewer = false): Promise<string>
   }
 }
 
-/** Per slab, how many times it was cleared. A sync that was running when its slab was cleared
- *  must not write the cursor back: the pull that follows would start from there and never
- *  fetch the rows before it. */
-const clears = new Map<string, number>()
+/** Per slab, how many times it was started over from its first row. A sync that was already
+ *  running must not write its cursor any more: the full pull that follows, or the one after
+ *  that if it fails partway, would go on from there and never fetch the rows before it. */
+const restarts = new Map<string, number>()
+
+function forgetCursor(key: string): void {
+  restarts.set(key, (restarts.get(key) ?? 0) + 1)
+  localStorage.removeItem(key)
+}
 
 /**
  * Pull catalog deltas for one board+angle slab from Supabase, merge them into IndexedDB,
@@ -215,11 +223,13 @@ const clears = new Map<string, number>()
 export async function syncSlab(layoutId: number, angle: number): Promise<SyncResult> {
   const key = cursorKey(layoutId, angle)
   const cursor = localStorage.getItem(key) ?? EPOCH
-  const clearsBefore = clears.get(key)
-  const stopIfCleared = () => {
-    if (clears.get(key) !== clearsBefore) throw new Error('The catalog was cleared during the sync')
+  const restartsBefore = restarts.get(key)
+  const isSuperseded = () => restarts.get(key) !== restartsBefore
+  const stopIfSuperseded = () => {
+    if (isSuperseded()) throw new Error('The catalog was started over during the sync')
   }
   let synced = true
+  let superseded = false
   let error: string | undefined
   try {
     // High-water-mark delta pull: rows changed since our cursor, oldest-first so the
@@ -227,9 +237,9 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     // data" (the app still runs) rather than failing — same as the old anon REST path.
     if (supabase) {
       await eachCatalogDeltaPage(supabase, layoutId, angle, cursor, async (page) => {
-        stopIfCleared()
+        stopIfSuperseded()
         const newest = await applyPage(page)
-        stopIfCleared()
+        stopIfSuperseded()
         // Persist per page, not once at the end: pages arrive oldest-first, so every row
         // older than `newest` is already committed and a pull that dies on a later page
         // leaves a shorter — never a gappy — slab. Safe against equal `updated_at` values
@@ -241,9 +251,10 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     // Offline / transient — fall through to the cached slab; whatever pages landed stay
     // cached and the cursor sits at the last committed page, so the next call resumes.
     synced = false
+    superseded = isSuperseded()
     error = errorMessage(err)
   }
-  return { problems: await readSlab(layoutId, angle), synced, error }
+  return { problems: await readSlab(layoutId, angle), synced, superseded, error }
 }
 
 /**
@@ -254,7 +265,7 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
  * are still pruned by the usual `deleted`-tombstone delta. Backs the catalog pull-to-refresh.
  */
 export async function resyncSlab(layoutId: number, angle: number): Promise<SyncResult> {
-  localStorage.removeItem(cursorKey(layoutId, angle))
+  forgetCursor(cursorKey(layoutId, angle))
   return syncSlab(layoutId, angle)
 }
 
@@ -278,9 +289,7 @@ export async function rebuildSlab(layoutId: number, angle: number): Promise<Sync
 
 /** Delete one slab's cached rows and forget its cursor (leaves other boards alone). */
 export async function clearSlab(layoutId: number, angle: number): Promise<void> {
-  const key = cursorKey(layoutId, angle)
-  clears.set(key, (clears.get(key) ?? 0) + 1)
-  localStorage.removeItem(key)
+  forgetCursor(cursorKey(layoutId, angle))
   const db = await openDB()
   try {
     const tx = db.transaction(STORE, 'readwrite')

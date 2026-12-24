@@ -165,4 +165,15 @@ describe('useSlab', () => {
     await Promise.resolve()
     expect(result.current.problems).toEqual([problem('new')])
   })
+
+  it('does not read a sync overtaken by a full pull as offline', async () => {
+    readSlabMock.mockResolvedValue([])
+    syncSlabMock.mockResolvedValue({ problems: [problem('a')], synced: true })
+    const { result } = renderHook(() => useSlab(7, 40))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    syncSlabMock.mockResolvedValue({ problems: [], synced: false, superseded: true })
+    await act(async () => void (await result.current.refresh()))
+    expect(result.current.degraded).toBe(false)
+    expect(result.current.problems).toHaveLength(1)
+  })
 })

@@ -9,6 +9,7 @@ import {
   pullCatalogProblems,
   readSlab,
   rebuildSlab,
+  resyncSlab,
   syncSlab,
 } from './catalogSync'
 
@@ -277,6 +278,31 @@ describe('syncSlab cache maintenance', () => {
     await rebuild
     spy.mockRestore()
     expect(rebuild).not.toBeNull()
+    expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('resyncSlab over a running sync', () => {
+  it('keeps its place when it fails partway, so the next sync goes on from there', async () => {
+    const row = (id: string, i: number) => catalogRow(id, `2026-01-0${i}T00:00:00+00:00`)
+    await clearSlab(7, 40)
+    // A cache that lacks the older rows, with its cursor past them.
+    h.pages = [[row('c', 3)]]
+    await syncSlab(7, 40)
+    h.pages = [[row('a', 1)], [row('b', 2)], [row('c', 3)]]
+    h.failFrom = [1]
+    const put = IDBObjectStore.prototype.put
+    let resync: ReturnType<typeof resyncSlab> | null = null
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value) {
+      resync ??= resyncSlab(7, 40)
+      return put.call(this, value)
+    })
+    const overtaken = await syncSlab(7, 40)
+    expect((await resync!).synced).toBe(false)
+    spy.mockRestore()
+    expect(overtaken).toMatchObject({ synced: false, superseded: true })
+    h.failFrom = []
+    await syncSlab(7, 40)
     expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
   })
 })

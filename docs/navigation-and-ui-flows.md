@@ -445,6 +445,8 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the
   events resolve to ids the slab doesn't yet have (events row can precede slab rows locally).
+  When the view is empty its strip says why: still loading, the catalog could not be reached,
+  hold sets not on the wall, other filters, or none left (`NewViewEmpty`).
 - **Deferred**: scroll restoration (accepts jump-to-top on Back for now); the `holds` param is
   reserved but its picker UI is not built yet.
 

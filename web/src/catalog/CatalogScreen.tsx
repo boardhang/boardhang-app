@@ -356,6 +356,7 @@ export function CatalogScreen() {
   // Guard the resync single-shot on the (newSince, slab) triple — otherwise revisiting the
   // same ?newSince value on another board/angle suppresses the resync on the second slab.
   const newSinceResyncRef = useRef<string | null>(null)
+  const [newSinceResyncing, setNewSinceResyncing] = useState(false)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
@@ -389,7 +390,10 @@ export function CatalogScreen() {
     if (anyInSlab) return
     if (newSinceResyncRef.current === resyncGuardKey) return
     newSinceResyncRef.current = resyncGuardKey
+    setNewSinceResyncing(true)
     void resync()
+      .catch(() => false)
+      .then(() => setNewSinceResyncing(false))
   }, [newSinceState, problems, loading, resyncGuardKey, resync])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
@@ -435,6 +439,16 @@ export function CatalogScreen() {
     [effectiveFilters, context, newSinceReadyIds, inNewView],
   )
   const displayed = useMemo(() => transform(problems), [transform, problems])
+  // Why the ?newSince view is empty, when it is: "none left" may only be said when that is so.
+  const newViewEmpty = useMemo((): NewViewEmpty | null => {
+    if (!newSinceReadyIds || displayed.length > 0) return null
+    if (loading || newSinceResyncing) return 'loading'
+    const inSlab = new Set(problems.map((p) => p.source_catalog_id))
+    if (degraded && [...newSinceReadyIds].some((id) => !inSlab.has(id))) return 'unreachable'
+    const inView = problems.filter(inNewView)
+    if (inView.length === 0) return 'none'
+    return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
+  }, [newSinceReadyIds, displayed.length, loading, newSinceResyncing, degraded, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,
@@ -599,8 +613,7 @@ export function CatalogScreen() {
       {newSince && (
         <NewSinceStrip
           state={newSinceState}
-          slabLoading={loading}
-          showAllCount={displayed.length}
+          empty={newViewEmpty}
           unsentOnly={newUnsent}
           onShowAll={clearNewSince}
         />
@@ -716,33 +729,40 @@ function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }
 //   • loading       → "Loading new benchmarks…" (while the events query is in flight, or the
 //     slab they are looked up in is still loading)
 //   • error         → "Couldn't load new benchmarks — show all" (network/config problem)
-//   • ready, id resolves to zero visible → "Nothing new here anymore — show all" OR
-//     "These new benchmarks use hold sets you don't have — show all" (KTD1 empty states)
+//   • ready, nothing visible → why, per `NewViewEmpty` (KTD1 empty states)
 //   • ready, non-empty → "Showing new benchmarks — show all" (the standard active state)
+type NewViewEmpty =
+  /** The catalog is still being read or synced, so it may only be early. */
+  | 'loading'
+  /** Some of them are not on this device, and the catalog could not be synced. */
+  | 'unreachable'
+  /** There are some, all on hold sets that are not on the wall. */
+  | 'holdSets'
+  /** There are some, all hidden by the other filters. */
+  | 'filtered'
+  /** All sent (in the view Home opens), retired or no longer benchmarks. */
+  | 'none'
+
 function NewSinceStrip({
   state,
-  slabLoading,
-  showAllCount,
+  empty,
   unsentOnly,
   onShowAll,
 }: {
   state: { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
-  /** The catalog is still being read or synced, so an empty view may only be early. */
-  slabLoading: boolean
-  /** How many problems the filter + newSince intersection resolves to right now. */
-  showAllCount: number
-  /** The view leaves out sent problems, so an empty one is not down to the hold sets alone. */
+  /** Why the view shows nothing, or null when it shows something. */
+  empty: NewViewEmpty | null
+  /** The view leaves out sent problems. */
   unsentOnly: boolean
   onShowAll: () => void
 }) {
   let text: string
-  const early = state.kind === 'ready' && state.ids.size > 0 && showAllCount === 0 && slabLoading
-  if (state.kind === 'loading' || early) text = 'Loading new benchmarks…'
-  else if (state.kind === 'error') text = "Couldn't load new benchmarks"
-  else if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
-  else if (state.kind === 'ready' && showAllCount === 0 && unsentOnly) text = 'No new benchmarks left to send'
-  else if (state.kind === 'ready' && showAllCount === 0)
-    text = "These new benchmarks use hold sets you don't have"
+  if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
+  else if (state.kind === 'loading' || empty === 'loading') text = 'Loading new benchmarks…'
+  else if (state.kind === 'error' || empty === 'unreachable') text = "Couldn't load new benchmarks"
+  else if (empty === 'holdSets') text = "These new benchmarks use hold sets you don't have"
+  else if (empty === 'filtered') text = 'No new benchmarks match your filters'
+  else if (empty === 'none') text = unsentOnly ? 'No new benchmarks left to send' : 'Nothing new here anymore'
   else text = 'Showing new benchmarks'
 
   return (

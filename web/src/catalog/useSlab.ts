@@ -38,7 +38,9 @@ export function useSlab(layoutId: number, angle: number): SlabState {
   slabRef.current = { layoutId, angle }
 
   const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean> => {
-    const { problems, synced } = await sync(layoutId, angle)
+    const { problems, synced, superseded } = await sync(layoutId, angle)
+    // The pull that overtook this one shows its own result.
+    if (superseded) return false
     if (slabRef.current.layoutId === layoutId && slabRef.current.angle === angle) {
       setState({ problems, loading: false, degraded: !synced })
     }
@@ -67,8 +69,8 @@ export function useSlab(layoutId: number, angle: number): SlabState {
       // same-network 5xx/CORS/timeout), not a navigator.onLine guess. A throw here
       // means the final cache read failed — fall back defensively.
       try {
-        const { problems, synced } = await syncSlab(layoutId, angle)
-        if (!cancelled) setState({ problems, loading: false, degraded: !synced })
+        const { problems, synced, superseded } = await syncSlab(layoutId, angle)
+        if (!cancelled && !superseded) setState({ problems, loading: false, degraded: !synced })
       } catch {
         const cached = await readSlab(layoutId, angle).catch(() => [] as CatalogProblem[])
         if (!cancelled) setState({ problems: cached, loading: false, degraded: true })
