@@ -36,10 +36,10 @@ export function GradePyramid({ ascents }: { ascents: Ascent[] }) {
   return (
     <div>
       <ChartContainer config={chartConfig} className="aspect-auto h-[190px] w-full">
-        <BarChart data={rows} margin={{ top: 8, right: 4, left: -16, bottom: 0 }}>
+        <BarChart data={rows} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis dataKey="grade" tickLine={false} axisLine={false} tickMargin={6} fontSize={11} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} fontSize={11} />
+          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width="auto" fontSize={11} />
           {TRY_BUCKETS.map((bucket) => (
             <Bar
               key={bucket}
