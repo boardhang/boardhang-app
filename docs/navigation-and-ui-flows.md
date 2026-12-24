@@ -198,16 +198,16 @@ bottom:
     marker, as in the catalog.
   - The section is fetched again when the app comes back to the front, when the connection
     returns and when the account changes. A logbook that failed to load is loaded again at
-    the first two as well.
-  - A visit goes on record, and so starts the 30 days, only once the catalog cache holds
-    every listed event's problem (`noteVisitShown`).
+    the first two as well; the section stays up meanwhile.
+  - A visit goes on record, and so starts the 30 days, in one place: when Home is in front
+    of the climber and the section has settled, with something to list or not. Settled means
+    that the server has answered this visit, the logbook is known, and the catalog cache
+    holds every listed event's problem. A hidden tab fetches and records nothing.
   - With nothing to list the section is hidden.
   - The rows come from the device's catalog cache; when it lacks one, or holds one from
-    before it became a benchmark, Home pulls the slab's changes (`pullSlab`). One that a
-    completed pull does not deliver (retired, or no longer a benchmark) is left out and not
-    asked for again until the app reloads. Overlapping pulls of a slab share one download, so
-    opening the catalog meanwhile joins Home's, unless it has stored nothing for 10 seconds:
-    then it may have hung, and a new one takes over from the cursor.
+    before it became a benchmark, Home syncs the slab (`syncSlab`). One that a
+    completed sync does not deliver (retired, or no longer a benchmark) is left out and not
+    asked for again until the app reloads.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
@@ -430,7 +430,7 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
-  uninstalled hold sets) all advance the watermark, which drops the banner + tile mark in the same
+  uninstalled hold sets or is no longer a benchmark; not after a failed catalog sync) all advance the watermark, which drops the banner + tile mark in the same
   frame. Home's section does not go by the watermark. The device keeps the last visit to
   Home of each day per slab, and the date of a clear, in
   `benchmarkHome_${userId or 'anon'}_${layoutId}_${angle}`: per account, so another account

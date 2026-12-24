@@ -272,30 +272,32 @@ export function CatalogScreen() {
 
   // Which unseen events on this slab are climbable given the installed hold sets. The banner
   // count comes from here (R1); a slab where all unseen events land on uninstalled hold sets
-  // shows no banner and silently advances the watermark below (R3 no-dead-end).
+  // shows no banner and silently advances the watermark below (R3 no-dead-end). Benchmarks
+  // only, like the view it opens: one that has lost its status since is not announced.
   const climbableUnseenIds = useMemo(() => {
     void newsVersion  // subscribe on cache mutations without pulling the map into deps
     if (loading) return []  // don't decide climbability against a partial slab
     const byId = new Map(problems.map((p) => [p.source_catalog_id, p]))
     return filterNewsIds(board.layoutId, angle, (id) => {
       const p = byId.get(id)
-      return p ? context.isClimbable(p.holds) : false
+      return p ? p.is_benchmark && context.isClimbable(p.holds) : false
     })
   }, [newsVersion, problems, loading, board.layoutId, angle, context])
 
   // R3 no-dead-end: when the slab has unseen events but ALL are hold-set-filtered, silently
   // advance the watermark so the banner never dead-ends AND the Boards-page dot clears. Only
   // runs when the slab is loaded (so a mid-load partial doesn't spuriously advance) and there
-  // was at least one raw unseen event to begin with.
+  // was at least one raw unseen event to begin with. Not after a failed sync: the cached copy
+  // may be from before the promotion, and the news would be lost.
   const rawUnseenCount = useMemo(() => {
     void newsVersion
     return filterNewsIds(board.layoutId, angle, () => true).length
   }, [newsVersion, board.layoutId, angle])
   useEffect(() => {
-    if (!loading && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
+    if (!loading && !degraded && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
       markSeen(board.layoutId, angle)
     }
-  }, [loading, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
+  }, [loading, degraded, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
 
   // Deep link: `?newSince=<iso>` renders only the events promoted after that timestamp on this
   // slab. Independent of the watermark — a shared URL resolves the same set for anyone.
@@ -560,7 +562,13 @@ export function CatalogScreen() {
         />
       )}
       {newSince && (
-        <NewSinceStrip state={newSinceState} showAllCount={displayed.length} unsentOnly={newUnsent} onShowAll={clearNewSince} />
+        <NewSinceStrip
+          state={newSinceState}
+          slabLoading={loading}
+          showAllCount={displayed.length}
+          unsentOnly={newUnsent}
+          onShowAll={clearNewSince}
+        />
       )}
       <CatalogList
         board={board}
@@ -670,18 +678,22 @@ function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }
 
 
 // The `?newSince=<iso>` strip. Renders four states:
-//   • loading       → "Loading new benchmarks…" (while the events query is in flight)
+//   • loading       → "Loading new benchmarks…" (while the events query is in flight, or the
+//     slab they are looked up in is still loading)
 //   • error         → "Couldn't load new benchmarks — show all" (network/config problem)
 //   • ready, id resolves to zero visible → "Nothing new here anymore — show all" OR
 //     "These new benchmarks use hold sets you don't have — show all" (KTD1 empty states)
 //   • ready, non-empty → "Showing new benchmarks — show all" (the standard active state)
 function NewSinceStrip({
   state,
+  slabLoading,
   showAllCount,
   unsentOnly,
   onShowAll,
 }: {
   state: { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
+  /** The catalog is still being read or synced, so an empty view may only be early. */
+  slabLoading: boolean
   /** How many problems the filter + newSince intersection resolves to right now. */
   showAllCount: number
   /** The view leaves out sent problems, so an empty one is not down to the hold sets alone. */
@@ -689,7 +701,8 @@ function NewSinceStrip({
   onShowAll: () => void
 }) {
   let text: string
-  if (state.kind === 'loading') text = 'Loading new benchmarks…'
+  const early = state.kind === 'ready' && state.ids.size > 0 && showAllCount === 0 && slabLoading
+  if (state.kind === 'loading' || early) text = 'Loading new benchmarks…'
   else if (state.kind === 'error') text = "Couldn't load new benchmarks"
   else if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
   else if (state.kind === 'ready' && showAllCount === 0 && unsentOnly) text = 'No new benchmarks left to send'

@@ -2,7 +2,7 @@
 // benchmark's 30 days must not start before Home could show it.
 
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 
@@ -11,36 +11,43 @@ const h = vi.hoisted(() => ({
   /** The server's answer to a request for the benchmarks. */
   answer: null as unknown,
   cached: new Map<string, unknown>(),
-  pullSlab: vi.fn(),
+  syncSlab: vi.fn(),
+  auth: 'signedOut',
+  /** The logbook read: one gate per request. */
+  logbook: [] as Array<(v: unknown) => void>,
 }))
 vi.mock('../supabase/client', () => {
-  const b: Record<string, unknown> = {}
-  for (const m of ['from', 'select', 'eq', 'is', 'gt', 'order']) b[m] = () => b
-  b.limit = async () => h.answer
-  return { supabase: b, isConfigured: true }
+  const from = (table: string) => {
+    const b: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'is', 'gt', 'gte', 'lt', 'lte', 'or', 'order', 'range']) b[m] = () => b
+    b.limit = () => (table === 'ascents' ? b : Promise.resolve(h.answer))
+    b.then = (ok: (v: unknown) => void) => void h.logbook.push(ok)
+    return b
+  }
+  return {
+    supabase: { from, auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } }, error: null }) } },
+    isConfigured: true,
+  }
 })
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   useNavigate: () => vi.fn(),
 }))
-vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: 'signedOut', isRestoring: false }) }))
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: h.auth, isRestoring: false }) }))
 vi.mock('../sessions/sessionsStore', () => ({
   useSessions: () => ({ activeSession: null }),
   clearAllMemberStatus: vi.fn(),
 }))
 vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems: [] }) }))
-vi.mock('../logbook/ascents', () => ({
-  useEnsureAscentsLoaded: () => ({ status: 'idle', ascents: [], error: null }),
-  loadAscents: vi.fn(),
-}))
 vi.mock('../catalog/catalogSync', () => ({
   getCatalogProblemsByIds: async (ids: string[]) =>
     new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)])),
-  pullSlab: () => h.pullSlab(),
+  syncSlab: () => h.syncSlab(),
 }))
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 
 import { __resetBenchmarkNewsForTests } from '../catalog/benchmarkNewsStore'
+import { resetAscents } from '../logbook/ascents'
 import { NewBenchmarks } from './NewBenchmarks'
 
 const board = boardByLayoutId(3)!
@@ -60,8 +67,26 @@ beforeEach(() => {
   addBoard(3)
   setAngle(3, 40)
   h.cached.clear()
-  h.pullSlab.mockReset().mockResolvedValue({ synced: true })
+  h.syncSlab.mockReset().mockResolvedValue({ synced: true })
 })
+
+const visibility = (v: string) => Object.defineProperty(document, 'visibilityState', { configurable: true, value: v })
+const added = (id: string, iso: string): Answer => ({ data: [{ source_catalog_id: id, created_at: iso }], error: null })
+/** Answer the logbook read that is waiting, or the next one. */
+const answerLogbook = async (answer: unknown) => {
+  await waitFor(() => expect(h.logbook.length).toBeGreaterThan(0))
+  await act(async () => h.logbook.splice(0).forEach((ok) => ok(answer)))
+  await settle()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  resetAscents()
+  h.auth = 'signedOut'
+  h.logbook = []
+  visibility('visible')
+})
+afterEach(() => vi.useRealTimers())
 
 describe('visits to Home', () => {
   it('count once the listed benchmarks are in the catalog cache', async () => {
@@ -80,12 +105,12 @@ describe('visits to Home', () => {
 
   it('do not count while a benchmark could not be fetched, and do once it has been', async () => {
     h.answer = events('v2')
-    h.pullSlab.mockResolvedValueOnce({ synced: false })
+    h.syncSlab.mockResolvedValueOnce({ synced: false })
     render(<NewBenchmarks board={board} />)
-    await waitFor(() => expect(h.pullSlab).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.syncSlab).toHaveBeenCalledTimes(1))
     await settle()
     expect(visits()).toBeNull()
-    h.pullSlab.mockImplementationOnce(async () => {
+    h.syncSlab.mockImplementationOnce(async () => {
       cache('v2')
       return { synced: true }
     })
@@ -97,13 +122,77 @@ describe('visits to Home', () => {
   it('do not count when Home is left before the benchmark arrives', async () => {
     h.answer = events('v3')
     let arrive = () => {}
-    h.pullSlab.mockImplementation(() => new Promise((r) => (arrive = () => r({ synced: true }))))
+    h.syncSlab.mockImplementation(() => new Promise((r) => (arrive = () => r({ synced: true }))))
     const { unmount } = render(<NewBenchmarks board={board} />)
-    await waitFor(() => expect(h.pullSlab).toHaveBeenCalled())
+    await waitFor(() => expect(h.syncSlab).toHaveBeenCalled())
     unmount()
     cache('v3')
     await act(async () => arrive())
     await settle()
     expect(visits()).toBeNull()
+  })
+
+  it('do not count in a hidden tab whose connection returns, so nothing added there runs out unseen', async () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    h.answer = events()
+    const { unmount } = render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(visits()).not.toBeNull())
+    cache('v4')
+    h.answer = added('v4', '2026-12-31T12:00:00+00:00')
+    visibility('hidden')
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await settle()
+    unmount()
+    visibility('visible')
+    vi.setSystemTime(new Date('2027-02-05T10:00:00Z'))
+    render(<NewBenchmarks board={board} />)
+    expect(await screen.findByText('v4')).toBeInTheDocument()
+  })
+
+  it('count signed in only once the logbook has answered and the section shows', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v5')
+    cache('v5')
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    await settle()
+    expect(screen.queryByText('v5')).toBeNull()
+    expect(visits()).toBeNull()
+    await answerLogbook({ data: [], count: 0, error: null })
+    expect(await screen.findByText('v5')).toBeInTheDocument()
+    await waitFor(() => expect(visits()).not.toBeNull())
+  })
+
+  it('do not count when the server cannot be reached, though the list fetched before shows', async () => {
+    h.answer = events('v6')
+    cache('v6')
+    const first = render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(visits()).not.toBeNull())
+    first.unmount()
+    const before = visits()
+    h.answer = { data: null, error: { message: 'offline' } }
+    vi.setSystemTime(Date.now() + 5 * 86_400_000)
+    render(<NewBenchmarks board={board} />)
+    await screen.findByText('v6')
+    await settle()
+    expect(visits()).toBe(before)
+  })
+})
+
+describe('the section with a logbook that failed to load', () => {
+  it('stays while the logbook is loaded again', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v7')
+    cache('v7')
+    render(<NewBenchmarks board={board} />)
+    const failure = { data: null, count: null, error: { message: 'offline' } }
+    await answerLogbook(failure)
+    expect(await screen.findByText('v7')).toBeInTheDocument()
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    expect(screen.getByText('v7')).toBeInTheDocument()
+    await answerLogbook(failure)
+    expect(screen.getByText('v7')).toBeInTheDocument()
   })
 })

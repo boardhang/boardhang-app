@@ -89,6 +89,9 @@ const newsMock = vi.hoisted(() => ({
   /** What the server's answer waits for, and whether it is an error. */
   gate: null as Promise<void> | null,
   error: false,
+  /** The slab's unseen benchmarks, for the banner. */
+  unseen: [] as string[],
+  markSeen: vi.fn(),
   /** What Home last fetched. */
   held: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
 }))
@@ -99,6 +102,8 @@ vi.mock('./benchmarkNewsStore', async (importOriginal) => ({
     return newsMock.error ? { ids: [], error: true } : { ids: newsMock.ids, error: false }
   },
   recentBenchmarks: () => newsMock.held,
+  filterNewsIds: (_layoutId: number, _angle: number, keep: (id: string) => boolean) => newsMock.unseen.filter(keep),
+  markSeen: () => newsMock.markSeen(),
 }))
 
 // Control the logbook store the sent-check derives from. addAttemptTries is also
@@ -647,5 +652,50 @@ describe('CatalogScreen — the ?newSince view', () => {
     newsMock.ids = ['a']
     renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText('No new benchmarks left to send')).toBeInTheDocument()
+  })
+
+  it('from Home says it is loading, not that none are left, until the catalog has been read', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    expect(screen.queryByText('No new benchmarks left to send')).toBeNull()
+  })
+})
+
+describe('CatalogScreen — the new-benchmarks banner', () => {
+  const slab = (degraded: boolean) =>
+    vi.mocked(useSlab).mockReturnValue({
+      problems: SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id === 'a' })),
+      loading: false,
+      degraded,
+      resync: vi.fn().mockResolvedValue(true),
+    })
+  beforeEach(() => {
+    addBoard(LAYOUT)
+    return () => void (newsMock.unseen = [])
+  })
+
+  it('counts only what its view lists: not one that is no longer a benchmark', async () => {
+    slab(false)
+    newsMock.unseen = ['a', 'c']
+    renderWithRouter(`/board/${LAYOUT}/catalog`)
+    expect(await screen.findByRole('button', { name: 'View 1 new benchmark' })).toBeInTheDocument()
+    expect(newsMock.markSeen).not.toHaveBeenCalled()
+  })
+
+  it('with nothing to announce marks the news as seen, but not on a copy that could not be synced', async () => {
+    newsMock.unseen = ['c']
+    slab(true)
+    const { unmount } = renderWithRouter(`/board/${LAYOUT}/catalog`)
+    await screen.findByText('Visible')
+    expect(screen.queryByTestId('new-benchmarks-banner')).toBeNull()
+    expect(newsMock.markSeen).not.toHaveBeenCalled()
+    unmount()
+    slab(false)
+    renderWithRouter(`/board/${LAYOUT}/catalog`)
+    await screen.findByText('Visible')
+    await waitFor(() => expect(newsMock.markSeen).toHaveBeenCalled())
   })
 })

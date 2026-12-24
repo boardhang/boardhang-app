@@ -9,7 +9,6 @@ import {
   clearNewBenchmarks,
   newBenchmarksCutoff,
   newBenchmarksSince,
-  noteVisitShown,
   recordNewBenchmarksVisit,
   recentBenchmarks,
   refreshBenchmarkNews,
@@ -398,7 +397,7 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
     expect(h.calls).toEqual([{ layoutId: 3, angle: 40, discardedIsNull: true, gt: '2026-10-01T09:00:00.000Z' }])
     expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-10-01T09:00:00.000Z')
-    noteVisitShown(3, 40, recentBenchmarks(3, 40))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T08:00:00Z'))
     // The visit is on record, for when it was made: 31 days on, that day's benchmarks are the oldest left.
     expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
     expect(recentBenchmarks(3, 40)).toEqual([
@@ -479,6 +478,18 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     await second
     early.resolve({ data: [rows[0]], error: null })
     await first
+    expect(recentBenchmarks(3, 40)).toHaveLength(2)
+  })
+
+  it('keeps a good answer when a later request has failed', async () => {
+    h.hold = true
+    const first = refreshRecentBenchmarks(3, 40)
+    const second = refreshRecentBenchmarks(3, 40)
+    const [early, late] = h.pending.splice(0)
+    late.resolve({ data: null, error: { message: 'offline' } })
+    expect(await second).toBeNull()
+    early.resolve({ data: rows, error: null })
+    expect(await first).toHaveLength(2)
     expect(recentBenchmarks(3, 40)).toHaveLength(2)
   })
 
