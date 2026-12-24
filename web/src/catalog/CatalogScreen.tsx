@@ -429,13 +429,20 @@ export function CatalogScreen() {
     hidden.delete(openInNewView)
     return hidden
   }, [newUnsent, sentIds, openInNewView])
+  // Until the logbook has answered, that view lists nothing, as on Home: a sent one would show
+  // and then go. One that failed to load holds nothing back.
+  const awaitingSends =
+    newUnsent && (isRestoring || (signedIn && (ascentsStatus === 'idle' || ascentsStatus === 'loading')))
   // What the ?newSince view can hold, before the other filters. One that has lost its
   // benchmark status since is no new benchmark.
   const inNewView = useCallback(
     (p: CatalogProblem) =>
       !newSinceReadyIds ||
-      (newSinceReadyIds.has(p.source_catalog_id) && p.is_benchmark && !hiddenSentIds?.has(p.source_catalog_id)),
-    [newSinceReadyIds, hiddenSentIds],
+      (!awaitingSends &&
+        newSinceReadyIds.has(p.source_catalog_id) &&
+        p.is_benchmark &&
+        !hiddenSentIds?.has(p.source_catalog_id)),
+    [newSinceReadyIds, awaitingSends, hiddenSentIds],
   )
   const transform = useMemo(
     () => (list: CatalogProblem[]) => {
@@ -448,13 +455,13 @@ export function CatalogScreen() {
   // Why the ?newSince view is empty, when it is: "none left" may only be said when that is so.
   const newViewEmpty = useMemo((): NewViewEmpty | null => {
     if (!newSinceReadyIds || displayed.length > 0) return null
-    if (loading || resyncs > 0) return 'loading'
+    if (loading || resyncs > 0 || awaitingSends) return 'loading'
     const inSlab = new Set(problems.map((p) => p.source_catalog_id))
     if (degraded && [...newSinceReadyIds].some((id) => !inSlab.has(id))) return 'unreachable'
     const inView = problems.filter(inNewView)
     if (inView.length === 0) return 'none'
     return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
-  }, [newSinceReadyIds, displayed.length, loading, resyncs, degraded, problems, inNewView, context])
+  }, [newSinceReadyIds, displayed.length, loading, resyncs, awaitingSends, degraded, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,
@@ -628,8 +635,8 @@ export function CatalogScreen() {
       <CatalogList
         board={board}
         angle={angle}
-        problems={problems}
-        loading={loading}
+        problems={awaitingSends ? NO_PROBLEMS : problems}
+        loading={loading || awaitingSends}
         degraded={degraded}
         favoriteIds={favoriteIds}
         sentIds={sentIds}
@@ -717,6 +724,9 @@ export function CatalogScreen() {
     </div>
   )
 }
+
+/** What the list gets while it waits, so that it shows its loading rows. */
+const NO_PROBLEMS: CatalogProblem[] = []
 
 function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }) {
   return (

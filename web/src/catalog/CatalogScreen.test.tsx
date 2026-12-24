@@ -688,6 +688,35 @@ describe('CatalogScreen — the ?newSince view', () => {
     expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
   })
 
+  it('from Home waits for the logbook, so a sent one never shows and then goes', async () => {
+    const logbook = (status: 'idle' | 'loading' | 'loaded' | 'error', ascents: Ascent[] = []) =>
+      vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status, ascents, error: null })
+    const open = () => renderWithRouter(`${view}&newUnsent=1`)
+    logbook('loading')
+    const loading = open()
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    expect(screen.queryByText('Visible')).toBeNull()
+    expect(screen.queryByText('HiddenB')).toBeNull()
+    expect(screen.getByTestId('catalog-loading')).toBeInTheDocument()
+    loading.unmount()
+    // Still restoring the session: signed out only for now.
+    logbook('idle')
+    vi.mocked(useAuth).mockReturnValue({ ...authValue('signedOut'), isRestoring: true })
+    const restoring = open()
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    restoring.unmount()
+    // One that failed to load holds nothing back, as on Home, and neither does being signed out.
+    vi.mocked(useAuth).mockReturnValue(authValue('signedInWithProfile'))
+    logbook('error')
+    const failed = open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+    failed.unmount()
+    logbook('idle')
+    vi.mocked(useAuth).mockReturnValue(authValue('signedOut'))
+    open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+  })
+
   it('from Home still says loading when a pull to refresh takes over its fetch, which then says nothing', async () => {
     newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
     newsMock.ids = ['b']

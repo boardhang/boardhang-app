@@ -187,7 +187,7 @@ bottom:
   - **"All 4"** beside the heading, only with more than three, opens that view. It also
     advances the slab's watermark, so the catalog banner does not announce the same
     benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
-    as the section does; the banner's view lists them too. The view starts from the
+    as the section does, and wait for the logbook like it; the banner's view lists them too. The view starts from the
     benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
     resets the catalog's filters, the status chips of a session on this board included.
   - **The X** beside the heading clears the section: everything listed is gone for good, and
