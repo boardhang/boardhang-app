@@ -30,7 +30,7 @@ class FakeRegistration extends EventTarget {
 }
 
 let registration: FakeRegistration
-const banner = () => screen.queryByRole('region', { name: 'New version' })
+const banner = () => screen.queryByRole('button', { name: /New version ready/ })
 
 // The store is module state, so each test loads a fresh copy.
 async function start(reload = vi.fn()) {
@@ -134,21 +134,12 @@ describe('app update', () => {
     registration.active = new FakeWorker('activated')
     await start()
     const worker = downloadNewVersion()
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
-    expect(screen.getByRole('button', { name: 'Updating…' })).toBeDisabled()
+    fireEvent.click(banner()!)
+    expect(banner()).toBeDisabled()
+    expect(banner()).toHaveTextContent('Updating…')
     act(() => void vi.advanceTimersByTime(5000))
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    fireEvent.click(banner()!)
     expect(worker.postMessage).toHaveBeenCalledTimes(2)
-  })
-
-  it('hides when dismissed and returns for the next version', async () => {
-    registration.active = new FakeWorker('activated')
-    await start()
-    downloadNewVersion()
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss new version banner' }))
-    expect(banner()).toBeNull()
-    downloadNewVersion()
-    expect(banner()).toBeInTheDocument()
   })
 
   it('reloads only after the accepted version has taken over', async () => {
@@ -224,18 +215,6 @@ describe('app update', () => {
       const reload = vi.fn()
       store.applyUpdate(vi.fn(), reload)
       expect(reload).toHaveBeenCalledOnce()
-    })
-
-    it('stays dismissed until a newer version appears', async () => {
-      await start()
-      serve('99.0.0')
-      await comeBackAfter(11)
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss new version banner' }))
-      await comeBackAfter(11)
-      expect(banner()).toBeNull()
-      serve('99.0.1')
-      await comeBackAfter(11)
-      expect(banner()).toBeInTheDocument()
     })
 
     it('says nothing when the server cannot be reached', async () => {

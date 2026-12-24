@@ -42,11 +42,6 @@ export function useUpdateReady(): boolean {
   return useSyncExternalStore(subscribe, () => offered !== null)
 }
 
-/** Hide the banner until the next version arrives or the app is opened again. */
-export function dismissUpdate(): void {
-  setOffered(null)
-}
-
 const reloadPage = () => window.location.reload()
 
 /** Switch to the offered version, then reload into it. `onStalled`: it did not take over in time. */
@@ -113,15 +108,10 @@ export async function initAppUpdate(reload: () => void = reloadPage): Promise<vo
 }
 
 function watchServer(): void {
-  let lastSeen: string | undefined // So a dismissed version is not offered again.
   const look = async () => {
     const response = await fetch('/version.json', { cache: 'no-store' })
     if (!response.ok) return
-    const build = await response.json()
-    const id = `${build.version} ${build.commit}`
-    if (id === lastSeen) return
-    lastSeen = id
-    setOffered(isThisBuild(build) ? null : 'on-server')
+    setOffered(isThisBuild(await response.json()) ? null : 'on-server')
   }
   look().catch(() => {}) // The browser may have reopened an old copy of the page.
   checkRegularly(look)

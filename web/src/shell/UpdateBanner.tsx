@@ -1,12 +1,11 @@
-// "A new version is ready": shown once a new release has downloaded. Nothing reloads
-// until the person taps Update or refreshes (see appUpdate.ts for why).
+// "New version ready": a strip across the top of the header, shown once there is a newer
+// release. Nothing reloads until the person taps it or refreshes (see appUpdate.ts for why).
+// It has no close button, so it stays until they update.
 
 import { useState } from 'react'
-import { X } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { RefreshCw } from 'lucide-react'
 import { useBle } from '../ble/useBle'
-import { applyUpdate, dismissUpdate, useUpdateReady } from './appUpdate'
+import { applyUpdate, useUpdateReady } from './appUpdate'
 
 export function UpdateBanner() {
   const ready = useUpdateReady()
@@ -21,29 +20,21 @@ export function UpdateBanner() {
   }
 
   return (
-    <Card role="region" aria-label="New version" className="shrink-0 border-primary/30">
-      <CardContent className="flex items-center gap-3 text-sm">
-        <div className="min-w-0 flex-1">
-          <p className="font-medium">A new version is ready</p>
-          {state === 'connected' && (
-            <p className="text-xs text-muted-foreground">
-              You’ll need to connect to your board again.
-            </p>
-          )}
-        </div>
-        <Button size="sm" onClick={update} disabled={updating} className="shrink-0">
-          {updating ? 'Updating…' : 'Update'}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Dismiss new version banner"
-          onClick={dismissUpdate}
-          className="-mr-1 shrink-0"
-        >
-          <X />
-        </Button>
-      </CardContent>
-    </Card>
+    // The negative margins cancel the header's padding, so the strip reaches its edges.
+    <button
+      type="button"
+      onClick={update}
+      disabled={updating}
+      className="-mx-4 -mt-4 mb-1 flex min-h-11 items-center gap-2.5 bg-primary px-4 py-1.5 text-left text-sm text-primary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+    >
+      <RefreshCw className="size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">New version ready</span>
+        {state === 'connected' && (
+          <span className="block text-xs">You’ll need to connect to your board again.</span>
+        )}
+      </span>
+      <span className="shrink-0 font-semibold">{updating ? 'Updating…' : 'Update'}</span>
+    </button>
   )
 }

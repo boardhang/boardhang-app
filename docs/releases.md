@@ -52,8 +52,9 @@ by hand, so promote the fixed release when it is ready.
 
 ## How users get a new version
 
-The installed app downloads a new version in the background, then shows "A new version is
-ready" at the top. **Update** reloads into it. Someone who ignores the banner gets it the
+The installed app downloads a new version in the background, then shows a "New version ready"
+strip at the top. Tapping it reloads into that version. It has no close button, so it stays
+until they update. Someone who ignores it gets the new version the
 next time they refresh, or fully close and reopen the app. The app looks for a new version when it
 opens, when it returns to the screen after ten minutes or more, and once an hour.
 
