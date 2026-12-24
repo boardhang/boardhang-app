@@ -121,6 +121,7 @@ export function FacetControlPopover({
   // Holds is not a popover — it opens the full-board picker, like the sheet's Holds row.
   const [holdPickerOpen, setHoldPickerOpen] = useState(false)
   const contentRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   if (facetId === 'holds') {
     return (
       <>
@@ -146,6 +147,7 @@ export function FacetControlPopover({
   return (
     <Popover>
       <PopoverTrigger
+        ref={triggerRef}
         render={
           <button
             type="button"
@@ -162,8 +164,20 @@ export function FacetControlPopover({
           and at w-72 the name column starves to ~7 characters. Still clears a 390px phone. */}
       <PopoverContent
         ref={contentRef}
-        align="start"
-        className={cn('space-y-3', sessionStatus ? 'w-80' : 'w-64')}
+        // Grade spans the whole column (the app shell caps at 480px) under the filter bar, so as
+        // many grades as possible fit; every other facet is a small popover under its own button.
+        align={facetId === 'grade' ? 'center' : 'start'}
+        anchor={
+          facetId === 'grade' ? () => triggerRef.current?.closest('[role="group"]') ?? null : undefined
+        }
+        className={cn(
+          'space-y-3',
+          facetId === 'grade'
+            ? 'w-[calc(min(100vw,480px)-2rem)]'
+            : sessionStatus
+              ? 'w-80'
+              : 'w-64',
+        )}
         // By default the first button gets focus, and focusing the easiest grade would scroll the
         // grade row away from the selection — so focus the selected grade. Touch focuses the popup
         // itself, which is what Base UI does when no initialFocus is given.

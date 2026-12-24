@@ -62,7 +62,8 @@ export function GradeRangeButtons({ span, value, onChange, className }: GradeRan
         role="group"
         aria-label="Grade range"
         // py/-my: room for the focus ring, which the scroll box would otherwise clip.
-        className={cn('relative -my-1 flex gap-1.5 overflow-x-auto overscroll-x-contain py-1', className)}
+        // No scrollbar: it sits on top of the buttons. The edge fade shows there are more grades.
+        className={cn('no-scrollbar scroll-fade-x scroll-fade-6 relative -my-1 flex gap-1.5 overflow-x-auto overscroll-x-contain py-1', className)}
       >
         {grades.map((grade) => {
           const isEnd = shown !== null && (grade === shown[0] || grade === shown[1])
