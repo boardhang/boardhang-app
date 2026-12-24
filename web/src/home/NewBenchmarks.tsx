@@ -218,8 +218,22 @@ interface Known {
   entries: Map<string, CatalogProblem>
   /** The events whose problems the server has answered for, so `entries` is as good as it gets. */
   confirmed: BenchmarkEvent[] | null
+  /** The problems the server has answered for, for these events or a list before them. One
+   *  that is not in `entries` was retired. */
+  answered: Set<string>
 }
-const NOTHING_KNOWN: Known = { entries: new Map(), confirmed: null }
+const NOTHING_KNOWN: Known = { entries: new Map(), confirmed: null, answered: new Set() }
+
+/** What is known already, with what the cache holds. The cache can be behind the server's last
+ *  answer (it is not always written to) or, after a sync of the catalog, ahead of it. */
+function withCached({ entries, answered }: Known, cached: Map<string, CatalogProblem>): Known {
+  const merged = new Map(entries)
+  for (const [id, row] of cached) {
+    const shown = entries.get(id)
+    if (shown ? (row.updated_at ?? '') >= (shown.updated_at ?? '') : !answered.has(id)) merged.set(id, row)
+  }
+  return { entries: merged, confirmed: null, answered }
+}
 
 /** What was last known for a list of events. The store hands Home the same list until its next
  *  fetch, so on the way back to Home the section is drawn at once instead of a frame late, and
@@ -253,9 +267,9 @@ function useCachedProblems(events: BenchmarkEvent[]): Known {
       try {
         const cached = await getCatalogProblemsByIds(ids)
         if (cancelled) return
-        show({ entries: new Map([...shown.current.entries, ...cached]), confirmed: null })
+        show(withCached(shown.current, cached))
         const current = await pullCatalogProblems(ids)
-        if (current) show({ entries: current, confirmed: events })
+        if (current) show({ entries: current, confirmed: events, answered: new Set(ids) })
       } catch {
         /* best-effort: the section lists what the cache holds */
       }

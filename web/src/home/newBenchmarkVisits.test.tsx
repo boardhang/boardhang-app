@@ -45,7 +45,10 @@ vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems
 const cachedProblems = (ids: string[]) => new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)]))
 vi.mock('../catalog/catalogSync', () => ({
   getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
-  pullCatalogProblems: async (ids: string[]) => ((await h.pullProblems()) ? cachedProblems(ids) : null),
+  pullCatalogProblems: async (ids: string[]) => {
+    const answer = await h.pullProblems()
+    return answer === true ? cachedProblems(ids) : answer || null
+  },
 }))
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 
@@ -180,6 +183,33 @@ describe('visits to Home', () => {
     await screen.findByText('v6')
     await settle()
     expect(visits()).toBe(before)
+  })
+})
+
+describe('a cache that was not brought up to date', () => {
+  it('does not undo what the server said when the benchmarks are fetched again', async () => {
+    const row = (id: string, at: string, is_benchmark: boolean) => ({
+      source_catalog_id: id, name: id, grade: '6B', repeats: 0, is_benchmark, holds: [], updated_at: at,
+    })
+    h.answer = events('w1', 'w2', 'w3')
+    h.cached.set('w1', row('w1', '2026-01-01', false)) // from before it became a benchmark
+    h.cached.set('w2', row('w2', '2026-01-01', true)) // retired since
+    h.cached.set('w3', row('w3', '2026-01-01', true))
+    h.pullProblems.mockResolvedValueOnce(
+      new Map([['w1', row('w1', '2026-02-01', true)], ['w3', row('w3', '2026-02-01', true)]]),
+    )
+    render(<NewBenchmarks board={board} />)
+    await screen.findByText('w1')
+    await waitFor(() => expect(screen.queryByText('w2')).toBeNull())
+    // Then the catalog synced and found that w3 has lost its status; Home's own check fails.
+    h.cached.set('w3', row('w3', '2026-03-01', false))
+    h.pullProblems.mockResolvedValue(false)
+    h.answer = events('w1', 'w2', 'w3')
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(screen.queryByText('w3')).toBeNull())
+    await settle()
+    expect(screen.getByText('w1')).toBeInTheDocument()
+    expect(screen.queryByText('w2')).toBeNull()
   })
 })
 

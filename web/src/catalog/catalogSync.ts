@@ -29,6 +29,8 @@ export interface CatalogProblem {
   /** Ascent method label (e.g. "Footless"), or null when unmarked. */
   method: string | null
   holds: CatalogHold[]
+  /** When the server last changed the row, for telling two copies apart. */
+  updated_at?: string
 }
 
 /** The full row as it arrives from Supabase (superset of what the UI needs). */
