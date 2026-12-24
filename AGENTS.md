@@ -22,7 +22,8 @@ Non-trivial work flows through these phases. Not every phase fires every time �
 6. **Review** — self-review the diff for correctness and simplification.
 7. **PR** — open a pull request with the [required body](#branching-commits-prs).
 8. **Address feedback** — resolve review comments on the PR.
-9. **Merge** — squash/merge via the PR. All changes to `main` go through a PR.
+9. **Merge** — squash/merge via the PR. All changes to `main` go through a PR. Merging does
+   not reach users; a [release](docs/releases.md) does.
 10. **Compound** — after non-trivial work, capture what was learned in
     [`docs/solutions/`](docs/solutions) (see [Compounding](#compounding)).
 
@@ -50,7 +51,8 @@ Review is **mandatory before merge** for the safety-critical tier.
 ## Branching, commits, PRs
 
 We are **PR-first**: the plan file plus the PR are the unit of work. Direct pushes to `main`
-are not allowed — everything lands through a pull request.
+are not allowed — everything lands through a pull request. Users get what is on `production`,
+which only takes releases and urgent fixes: see [docs/releases.md](docs/releases.md).
 
 - **Branch:** `<type>/<short-slug>` (e.g. `feat/global-board-switcher`). `<type>` is a
   Conventional-Commit type (`feat`, `fix`, `chore`, `refactor`, `docs`, …).
