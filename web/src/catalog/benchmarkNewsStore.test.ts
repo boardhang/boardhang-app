@@ -1,3 +1,4 @@
+import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   __resetBenchmarkNewsForTests,
@@ -5,9 +6,16 @@ import {
   filterNewsIds,
   getWatermark,
   markSeen,
+  clearNewBenchmarks,
+  newBenchmarksCutoff,
+  newBenchmarksSince,
+  recordNewBenchmarksVisit,
+  recentBenchmarks,
   refreshBenchmarkNews,
+  refreshRecentBenchmarks,
   syncBenchmarkNewsIdentity,
   unseenCount,
+  useNewBenchmarksSince,
 } from './benchmarkNewsStore'
 
 // Configurable Supabase whose select→eq→eq→is→gt→order→limit chain resolves to a queued
@@ -307,5 +315,173 @@ describe('syncBenchmarkNewsIdentity (finding #7 — cross-account leak)', () => 
     clearBenchmarkNewsCache()
     // No assertion beyond "did not throw"; the localStorage scrub tolerates absence.
     expect(true).toBe(true)
+  })
+})
+
+describe('the last 30 days of benchmarks (Home’s section)', () => {
+  const rows = [
+    { source_catalog_id: 'new', created_at: '2026-12-20T10:00:00+00:00' },
+    { source_catalog_id: 'older', created_at: '2026-12-02T10:00:00+00:00' },
+  ]
+
+  it('the 30 days start at the UTC midnight 30 days before today, so they hold still through a day', () => {
+    expect(newBenchmarksCutoff(new Date('2026-12-22T00:00:01Z'))).toBe('2026-11-22T00:00:00.000Z')
+    expect(newBenchmarksCutoff(new Date('2026-12-22T23:59:59Z'))).toBe('2026-11-22T00:00:00.000Z')
+    expect(newBenchmarksCutoff(new Date('2027-01-19T12:00:00Z'))).toBe('2026-12-20T00:00:00.000Z')
+  })
+
+  const at = (iso: string) => new Date(iso)
+
+  it('a device new to the slab starts 30 days back', () => {
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+    // Those were first seen on 22 Dec: they stay through 21 Jan.
+    recordNewBenchmarksVisit(3, 40, at('2027-01-21T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-01-21T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+    recordNewBenchmarksVisit(3, 40, at('2027-01-22T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-01-22T08:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
+  })
+
+  it('a regular visitor sees what was added since the last visit that is 30 days old', () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-11-20T18:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-01T18:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-20T18:00:00.000Z')
+  })
+
+  it('back after a long time away: everything since the last visit, for 30 days from the return', () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-10-01T09:00:00.000Z')
+    recordNewBenchmarksVisit(3, 40, at('2027-01-21T20:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-01-21T20:00:00Z'))).toBe('2026-10-01T09:00:00.000Z')
+    recordNewBenchmarksVisit(3, 40, at('2027-01-22T07:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
+  })
+
+  it('keeps one visit a day, the last, so one added and seen between two visits that day counts as seen', () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-11-20T07:00:00Z'))
+    // A benchmark added at 14:00 shows on this visit, and must not show again as "missed".
+    recordNewBenchmarksVisit(3, 40, at('2026-11-20T18:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-02-01T08:00:00Z'))).toBe('2026-11-20T18:00:00.000Z')
+    expect(JSON.parse(localStorage.getItem('benchmarkHome_anon_3_40')!).visits).toHaveLength(2)
+  })
+
+  it('a later visit the same day does not move what the section lists that day', () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T08:00:00Z'))
+    const morning = newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2026-12-22T19:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T19:00:00Z'))).toBe(morning)
+  })
+
+  it('keeps each slab’s visits apart', () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    expect(newBenchmarksSince(3, 25, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+  })
+
+  it('a visit the device cannot read back counts as none', () => {
+    localStorage.setItem('benchmarkHome_anon_3_40', 'not json')
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+  })
+
+  it('a refresh counts as a visit and asks for the undiscarded events since then, whatever the watermark', async () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    markSeen(3, 40)
+    h.calls = []
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
+    expect(h.calls).toEqual([{ layoutId: 3, angle: 40, discardedIsNull: true, gt: '2026-10-01T09:00:00.000Z' }])
+    // The visit is on record: 31 days on, that day's benchmarks are the oldest left.
+    expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
+    expect(recentBenchmarks(3, 40)).toEqual([
+      { sourceCatalogId: 'new', createdAt: '2026-12-20T10:00:00+00:00' },
+      { sourceCatalogId: 'older', createdAt: '2026-12-02T10:00:00+00:00' },
+    ])
+    expect(recentBenchmarks(3, 25)).toEqual([])
+  })
+
+  it('keeps the same list between fetches, so a reader does not re-render for nothing', async () => {
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40)
+    expect(recentBenchmarks(3, 40)).toBe(recentBenchmarks(3, 40))
+    expect(recentBenchmarks(3, 25)).toBe(recentBenchmarks(3, 25))
+  })
+
+  it('keeps what it had when a later fetch fails', async () => {
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40)
+    h.errorOnce = true
+    await refreshRecentBenchmarks(3, 40)
+    expect(recentBenchmarks(3, 40)).toHaveLength(2)
+  })
+
+  it('clearing leaves out everything fetched, and only a newer benchmark is asked for after it', async () => {
+    const newest = '2026-12-20T10:00:00.123456+00:00'
+    h.responses['3_40'] = { data: [{ source_catalog_id: 'new', created_at: newest }, rows[1]], error: null }
+    await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
+    clearNewBenchmarks(3, 40)
+    expect(recentBenchmarks(3, 40)).toEqual([])
+    // The server's own stamp, to the microsecond: a rounded one would ask for the newest again.
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe(newest)
+    h.calls = []
+    await refreshRecentBenchmarks(3, 40, at('2026-12-23T08:00:00Z'))
+    expect(h.calls[0].gt).toBe(newest)
+  })
+
+  it('clearing also clears the catalog banner’s unseen events', async () => {
+    localStorage.setItem('benchmarkSeen_3_40', '2026-12-01T00:00:00.000Z')
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
+    await refreshRecentBenchmarks(3, 40)
+    expect(unseenCount(3, 40)).toBeGreaterThan(0)
+    clearNewBenchmarks(3, 40)
+    expect(unseenCount(3, 40)).toBe(0)
+  })
+
+  it('a clear gives way once the visits have moved past it', async () => {
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
+    clearNewBenchmarks(3, 40)
+    recordNewBenchmarksVisit(3, 40, at('2027-01-10T08:00:00Z'))
+    recordNewBenchmarksVisit(3, 40, at('2027-03-01T08:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-03-01T08:00:00Z'))).toBe('2027-01-10T08:00:00.000Z')
+  })
+
+  it('clearing with nothing fetched does nothing', () => {
+    clearNewBenchmarks(3, 40)
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+  })
+
+  it('another account starts as a new device', () => {
+    syncBenchmarkNewsIdentity('user-a')
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    syncBenchmarkNewsIdentity('user-b')
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+  })
+
+  it('an account back after a launch that read as signed out finds its visits and its clear', async () => {
+    // An offline launch with an expired session reports signed out, then the account again.
+    syncBenchmarkNewsIdentity('user-a')
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
+    clearNewBenchmarks(3, 40)
+    syncBenchmarkNewsIdentity(null)
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T09:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+    syncBenchmarkNewsIdentity('user-a')
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T10:00:00Z'))).toBe('2026-12-20T10:00:00+00:00')
+  })
+
+  it('tells its readers when the account changes', () => {
+    syncBenchmarkNewsIdentity('user-a')
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    const { result } = renderHook(() => useNewBenchmarksSince(3, 40))
+    expect(result.current).toBe('2026-10-01T09:00:00.000Z')
+    act(() => syncBenchmarkNewsIdentity('user-b'))
+    expect(result.current).toBe(newBenchmarksCutoff())
   })
 })

@@ -2,7 +2,7 @@
 // catalog from the board's persisted angle and cold-launch filters; every place that opens a
 // board's catalog (Home, the boards drawer, the nav Search button, a session landing) goes
 // through it, so they all reproduce it identically. `newBenchmarksSearch` is the search for the new-benchmarks view
-// that Home's chip and the catalog banner open.
+// that Home's "New benchmarks" section and the catalog banner open.
 
 import { boardByLayoutId, defaultAngle, type CatalogBoardDef } from '../board/boards'
 import { getAngle } from '../board/boardStore'
@@ -37,12 +37,13 @@ export function catalogNavTarget(board: CatalogBoardDef) {
 }
 
 /** The search for a slab's new-benchmarks view: the other filters reset, no problem open,
- *  and `newSince` = the slab's watermark as it stands. Build it BEFORE `markSeen` advances
- *  the watermark, or the view comes up empty. */
-export function newBenchmarksSearch(layoutId: number, angle: number) {
+ *  and `newSince` = `since`. The catalog banner leaves `since` out and gets the slab's
+ *  watermark as it stands: build that one BEFORE `markSeen` advances the watermark, or the
+ *  view comes up empty. Home's section passes where its list starts. */
+export function newBenchmarksSearch(layoutId: number, angle: number, since?: string) {
   return {
     ...filtersToSearch(DEFAULT_FILTERS),
     problem: '',
-    newSince: getWatermark(layoutId, angle) ?? new Date().toISOString(),
+    newSince: since ?? getWatermark(layoutId, angle) ?? new Date().toISOString(),
   }
 }

@@ -147,13 +147,12 @@ logbook import) highlights none.
 **Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
 bottom:
 
+- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
+  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
 - **The active board's card:** its picture (installed hold sets, the same height on every
   board), full name, the setup line the add page uses (`40° · all hold sets` or
   `25° · 3 of 7 hold sets`, `setupSummary`), a "Browse problems" line and an arrow. The
-  whole card opens its catalog (via `catalogNavTarget`). While the board has unseen new
-  benchmarks at its angle (`unseenCount`, the raw count the drawer's tile mark uses), an amber
-  chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
-  catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
+  whole card opens its catalog (via `catalogNavTarget`).
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
   active or when there is nothing to resume. As in the drawer, a tapped row stays up reading
   "Resuming…" while the server checks it, and a session that has ended gives way to "That
@@ -162,8 +161,30 @@ bottom:
   it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
-- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
-  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
+- **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
+  angle, in the catalog's rows (`CatalogRow`), at most three.
+  - **How long one stays:** 30 days from the first visit to Home that could show it. Opened
+    often, that is 30 days from the day it became a benchmark in our catalog. After a long
+    time away, everything added since the last visit is listed, for 30 days from the
+    return. A device new to the board and angle starts with the last 30 days.
+  - **Which ones:** the ones climbable on the installed hold sets that the climber has not
+    sent. Signed in, the list waits for the logbook, so a sent one never shows and then
+    goes; signed out, nothing counts as sent.
+  - **Order** (`home/newBenchmarkOrder.ts`): around the climber's hardest send on the board
+    first (one grade step below it to one above), then down to three steps below, then the
+    rest, nearest first; inside each, newest first, then most repeats. With no sends: newest
+    first, then most repeats.
+  - **A row** opens that problem inside the catalog's `?newSince` view of the listed ones.
+    The section stays.
+  - **"All 4"** beside the heading, only with more than three, opens that view. It also
+    advances the slab's watermark, so the catalog banner does not announce the same
+    benchmarks above them. The view also lists the sent ones, so it can hold more rows than
+    the link counts.
+  - **The X** beside the heading clears the section: everything listed is gone for good, and
+    only a benchmark added later brings the section back. It advances the watermark too.
+  - With nothing to list the section is hidden.
+  - The rows come from the device's catalog cache; when it lacks one, or holds one from
+    before it became a benchmark, Home runs one `syncSlab`.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
@@ -376,15 +397,23 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   (`beforeinstallprompt`) never fires on iOS, where `FullscreenTipBanner` lives. All suppress once
   `isStandalone()`.
 - **New-benchmark surfaces** (`web/src/catalog/benchmarkNewsStore.ts`) — a public-read events
-  table (`benchmark_events`, migration 0018) drives three UI surfaces off the same source:
-  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, an amber sparkle on
+  table (`benchmark_events`, migration 0018) drives four UI surfaces off the same source:
+  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, Home's "New
+  benchmarks" section for the active slab, an amber sparkle on
   each such board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
   renders only problems promoted after that timestamp. The device-local watermark (one per
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
   uninstalled hold sets) all advance the watermark, which drops the banner + tile mark in the same
-  frame. `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
+  frame. Home's section does not go by the watermark. The device keeps the last visit to
+  Home of each day per slab, and the date of a clear, in
+  `benchmarkHome_${userId or 'anon'}_${layoutId}_${angle}`: per account, so another account
+  starts as a new device, and not wiped on sign-out as the watermarks are.
+  `newBenchmarksSince` turns those into the one date the section lists from: the
+  newest visit that is 30 days old, or the clear if that is later. Its "All N" link and its
+  clear button advance the watermark like the banner's "View".
+  `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the
   events resolve to ids the slab doesn't yet have (events row can precede slab rows locally).
