@@ -3,7 +3,7 @@
 // the iOS Home logbook section + full LogbookView combined onto one screen. Data comes
 // straight from the shared Supabase `ascents` table (online-first; see ascents.ts).
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useAuth } from '../auth/AuthProvider'
 import { SignInPanel } from '../auth/SignInPanel'
@@ -177,46 +177,25 @@ export function LogbookScreen() {
     )
   }
 
-  // ── Loading (initial) ───────────────────────────────────────────────────────
+  // The three states below swap only the content. The edit sheet and the problem drawer are
+  // rendered once, after it: a reload or a delete can change the state while one of them is
+  // open, and rebuilding it would lose what is typed there, or the error it is about to show.
+  let content: ReactNode
   if (isRestoring || (dataStatus === 'loading' && ascents.length === 0) || !ready) {
-    return (
-      <div className="flex flex-1 flex-col px-3">
-        {header}
+    // ── Loading (initial) ─────────────────────────────────────────────────────
+    content = (
+      <>
         <Skeleton className="h-[220px] w-full rounded-lg" />
         <div className="mt-4 space-y-2">
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
         </div>
-      </div>
+      </>
     )
-  }
-
-  const problemDrawer = (
-    <Drawer open={current !== undefined} onOpenChange={(open) => !open && closeDrawer()} showSwipeHandle>
-      <DrawerContent>
-        <DrawerTitle className="sr-only">Problem details</DrawerTitle>
-        <div className="max-h-[85vh] overflow-y-auto px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-          {current && (
-            <ProblemDetail
-              problem={current}
-              displayed={displayed}
-              board={activeBoard}
-              angle={current.angle}
-              favoriteIds={favoriteIds}
-              sentIds={sentIds}
-              onNavigate={showProblem}
-            />
-          )}
-        </div>
-      </DrawerContent>
-    </Drawer>
-  )
-
-  // ── Empty: nothing logged anywhere, or nothing at this board and angle ──────────
-  if (boardAscents.length === 0) {
-    return (
-      <div className="flex flex-1 flex-col px-3">
-        {header}
+  } else if (boardAscents.length === 0) {
+    // ── Empty: nothing logged anywhere, or nothing at this board and angle ──────
+    content = (
+      <>
         {otherAngle.length > 0 && (
           <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
         )}
@@ -227,78 +206,97 @@ export function LogbookScreen() {
           className={otherAngle.length > 0 ? undefined : 'mt-6'}
         />
         {ascents.length === 0 && error && <ErrorNote error={error} />}
-        {problemDrawer}
-      </div>
+      </>
+    )
+  } else {
+    // ── Logbook ───────────────────────────────────────────────────────────────
+    content = (
+      <>
+        <MoonBoardImportBanner />
+
+        <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
+
+        {hasSends && (
+          <section className="mb-4 rounded-lg border border-border p-3">
+            <GradePyramid ascents={boardAscents} />
+          </section>
+        )}
+
+        {otherAngle.length > 0 && (
+          <p className="mb-3 px-1 text-xs text-muted-foreground">
+            {otherAngle.length} more logged at {getOtherAngle(activeBoard)}°. Change the board’s angle to see{' '}
+            {otherAngle.length === 1 ? 'it' : 'them'}.
+          </p>
+        )}
+
+        <div className="space-y-4">
+          {daySessions.map((session) => {
+            // This day's pager domain: its resolvable problems, deduped, in on-screen
+            // order. Tapping any row in the session pages within exactly this list.
+            const sessionProblems = resolveSession(session.ascents, catalogById)
+            return (
+              <section key={session.dayKey}>
+                <h2 className="px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {session.title}
+                </h2>
+                <div className="overflow-hidden rounded-lg border border-border">
+                  {session.ascents.map((ascent) => {
+                    // Only rows whose catalog entry resolved open the detail drawer; a
+                    // user-created or uncached row gets no onSelect (not tappable).
+                    const catalog = ascent.sourceCatalogId
+                      ? catalogById.get(ascent.sourceCatalogId)
+                      : undefined
+                    return (
+                      <AscentRow
+                        key={ascent.id}
+                        ascent={ascent}
+                        catalog={catalog}
+                        board={activeBoard}
+                        showThumbnail={showThumbnails}
+                        hasPriorHistory={historyIds.has(ascent.id)}
+                        onEdit={openEdit}
+                        onSelect={
+                          catalog
+                            ? () => openProblem(ascent.sourceCatalogId as string, sessionProblems)
+                            : undefined
+                        }
+                      />
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+
+        {error && <ErrorNote error={error} />}
+      </>
     )
   }
 
-  // ── Logbook ─────────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-1 flex-col px-3">
       {header}
-
-      <MoonBoardImportBanner />
-
-      <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
-
-      {hasSends && (
-        <section className="mb-4 rounded-lg border border-border p-3">
-          <GradePyramid ascents={boardAscents} />
-        </section>
-      )}
-
-      {otherAngle.length > 0 && (
-        <p className="mb-3 px-1 text-xs text-muted-foreground">
-          {otherAngle.length} more logged at {getOtherAngle(activeBoard)}°. Change the board’s angle to see{' '}
-          {otherAngle.length === 1 ? 'it' : 'them'}.
-        </p>
-      )}
-
-      <div className="space-y-4">
-        {daySessions.map((session) => {
-          // This day's pager domain: its resolvable problems, deduped, in on-screen
-          // order. Tapping any row in the session pages within exactly this list.
-          const sessionProblems = resolveSession(session.ascents, catalogById)
-          return (
-            <section key={session.dayKey}>
-              <h2 className="px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {session.title}
-              </h2>
-              <div className="overflow-hidden rounded-lg border border-border">
-                {session.ascents.map((ascent) => {
-                  // Only rows whose catalog entry resolved open the detail drawer; a
-                  // user-created or uncached row gets no onSelect (not tappable).
-                  const catalog = ascent.sourceCatalogId
-                    ? catalogById.get(ascent.sourceCatalogId)
-                    : undefined
-                  return (
-                    <AscentRow
-                      key={ascent.id}
-                      ascent={ascent}
-                      catalog={catalog}
-                      board={activeBoard}
-                      showThumbnail={showThumbnails}
-                      hasPriorHistory={historyIds.has(ascent.id)}
-                      onEdit={openEdit}
-                      onSelect={
-                        catalog
-                          ? () => openProblem(ascent.sourceCatalogId as string, sessionProblems)
-                          : undefined
-                      }
-                    />
-                  )
-                })}
-              </div>
-            </section>
-          )
-        })}
-      </div>
-
-      {error && <ErrorNote error={error} />}
-
+      {content}
       <LogAscentSheet open={sheetOpen} onOpenChange={setSheetOpen} target={target} />
-
-      {problemDrawer}
+      <Drawer open={current !== undefined} onOpenChange={(open) => !open && closeDrawer()} showSwipeHandle>
+        <DrawerContent>
+          <DrawerTitle className="sr-only">Problem details</DrawerTitle>
+          <div className="max-h-[85vh] overflow-y-auto px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+            {current && (
+              <ProblemDetail
+                problem={current}
+                displayed={displayed}
+                board={activeBoard}
+                angle={current.angle}
+                favoriteIds={favoriteIds}
+                sentIds={sentIds}
+                onNavigate={showProblem}
+              />
+            )}
+          </div>
+        </DrawerContent>
+      </Drawer>
     </div>
   )
 }
