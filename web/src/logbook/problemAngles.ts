@@ -17,6 +17,8 @@ import type { Ascent } from './ascents'
 const STORAGE_KEY = 'problemAngles'
 /** Ids per request: they travel in the URL. */
 const BATCH = 100
+/** Longest wait for the device's database, and then for the server: the screens show no climbs
+ *  until the lookup is done, so neither may keep it open. */
 const TIMEOUT_MS = 5000
 
 /** Problem id → angle; null = looked for and not found (tried again on the next visit). */
@@ -69,11 +71,27 @@ async function fetchAngles(ids: string[]): Promise<[string, number][]> {
   return pages.flat()
 }
 
+/** The problems this device has cached; none if its database fails or doesn't answer in time. */
+async function readCached(ids: string[]): Promise<Map<string, { angle: number }>> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const none = new Map<string, { angle: number }>()
+  const tooLong = new Promise<typeof none>((resolve) => {
+    timer = setTimeout(() => resolve(none), TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([getCatalogProblemsByIds(ids), tooLong])
+  } catch {
+    return none
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Look up the angles not known yet: the cache first, then the server for the rest. */
 export async function resolveAngles(ids: string[]): Promise<void> {
   const wanted = [...new Set(ids)].filter((id) => typeof angles.get(id) !== 'number')
   if (wanted.length === 0) return
-  const cached = await getCatalogProblemsByIds(wanted).catch(() => new Map<string, never>())
+  const cached = await readCached(wanted)
   if (cached.size > 0) publish([...cached].map(([id, p]) => [id, p.angle]))
 
   const missing = wanted.filter((id) => !cached.has(id))

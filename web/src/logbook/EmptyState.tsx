@@ -33,11 +33,12 @@ export function EmptyState({
 }
 
 /** Nothing logged on the board at its angle: nothing at all, or only at its other angle or on
- *  other boards. Either way it offers the import from the MoonBoard app. */
+ *  other boards. Either way it offers the import from the MoonBoard app, unless told not to. */
 export function NoAscents({
   board,
   loggedElsewhere,
   otherAngleCount,
+  offerImport = true,
   heading,
   className,
 }: {
@@ -46,12 +47,14 @@ export function NoAscents({
   loggedElsewhere: boolean
   /** Ascents on this board at its other angle. */
   otherAngleCount: number
+  /** False where the screen already shows the import. */
+  offerImport?: boolean
   heading?: 'h2' | 'h3'
   className?: string
 }) {
   const navigate = useNavigate()
   const angle = getAngle(board)
-  const importButton = (
+  const importButton = offerImport && (
     <Button variant="outline" onClick={() => void navigate({ to: '/logbook/import' })}>
       Import from MoonBoard
     </Button>

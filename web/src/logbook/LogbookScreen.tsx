@@ -51,12 +51,19 @@ export function LogbookScreen() {
   // The pyramid + list follow the active board and the angle it is set to.
   const { ascents: boardAscents, otherAngle, ready } = useAngleAscents(ascents, activeBoard)
 
+  // Every climb on the active board, at either angle.
+  const onBoard = useMemo(
+    () => ascents.filter((a) => a.boardLayoutId === activeBoard.layoutId),
+    [ascents, activeBoard.layoutId],
+  )
+
   // Enrich rows with cached catalog entries (setter / benchmark / thumbnail). Scoped to
   // the *active board's* ascents — not all ascents — so a `?problem` deep-link can only
   // ever resolve to a problem on the active board, never another board's holds rendered
-  // on this board's grid (the drawer renders `board={activeBoard}`).
+  // on this board's grid (the drawer renders `board={activeBoard}`). Both angles, so an
+  // address kept from before the board's angle was changed still opens its problem.
   useEffect(() => {
-    const ids = boardAscents.map((a) => a.sourceCatalogId).filter((x): x is string => x !== null)
+    const ids = onBoard.map((a) => a.sourceCatalogId).filter((x): x is string => x !== null)
     if (ids.length === 0) {
       setCatalogById(new Map())
       return
@@ -72,7 +79,7 @@ export function LogbookScreen() {
     return () => {
       cancelled = true
     }
-  }, [boardAscents])
+  }, [onBoard])
   const daySessions = useMemo(() => sessions(boardAscents), [boardAscents])
   // Rows whose problem has earlier logged history — their one-try sends read
   // "Session flash" (flash stays reserved for never-tried problems).
@@ -113,11 +120,11 @@ export function LogbookScreen() {
   const sentIds = useMemo(
     () =>
       new Set(
-        boardAscents
+        onBoard
           .filter((a) => a.sent && a.sourceCatalogId)
           .map((a) => a.sourceCatalogId as string),
       ),
-    [boardAscents],
+    [onBoard],
   )
 
   // The board name only belongs here once the active board is one the user added —
@@ -184,18 +191,43 @@ export function LogbookScreen() {
     )
   }
 
+  const problemDrawer = (
+    <Drawer open={current !== undefined} onOpenChange={(open) => !open && closeDrawer()} showSwipeHandle>
+      <DrawerContent>
+        <DrawerTitle className="sr-only">Problem details</DrawerTitle>
+        <div className="max-h-[85vh] overflow-y-auto px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          {current && (
+            <ProblemDetail
+              problem={current}
+              displayed={displayed}
+              board={activeBoard}
+              angle={current.angle}
+              favoriteIds={favoriteIds}
+              sentIds={sentIds}
+              onNavigate={showProblem}
+            />
+          )}
+        </div>
+      </DrawerContent>
+    </Drawer>
+  )
+
   // ── Empty: nothing logged anywhere, or nothing at this board and angle ──────────
   if (boardAscents.length === 0) {
     return (
       <div className="flex flex-1 flex-col px-3">
         {header}
+        {otherAngle.length > 0 && (
+          <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
+        )}
         <NoAscents
           board={activeBoard}
           loggedElsewhere={ascents.length > 0}
           otherAngleCount={otherAngle.length}
-          className="mt-6"
+          className={otherAngle.length > 0 ? undefined : 'mt-6'}
         />
         {ascents.length === 0 && error && <ErrorNote error={error} />}
+        {problemDrawer}
       </div>
     )
   }
@@ -266,24 +298,7 @@ export function LogbookScreen() {
 
       <LogAscentSheet open={sheetOpen} onOpenChange={setSheetOpen} target={target} />
 
-      <Drawer open={current !== undefined} onOpenChange={(open) => !open && closeDrawer()} showSwipeHandle>
-        <DrawerContent>
-          <DrawerTitle className="sr-only">Problem details</DrawerTitle>
-          <div className="max-h-[85vh] overflow-y-auto px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-            {current && (
-              <ProblemDetail
-                problem={current}
-                displayed={displayed}
-                board={activeBoard}
-                angle={current.angle}
-                favoriteIds={favoriteIds}
-                sentIds={sentIds}
-                onNavigate={showProblem}
-              />
-            )}
-          </div>
-        </DrawerContent>
-      </Drawer>
+      {problemDrawer}
     </div>
   )
 }

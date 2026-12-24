@@ -8,13 +8,17 @@ const h = vi.hoisted(() => ({
   cached: {} as Record<string, number>,
   server: {} as Record<string, number>,
   offline: false,
+  /** The device's database never answers. */
+  cacheStuck: false,
   /** When set, a request waits for its own release before answering. */
   held: null as null | ((offline: boolean) => void)[],
   asked: [] as string[][],
 }))
 vi.mock('../catalog/catalogSync', () => ({
-  getCatalogProblemsByIds: async (ids: string[]) =>
-    new Map(ids.filter((id) => id in h.cached).map((id) => [id, { angle: h.cached[id] }])),
+  getCatalogProblemsByIds: async (ids: string[]) => {
+    if (h.cacheStuck) await new Promise(() => {})
+    return new Map(ids.filter((id) => id in h.cached).map((id) => [id, { angle: h.cached[id] }]))
+  },
 }))
 vi.mock('../supabase/client', () => ({
   supabase: {
@@ -45,7 +49,7 @@ const climb = (id: string | null, layoutId = board.layoutId) =>
 let useAngleAscents: typeof import('./problemAngles').useAngleAscents
 let resolveAngles: typeof import('./problemAngles').resolveAngles
 beforeEach(async () => {
-  Object.assign(h, { cached: {}, server: {}, offline: false, held: null, asked: [] })
+  Object.assign(h, { cached: {}, server: {}, offline: false, cacheStuck: false, held: null, asked: [] })
   localStorage.clear()
   vi.resetModules()
   ;({ useAngleAscents, resolveAngles } = await import('./problemAngles'))
@@ -132,5 +136,20 @@ describe('useAngleAscents', () => {
     await waitFor(() => expect(result.current.ready).toBe(true))
     rerender({ all: [...first, climb('b')] })
     expect(result.current.ready).toBe(true)
+  })
+
+  it('goes on to the server when the device’s database never answers', async () => {
+    vi.useFakeTimers()
+    try {
+      h.cacheStuck = true
+      h.server = { a: 40, b: 25 }
+      const all = [climb('a'), climb('b')]
+      const { result } = renderHook(() => useAngleAscents(all, board))
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(result.current.ready).toBe(true)
+      expect(shown(result.current)).toEqual(['a'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

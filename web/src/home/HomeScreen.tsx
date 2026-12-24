@@ -10,7 +10,8 @@
 //   used it, then the status of their request and how it ended;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
-//   state (`NoAscents`), unless the import above has something to show.
+//   state (`NoAscents`). While the import above has something to show, that appears only to
+//   say that there are climbs at the board's other angle.
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
@@ -90,7 +91,7 @@ export function HomeScreen() {
       <ResumeSessions />
       {!activeSession && <JoinSessionRow />}
       <HomeImport view={homeImport} />
-      <LastSessionOrSignIn board={board} hideEmpty={homeImport.card !== null || homeImport.pending} />
+      <LastSessionOrSignIn board={board} importAbove={homeImport.card !== null || homeImport.pending} />
     </div>
   )
 }
@@ -99,11 +100,11 @@ export function HomeScreen() {
 
 function LastSessionOrSignIn({
   board,
-  hideEmpty,
+  importAbove,
 }: {
   board: CatalogBoardDef
   /** An import card is, or may be about to be, above: the empty state would offer the import twice. */
-  hideEmpty: boolean
+  importAbove: boolean
 }) {
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
@@ -123,7 +124,10 @@ function LastSessionOrSignIn({
     return <LastSession board={board} boardAscents={boardAscents} otherAngle={otherAngle} />
   }
   // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce || hideEmpty) return null
+  if (!loadedOnce) return null
+  // Under an import card the empty state goes, unless it says where the climbs are: at the
+  // other angle, perhaps the ones that very import added.
+  if (importAbove && otherAngle.length === 0) return null
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
@@ -131,6 +135,7 @@ function LastSessionOrSignIn({
         board={board}
         loggedElsewhere={ascents.length > 0}
         otherAngleCount={otherAngle.length}
+        offerImport={!importAbove}
         heading="h3"
       />
     </section>

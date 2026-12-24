@@ -456,6 +456,15 @@ describe('HomeScreen — last session', () => {
     expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
   })
 
+  it('with climbs only at the other angle, says so under an import card, without a second import button', async () => {
+    h.importView = { card: 'ending', pending: false }
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByText('You have 1 logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import from MoonBoard' })).toBeNull()
+  })
+
   it('with climbs only on other boards, the empty state names this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
     render(<HomeScreen />)
