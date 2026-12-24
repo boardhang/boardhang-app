@@ -86,8 +86,8 @@ needs a secure context — desktop Chrome/Edge, Android Chrome, or iPhone via Bl
   [web/CLAUDE.md](web/CLAUDE.md); don't rename that slug or deploys break.) **Dev**
   (`okrkgbzmdrmsfgctsari`, the "boardhang-dev" project, eu-west-1) is what local `web/.env`
   points at, so `npm run dev` never touches live data. Vercel injects its own
-  env at build time and ignores `web/.env`: the live app and pull request previews use prod, and
-  the test build of `main` uses dev ([docs/releases.md](docs/releases.md)). To recreate/reseed a dev project: apply every `supabase/migrations/*.sql` in order, then
+  env at build time and ignores `web/.env`: the live app uses prod, and
+  the test build of `main` and pull request previews use dev ([docs/releases.md](docs/releases.md)). To recreate/reseed a dev project: apply every `supabase/migrations/*.sql` in order, then
   deploy the committed snapshots with `scripts/import_catalog.py --all --apply` (every row is an
   insert on an empty table; see [docs/catalog-data-pipeline.md](docs/catalog-data-pipeline.md)).
   The **service_role** key it needs is a full-access secret — pass it inline, never commit it,

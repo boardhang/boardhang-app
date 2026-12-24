@@ -7,11 +7,15 @@ Merging to `main` does not reach users. They get a change when `main` is merged 
 | --- | --- | --- | --- |
 | `main` | Everything finished, waiting for the next release | The test build: <https://boardly-git-main-skepparpaulbertil-1035s-projects.vercel.app> | dev |
 | `production` | What users have | <https://www.boardhang.app> | production |
-| any other branch | One pull request | Its own Vercel preview | **production** |
+| any other branch | One pull request | Its own Vercel preview | dev |
 
-Vercel builds all three by itself. The test build uses dev because of two Preview variables
-in the `boardly` project that apply to the branch `main` only (`VITE_SUPABASE_URL`,
-`VITE_SUPABASE_ANON_KEY`). Dev has its own accounts, so sign up there separately.
+Vercel builds all three by itself. In the `boardly` project, `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` have one value for Preview (dev) and one for Production. Dev has its
+own accounts, so sign up there separately.
+
+**Apply a new migration to dev by hand before merging it to `main`**, or earlier if its pull
+request's preview needs it. Every preview shares dev, so there too a migration must not break
+the code already on `main`. Production gets it at the release.
 
 **Only merge to `main` what could ship tomorrow.** A release takes everything on `main`, so
 one unfinished feature holds back the rest. Larger work goes in switched off.
@@ -43,6 +47,16 @@ once and are not part of a release.
 Branch from `production`, raise the last number of the version, and open the pull request
 into `production`. After it ships, merge `production` back into `main` through a pull
 request, also with a merge commit, or the next release will conflict.
+
+If a file in `.github/workflows/` differs between the fix and `main`, GitHub does not let the
+`Release` workflow create the release, and its run fails. The fix is still live. Create the
+release by hand, or the version check will accept the same number again:
+
+```sh
+gh release create v<x.y.z> --target <merge commit on production> --title v<x.y.z> --generate-notes
+```
+
+If GitHub refuses that too, run `gh auth refresh -s workflow` and try again.
 
 ## Undoing a release
 
