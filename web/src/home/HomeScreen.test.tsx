@@ -19,7 +19,6 @@ const h = vi.hoisted(() => ({
   rosters: {} as Record<string, unknown[]>,
   ascents: [] as unknown[],
   ascentsStatus: 'loaded' as string,
-  loadAscents: vi.fn(async () => {}),
   clearStatusChips: vi.fn(),
   /** The last 30 days' new benchmarks by `layoutId:angle`, newest first. Each array keeps its identity. */
   recent: {} as Record<string, Array<{ sourceCatalogId: string; createdAt: string }>>,
@@ -81,7 +80,6 @@ vi.mock('../sessions/sessionNav', () => ({
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
   useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
-  loadAscents: () => h.loadAscents(),
 }))
 const cachedProblems = (ids: string[]) =>
   new Map(
@@ -198,7 +196,6 @@ beforeEach(() => {
   h.importView = { card: null, pending: false }
   h.navigate.mockClear()
   h.refreshRecent.mockClear()
-  h.loadAscents.mockClear()
   h.clearStatusChips.mockClear()
   h.markSeen.mockClear()
   h.since = '2026-11-22T00:00:00.000Z'
@@ -554,20 +551,6 @@ describe('HomeScreen — new benchmarks', () => {
     rerender(<HomeScreen />)
     await act(async () => {})
     expect(h.refreshRecent).toHaveBeenCalledTimes(4)
-  })
-
-  it('loads a logbook that failed to load again too, and only that one', async () => {
-    const back = () => {
-      act(() => void window.dispatchEvent(new Event('online')))
-      act(() => void document.dispatchEvent(new Event('visibilitychange')))
-    }
-    const { rerender } = render(<HomeScreen />)
-    back()
-    expect(h.loadAscents).not.toHaveBeenCalled()
-    h.ascentsStatus = 'error'
-    rerender(<HomeScreen />)
-    back()
-    expect(h.loadAscents).toHaveBeenCalledTimes(2)
   })
 
   it('marks the ones in the active session’s queue', async () => {

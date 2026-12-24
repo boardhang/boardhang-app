@@ -36,7 +36,7 @@ import {
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
 import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from '../catalog/catalogSync'
-import { loadAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
+import { useEnsureAscentsLoaded } from '../logbook/ascents'
 import { sendsKnown } from '../logbook/sendsKnown'
 import { useSessionQueue } from '../sessions/queueStore'
 import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
@@ -164,21 +164,6 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
 
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents, failed } = useEnsureAscentsLoaded()
-  // Nothing else loads a logbook again that failed to, and until it has loaded, sent
-  // benchmarks are listed as new.
-  useEffect(() => {
-    if (logbookStatus !== 'error') return
-    const retry = () => void loadAscents()
-    const retryIfVisible = () => {
-      if (document.visibilityState === 'visible') retry()
-    }
-    document.addEventListener('visibilitychange', retryIfVisible)
-    window.addEventListener('online', retry)
-    return () => {
-      document.removeEventListener('visibilitychange', retryIfVisible)
-      window.removeEventListener('online', retry)
-    }
-  }, [logbookStatus])
   const known = sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
 
   const listed = useMemo((): Listed => {

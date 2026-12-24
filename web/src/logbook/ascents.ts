@@ -889,5 +889,21 @@ export function useEnsureAscentsLoaded(): AscentsState {
     if (signedIn) void loadAscents()
     else resetAscents()
   }, [signedIn, isRestoring])
-  return useAscents()
+  const ascents = useAscents()
+  // A load that failed is tried again when the connection returns or the app comes back to
+  // the front: until one succeeds, no screen knows what has been sent.
+  const owed = signedIn && ascents.status === 'error'
+  useEffect(() => {
+    if (!owed) return
+    const retry = () => {
+      if (document.visibilityState === 'visible') void loadAscents()
+    }
+    document.addEventListener('visibilitychange', retry)
+    window.addEventListener('online', retry)
+    return () => {
+      document.removeEventListener('visibilitychange', retry)
+      window.removeEventListener('online', retry)
+    }
+  }, [owed])
+  return ascents
 }

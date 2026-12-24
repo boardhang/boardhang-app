@@ -198,7 +198,8 @@ bottom:
     marker, as in the catalog.
   - The section is fetched again when the app comes back to the front, when the connection
     returns and when the account changes. A logbook that failed to load is loaded again at
-    the first two as well; the section stays up meanwhile.
+    the first two as well, on every screen that uses it (`useEnsureAscentsLoaded`); the
+    section stays up meanwhile.
   - A visit goes on record, and so starts the 30 days, in one place: when Home is in front
     of the climber and the section has settled, with something to list or not. Settled means
     that the server has answered this visit, the logbook is known, and the catalog cache
