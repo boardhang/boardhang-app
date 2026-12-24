@@ -52,6 +52,19 @@ function subscribe(l: () => void): () => void {
   return () => listeners.delete(l)
 }
 
+/** `work`, or a rejection once it has taken too long. */
+async function inTime<T>(work: PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tooLong = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timed out')), TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([work, tooLong])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** The server's answers; `failed` when any of the requests got none. */
 async function fetchAngles(ids: string[]): Promise<{ found: [string, number][]; failed: boolean }> {
   if (!supabase) return { found: [], failed: false }
@@ -62,11 +75,15 @@ async function fetchAngles(ids: string[]): Promise<{ found: [string, number][]; 
   const pages = await Promise.all(
     batches.map(async (batch): Promise<[string, number][]> => {
       try {
-        const { data, error } = await client
-          .from('catalog_problems')
-          .select('source_catalog_id, angle')
-          .in('source_catalog_id', batch)
-          .abortSignal(AbortSignal.timeout(TIMEOUT_MS))
+        // The abort ends the request itself, but not the token refresh supabase-js may do
+        // before it, which can take 30 s on a bad connection.
+        const { data, error } = await inTime(
+          client
+            .from('catalog_problems')
+            .select('source_catalog_id, angle')
+            .in('source_catalog_id', batch)
+            .abortSignal(AbortSignal.timeout(TIMEOUT_MS)),
+        )
         if (error) failed = true
         return (data ?? []).map((r) => [r.source_catalog_id as string, r.angle as number])
       } catch {
@@ -80,17 +97,10 @@ async function fetchAngles(ids: string[]): Promise<{ found: [string, number][]; 
 
 /** The problems this device has cached; none if its database fails or doesn't answer in time. */
 async function readCached(ids: string[]): Promise<Map<string, { angle: number }>> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const none = new Map<string, { angle: number }>()
-  const tooLong = new Promise<typeof none>((resolve) => {
-    timer = setTimeout(() => resolve(none), TIMEOUT_MS)
-  })
   try {
-    return await Promise.race([getCatalogProblemsByIds(ids), tooLong])
+    return await inTime(getCatalogProblemsByIds(ids))
   } catch {
-    return none
-  } finally {
-    clearTimeout(timer)
+    return new Map()
   }
 }
 

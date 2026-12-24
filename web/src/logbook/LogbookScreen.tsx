@@ -205,7 +205,7 @@ export function LogbookScreen() {
           otherAngleCount={otherAngle.length}
           className={otherAngle.length > 0 ? undefined : 'mt-6'}
         />
-        {ascents.length === 0 && error && <ErrorNote error={error} />}
+        {error && <ErrorNote error={error} />}
       </>
     )
   } else {

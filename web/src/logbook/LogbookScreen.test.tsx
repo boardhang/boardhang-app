@@ -535,4 +535,17 @@ describe('LogbookScreen — the board’s angle', () => {
     render(<LogbookScreen />)
     expect(await screen.findByTestId('detail')).toHaveAttribute('data-ids', 'angle-steep6')
   })
+
+  it('shows a failed reload when the climbs are all at the other angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep7', 'STEEP SEVEN')]
+    ascentsState.status = 'error'
+    ascentsState.error = 'reload failed'
+    catalogMap = new Map([entry('steep7', 40)])
+    setAngle(board.layoutId, 25)
+    render(<LogbookScreen />)
+    expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
+    expect(screen.getByText(/reload failed/)).toBeInTheDocument()
+  })
 })

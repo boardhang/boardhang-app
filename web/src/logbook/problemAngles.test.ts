@@ -206,4 +206,24 @@ describe('useAngleAscents', () => {
       vi.useRealTimers()
     }
   })
+
+  it('stops waiting when the server call never settles, and asks again', async () => {
+    vi.useFakeTimers()
+    try {
+      // supabase-js refreshes an expired token before the request, out of the abort's reach.
+      h.held = []
+      h.server = { slab: 25 }
+      const all = [climb('slab')]
+      const { result } = renderHook(() => useAngleAscents(all, board))
+      await act(() => vi.advanceTimersByTimeAsync(6000))
+      expect(result.current.ready).toBe(true)
+      expect(shown(result.current)).toEqual(['slab'])
+      h.held = null
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(shown(result.current)).toEqual([])
+      expect(result.current.otherAngle).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
