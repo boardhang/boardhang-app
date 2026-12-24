@@ -1,4 +1,4 @@
-// The Logbook tab: the signed-in user's climbing history for the active board —
+// The Logbook tab: the signed-in user's climbing history for the active board at its angle —
 // a grade pyramid on top, then every day-session below with its ascent rows. Mirrors
 // the iOS Home logbook section + full LogbookView combined onto one screen. Data comes
 // straight from the shared Supabase `ascents` table (online-first; see ascents.ts).
@@ -7,7 +7,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useAuth } from '../auth/AuthProvider'
 import { SignInPanel } from '../auth/SignInPanel'
-import { useBoardStore } from '../board/boardStore'
+import { hasAngleChoice } from '../board/boards'
+import { getAngle, useBoardStore } from '../board/boardStore'
 import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
 import { useFavorites } from '../catalog/favoritesStore'
 import { ProblemDetail } from '../catalog/ProblemDetail'
@@ -24,6 +25,7 @@ import { GradePyramid } from './GradePyramid'
 import { LogAscentSheet, type LogTarget } from './LogAscentSheet'
 import { ImportNoticeCard } from './loginImport/ImportNoticeCard'
 import { MoonBoardImportBanner } from './MoonBoardImportBanner'
+import { useAngleAscents } from './problemAngles'
 import { priorHistoryIds } from './problemHistory'
 import { sessions } from './sessions'
 
@@ -46,11 +48,8 @@ export function LogbookScreen() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [catalogById, setCatalogById] = useState<Map<string, CatalogProblem>>(new Map())
 
-  // Board-scoped view, mirroring iOS (the pyramid + list follow the active board).
-  const boardAscents = useMemo(
-    () => ascents.filter((a) => a.boardLayoutId === activeBoard.layoutId),
-    [ascents, activeBoard.layoutId],
-  )
+  // The pyramid + list follow the active board and the angle it is set to.
+  const { ascents: boardAscents, otherAngleCount, ready } = useAngleAscents(ascents, activeBoard)
 
   // Enrich rows with cached catalog entries (setter / benchmark / thumbnail). Scoped to
   // the *active board's* ascents — not all ascents — so a `?problem` deep-link can only
@@ -128,7 +127,11 @@ export function LogbookScreen() {
       <ImportNoticeCard />
       <div className="mb-3 px-1">
         <h1 className="text-lg font-bold tracking-tight">Logbook</h1>
-        {activeBoardAdded && <p className="text-xs text-muted-foreground">{activeBoard.name}</p>}
+        {activeBoardAdded && (
+          <p className="text-xs text-muted-foreground">
+            {hasAngleChoice(activeBoard) ? `${activeBoard.name} · ${getAngle(activeBoard)}°` : activeBoard.name}
+          </p>
+        )}
       </div>
     </>
   )
@@ -168,7 +171,7 @@ export function LogbookScreen() {
   }
 
   // ── Loading (initial) ───────────────────────────────────────────────────────
-  if (isRestoring || (dataStatus === 'loading' && ascents.length === 0)) {
+  if (isRestoring || (dataStatus === 'loading' && ascents.length === 0) || (!ready && boardAscents.length === 0)) {
     return (
       <div className="flex flex-1 flex-col px-3">
         {header}
@@ -181,12 +184,17 @@ export function LogbookScreen() {
     )
   }
 
-  // ── Empty: nothing logged anywhere, or nothing on the active board ──────────
+  // ── Empty: nothing logged anywhere, or nothing at this board and angle ──────────
   if (boardAscents.length === 0) {
     return (
       <div className="flex flex-1 flex-col px-3">
         {header}
-        <NoAscents boardName={activeBoard.name} loggedElsewhere={ascents.length > 0} className="mt-6" />
+        <NoAscents
+          board={activeBoard}
+          loggedElsewhere={ascents.length > 0}
+          otherAngleCount={otherAngleCount}
+          className="mt-6"
+        />
         {ascents.length === 0 && error && <ErrorNote error={error} />}
       </div>
     )

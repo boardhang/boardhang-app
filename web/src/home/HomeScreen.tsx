@@ -40,6 +40,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { AscentRow } from '../logbook/AscentRow'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
+import { useAngleAscents } from '../logbook/problemAngles'
 import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
 import { JoinSessionRow } from '../sessions/JoinSessionRow'
@@ -106,10 +107,7 @@ function LastSessionOrSignIn({
 }) {
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
-  const boardAscents = useMemo(
-    () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
-    [ascents, board.layoutId],
-  )
+  const { ascents: boardAscents, otherAngleCount, ready } = useAngleAscents(ascents, board)
   // Every visit to Home reloads the logbook, which puts it back to "loading": once it has
   // loaded, keep the empty state up through reloads rather than blink it away. Signing out
   // clears the logbook ("idle"), so the next account starts over.
@@ -121,11 +119,16 @@ function LastSessionOrSignIn({
   if (status === 'signedOut') return <LogbookSignInPrompt />
   if (boardAscents.length > 0) return <LastSession board={board} boardAscents={boardAscents} />
   // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce || hideEmpty) return null
+  if (!loadedOnce || !ready || hideEmpty) return null
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
-      <NoAscents boardName={board.name} loggedElsewhere={ascents.length > 0} heading="h3" />
+      <NoAscents
+        board={board}
+        loggedElsewhere={ascents.length > 0}
+        otherAngleCount={otherAngleCount}
+        heading="h3"
+      />
     </section>
   )
 }

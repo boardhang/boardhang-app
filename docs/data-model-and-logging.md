@@ -166,6 +166,12 @@ in the flash bucket.
 
 - **Logbook** (`LogbookView`) filters ascents by `effectiveBoardLayoutId` (not the raw
   `boardLayoutId`) against the `BoardFilter` CSV — see [multi-board-model.md](multi-board-model.md).
+- **Web: the active board at its angle.** The Logbook tab (list and pyramid) and Home's Last session
+  show the active board's climbs at the angle it is set to (`web/src/logbook/problemAngles.ts`).
+  `ascents` stores no angle; each catalog problem has exactly one, so it is looked up by
+  `source_catalog_id`: in the catalog cache, else on the server (including rows with `deleted` set),
+  whose answers are kept in localStorage (`problemAngles`). A climb whose angle can't be found shows
+  at every angle. When only the other angle has climbs, the empty state says how many.
 - **Grade pyramid** (`GradePyramidView`) includes only `sent == true` ascents, de-dupes to one
   ascent per distinct problem (earliest send kept, keyed by `sourceCatalogID` or `problemName`),
   groups by `problemGrade` (consensus, not the vote), and stacks by try bucket (flash / 2nd / 3rd /

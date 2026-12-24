@@ -65,7 +65,7 @@ vi.mock('../logbook/ascents', () => ({
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   getCatalogProblemsByIds: async (ids: string[]) =>
-    new Map(ids.filter((id) => h.cachedIds === null || h.cachedIds.has(id)).map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds }])),
+    new Map(ids.filter((id) => h.cachedIds === null || h.cachedIds.has(id)).map((id) => [id, { source_catalog_id: id, angle: id.startsWith('p-low') ? 25 : 40, holds: h.cachedHolds }])),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshBenchmarkNews: async () => {},
@@ -80,6 +80,7 @@ vi.mock('../auth/SignInDialog', () => ({
 }))
 
 import { HomeScreen } from './HomeScreen'
+import { resolveAngles } from '../logbook/problemAngles'
 import { lastSessionDay } from './lastSessionDay'
 
 const MB2024 = 3
@@ -281,9 +282,10 @@ describe('HomeScreen — resume session', () => {
 })
 
 describe('HomeScreen — join a session', () => {
-  it('shows the "Join a session" row between the board card and Last session', () => {
+  it('shows the "Join a session" row between the board card and Last session', async () => {
     h.ascents = [ascent('a', '2026-12-17T20:00:00Z')]
     render(<HomeScreen />)
+    await act(async () => {})
     const join = screen.getByRole('button', { name: /Join a session/ })
     const card = screen.getByRole('button', { name: 'Browse problems' })
     const last = screen.getByRole('heading', { name: /^Last session/ })
@@ -305,6 +307,17 @@ describe('HomeScreen — join a session', () => {
 })
 
 describe('HomeScreen — last session', () => {
+  // Known up front, so the rows are there on the first render.
+  beforeEach(() => resolveAngles(['a', 'b', 'c', 'd', 'x', 'old'].map((id) => `p-${id}`)))
+
+  it('leaves out climbs at the board’s other angle', async () => {
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z'), ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Problem low' })).toBeNull()
+  })
+
   it('lists the newest day on this board, at most three climbs', () => {
     h.ascents = [
       ascent('a', '2026-12-17T20:00:00Z', { tries: 1 }),
@@ -417,7 +430,7 @@ describe('HomeScreen — last session', () => {
   it('with climbs only on other boards, the empty state names this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
     render(<HomeScreen />)
-    expect(screen.getByRole('heading', { name: `No ascents on ${boardByLayoutId(MB2024)!.name}` })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: `No ascents on ${boardByLayoutId(MB2024)!.name} at 40°` })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Open Problem / })).toBeNull()
   })
 

@@ -4,6 +4,8 @@
 
 import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { hasAngleChoice, type CatalogBoardDef } from '../board/boards'
+import { getAngle } from '../board/boardStore'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -30,21 +32,26 @@ export function EmptyState({
   )
 }
 
-/** Nothing logged on the board: nothing at all, or only on other boards. Either way it
- *  offers the import from the MoonBoard app. */
+/** Nothing logged on the board at its angle: nothing at all, or only at its other angle or on
+ *  other boards. Either way it offers the import from the MoonBoard app. */
 export function NoAscents({
-  boardName,
+  board,
   loggedElsewhere,
+  otherAngleCount,
   heading,
   className,
 }: {
-  boardName: string
-  /** Ascents exist, on other boards. */
+  board: CatalogBoardDef
+  /** Ascents exist, at the other angle or on other boards. */
   loggedElsewhere: boolean
+  /** Ascents on this board at its other angle. */
+  otherAngleCount: number
   heading?: 'h2' | 'h3'
   className?: string
 }) {
   const navigate = useNavigate()
+  const angle = getAngle(board)
+  const otherAngle = board.angles.find((a) => a !== angle)
   const importButton = (
     <Button variant="outline" onClick={() => void navigate({ to: '/logbook/import' })}>
       Import from MoonBoard
@@ -52,8 +59,12 @@ export function NoAscents({
   )
   return loggedElsewhere ? (
     <EmptyState
-      title={`No ascents on ${boardName}`}
-      body="Switch boards to see ascents logged elsewhere, or bring in your history from the MoonBoard app."
+      title={hasAngleChoice(board) ? `No ascents on ${board.name} at ${angle}°` : `No ascents on ${board.name}`}
+      body={
+        otherAngleCount > 0
+          ? `You have ${otherAngleCount} logged at ${otherAngle}°. Change the board’s angle to see ${otherAngleCount === 1 ? 'it' : 'them'}.`
+          : 'Switch boards to see ascents logged elsewhere, or bring in your history from the MoonBoard app.'
+      }
       action={importButton}
       heading={heading}
       className={className}
