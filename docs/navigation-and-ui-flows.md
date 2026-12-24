@@ -319,7 +319,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   re-expands the bar in place; see `catalog/useScrollCollapse.ts` for the hysteresis and
   gesture rules, and [collaboration-sessions.md](collaboration-sessions.md) for the pill's
   behavior).
-  Empty slots collapse (`.app-header-slot:empty`). The bottom `Navigation` stays a solid
+  Empty slots collapse (`.app-header-slot:empty`). As an iPhone Home Screen app the page
+  starts below the status bar; `index.html` sets no status-bar style, because drawing under the
+  bar gets the header blurred by iOS 26+. The bottom `Navigation` stays a solid
   grid-row bar. Stacking convention: the header (and everything hanging off it, like the
   session pill) sits at `z-40` — above in-page floating chrome such as the catalog's
   sticky FAB cluster (`z-30`), below portaled overlays (drawers/dialogs/popovers, `z-50`).
