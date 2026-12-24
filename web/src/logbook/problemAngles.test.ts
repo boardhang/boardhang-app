@@ -152,4 +152,58 @@ describe('useAngleAscents', () => {
       vi.useRealTimers()
     }
   })
+
+  it('goes back to not ready when a load brings many climbs at once', async () => {
+    h.cached = { a: 40 }
+    h.server = { b: 40, c: 25, d: 40 }
+    const { result, rerender } = renderHook(({ all }) => useAngleAscents(all, board), {
+      initialProps: { all: [climb('a')] },
+    })
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    rerender({ all: ['a', 'b', 'c', 'd'].map((id) => climb(id)) }) // an import just finished
+    expect(result.current.ready).toBe(false)
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    expect(shown(result.current)).toEqual(['a', 'b', 'd'])
+    expect(result.current.otherAngle).toHaveLength(1)
+  })
+
+  it.each(['after a while', 'when the connection returns'])('asks again %s if a request failed', async (when) => {
+    vi.useFakeTimers()
+    try {
+      h.offline = true
+      h.server = { slab: 25 }
+      const all = [climb('slab')]
+      const { result, unmount } = renderHook(() => useAngleAscents(all, board))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(shown(result.current)).toEqual(['slab'])
+      h.offline = false
+      if (when === 'after a while') await act(() => vi.advanceTimersByTimeAsync(20_000))
+      else {
+        window.dispatchEvent(new Event('online'))
+        await act(() => vi.advanceTimersByTimeAsync(0))
+      }
+      expect(shown(result.current)).toEqual([])
+      expect(result.current.otherAngle).toHaveLength(1)
+      // Answered: nothing more to ask.
+      const asked = h.asked.length
+      window.dispatchEvent(new Event('online'))
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(h.asked).toHaveLength(asked)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not keep asking for a problem the server does not have', async () => {
+    vi.useFakeTimers()
+    try {
+      const all = [climb('gone')]
+      renderHook(() => useAngleAscents(all, board))
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(h.asked).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
