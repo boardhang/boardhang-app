@@ -42,10 +42,10 @@ vi.mock('../sessions/sessionsStore', () => ({
   clearAllMemberStatus: vi.fn(),
 }))
 vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems: [] }) }))
+const cachedProblems = (ids: string[]) => new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)]))
 vi.mock('../catalog/catalogSync', () => ({
-  getCatalogProblemsByIds: async (ids: string[]) =>
-    new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)])),
-  pullCatalogProblems: () => h.pullProblems(),
+  getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
+  pullCatalogProblems: async (ids: string[]) => ((await h.pullProblems()) ? cachedProblems(ids) : null),
 }))
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 

@@ -206,7 +206,8 @@ bottom:
   - With nothing to list the section is hidden.
   - The rows come from the device's catalog cache. Each time the benchmarks are fetched, Home
     also fetches those problems by id (`pullCatalogProblems`, not a sync of the slab) and
-    updates the cache with them. That brings one the cache lacks, and leaves out one that
+    updates the cache with them, unless the slab was never synced: an unsynced slab stays
+    empty, as the Logbook's progress card and the catalog's first load rely on. That brings one the cache lacks, and leaves out one that
     was retired or is no longer a benchmark.
 - **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and

@@ -335,23 +335,29 @@ export async function getCatalogProblemsByIds(
 const PULL_IDS = 100
 
 /**
- * Fetch these problems as they are on the server now and put them in the cache, removing the
- * retired ones: a few rows by id, for a caller that has no use for the rest of the slab. The
- * slab's cursor stays where it is. Resolves to whether the server answered.
+ * Fetch these problems as they are on the server now, without the retired ones: a few rows by
+ * id, for a caller that has no use for the rest of the slab. Null when the server cannot be
+ * reached. The cache is brought up to date with them where it holds the slab. A slab that was
+ * never synced (no cursor) stays empty: whoever reads one takes any row for the whole board.
  */
-export async function pullCatalogProblems(ids: string[]): Promise<boolean> {
-  if (!supabase) return true
+export async function pullCatalogProblems(ids: string[]): Promise<Map<string, CatalogProblem> | null> {
+  const found = new Map<string, CatalogProblem>()
+  if (!supabase) return found
   const unique = [...new Set(ids)]
   for (let from = 0; from < unique.length; from += PULL_IDS) {
     const { data, error } = await supabase
       .from('catalog_problems')
       .select('*')
       .in('source_catalog_id', unique.slice(from, from + PULL_IDS))
-    if (error) return false
+    if (error) return null
+    const rows = (data ?? []) as CatalogRow[]
+    for (const row of rows) if (!row.deleted) found.set(row.source_catalog_id, row)
+    const held = rows.filter((r) => localStorage.getItem(cursorKey(r.layout_id, r.angle)) !== null)
     // A sync that overlapped this may have written a newer copy, and its cursor is past it now.
-    await applyPage((data ?? []) as CatalogRow[], true)
+    // Best-effort: with the storage full the caller still gets its rows.
+    if (held.length > 0) await applyPage(held, true).catch(() => {})
   }
-  return true
+  return found
 }
 
 /** Read a slab's cached problems from IndexedDB (used offline and after a sync). */

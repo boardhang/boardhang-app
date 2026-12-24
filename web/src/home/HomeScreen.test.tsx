@@ -83,15 +83,17 @@ vi.mock('../logbook/ascents', () => ({
   useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
   loadAscents: () => h.loadAscents(),
 }))
+const cachedProblems = (ids: string[]) =>
+  new Map(
+    ids
+      .filter((id) => h.cachedIds === null || h.cachedIds.has(id))
+      .map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds, ...h.problems[id] }]),
+  )
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
-  getCatalogProblemsByIds: async (ids: string[]) =>
-    new Map(
-      ids
-        .filter((id) => h.cachedIds === null || h.cachedIds.has(id))
-        .map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds, ...h.problems[id] }]),
-    ),
-  pullCatalogProblems: (...a: unknown[]) => h.pullProblems(...a),
+  getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
+  /** `pullProblems` changes what is cached, and says whether the server answered. */
+  pullCatalogProblems: async (ids: string[]) => ((await h.pullProblems(ids)) ? cachedProblems(ids) : null),
 }))
 vi.mock('../catalog/benchmarkNewsStore', () => ({
   refreshRecentBenchmarks: (layoutId: number, angle: number) => h.refreshRecent(layoutId, angle),

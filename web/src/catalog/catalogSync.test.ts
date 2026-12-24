@@ -297,7 +297,7 @@ describe('pullCatalogProblems', () => {
       b: catalogRow('b', '2026-02-01T00:00:00+00:00', { deleted: true }),
       c: catalogRow('c', '2026-02-01T00:00:00+00:00'),
     }
-    expect(await pullCatalogProblems(['a', 'b', 'c'])).toBe(true)
+    expect([...(await pullCatalogProblems(['a', 'b', 'c']))!.keys()]).toEqual(['a', 'c'])
     expect(await ids('a', 'b', 'c')).toEqual(['a', 'c'])
     expect((await getCatalogProblemsByIds(['a'])).get('a')?.is_benchmark).toBe(false)
     expect(localStorage.getItem(CURSOR_KEY)).toBe(cursor)
@@ -315,6 +315,6 @@ describe('pullCatalogProblems', () => {
     await pullCatalogProblems(Array.from({ length: 250 }, (_, i) => `p${i}`))
     expect(h.inCalls.map((c) => c.length)).toEqual([100, 100, 50])
     h.byId = null
-    expect(await pullCatalogProblems(['a'])).toBe(false)
+    expect(await pullCatalogProblems(['a'])).toBeNull()
   })
 })

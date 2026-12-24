@@ -15,7 +15,7 @@
 // are no longer benchmarks. While one is missing and the server has not answered, the clear
 // button stays away: it would also clear the ones still on their way, which nobody has seen.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -254,24 +254,30 @@ const lastKnown = new WeakMap<BenchmarkEvent[], Known>()
  *  When the server cannot be reached, it is asked again with the next fetch of the events. */
 function useCachedProblems(events: BenchmarkEvent[]): Known {
   const [known, setKnown] = useState(() => lastKnown.get(events) ?? NOTHING_KNOWN)
+  // What the section shows now, for the next list to start from: on a board whose catalog was
+  // never downloaded the cache holds none of it.
+  const shown = useRef(known)
   useEffect(() => {
-    if (events.length === 0) {
-      setKnown(NOTHING_KNOWN)
+    let cancelled = false
+    const show = (next: Known) => {
+      if (events.length > 0) lastKnown.set(events, next)
+      if (cancelled) return
+      shown.current = next
+      setKnown(next)
+    }
+    const before = lastKnown.get(events)
+    if (events.length === 0 || before?.confirmed === events) {
+      show(before ?? NOTHING_KNOWN)
       return
     }
-    let cancelled = false
     const ids = events.map((e) => e.sourceCatalogId)
-    const show = async (confirmed: boolean) => {
-      const next = { entries: await getCatalogProblemsByIds(ids), confirmed: confirmed ? events : null }
-      lastKnown.set(events, next)
-      if (!cancelled) setKnown(next)
-    }
     void (async () => {
       try {
-        const confirmed = lastKnown.get(events)?.confirmed === events
-        await show(confirmed)
-        if (confirmed || cancelled) return
-        if (await pullCatalogProblems(ids)) await show(true)
+        const cached = await getCatalogProblemsByIds(ids)
+        if (cancelled) return
+        show({ entries: new Map([...shown.current.entries, ...cached]), confirmed: null })
+        const current = await pullCatalogProblems(ids)
+        if (current) show({ entries: current, confirmed: events })
       } catch {
         /* best-effort: the section lists what the cache holds */
       }
