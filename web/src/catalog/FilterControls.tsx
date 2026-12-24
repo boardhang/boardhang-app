@@ -58,7 +58,8 @@ const RATING_LABELS: Record<string, string> = {
 /** One member's row in the per-member "Ascent status" section (U5). */
 interface FilterControlsProps {
   state: FilterState
-  onChange: (state: FilterState) => void
+  /** Receives only the changed fields; the caller merges them into the current filters. */
+  onChange: (patch: Partial<FilterState>) => void
   /** The active board — supplies geometry + hold-set membership for the picker, and scopes
    *  the per-member session rows (read directly via useSessionFilterRows). */
   board: CatalogBoardDef
@@ -144,7 +145,7 @@ export function FilterControls({
   // Session rows come from the store hook directly (no prop drilling), matching how
   // SessionBar/SessionPill read session state.
   const session = useSessionFilterRows(board)
-  const set = (patch: Partial<FilterState>) => onChange({ ...state, ...patch })
+  const set = onChange
   // Pinned-set for this board's layout — drives the per-row pin icons; live-updates the nav.
   const pinned = usePinnedFacets(board.layoutId)
   const pin = (facetId: PinnableFacetId) => (

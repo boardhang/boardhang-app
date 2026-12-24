@@ -22,7 +22,8 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/u
 
 interface FilterSheetProps {
   state: FilterState
-  onChange: (state: FilterState) => void
+  /** Receives only the changed fields; the caller merges them into the current filters. */
+  onChange: (patch: Partial<FilterState>) => void
   board: CatalogBoardDef
   gradeSpan: [number, number]
   /** Signed in AND ascents loaded — gates the status filter's count + apply. */

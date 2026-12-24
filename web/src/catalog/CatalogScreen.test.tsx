@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogProblem } from './catalogSync'
 import { recordRecent } from './recentsStore'
 import { dismissLastOpened } from './lastOpenedStore'
 import { addBoard } from '../board/boardStore'
+import { FONT_GRADES } from '../board/grades'
 import { renderWithRouter } from '../test/renderWithRouter'
 import { useSlab } from './useSlab'
 import { useAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
@@ -559,5 +560,31 @@ describe('CatalogScreen — setter filter over routing', () => {
     // One "Alice" row (trailing space folded), zero under stars=5 — listed, not dropped.
     expect(screen.getByRole('button', { name: 'Filter by Alice, No problems match' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /^Filter by Alice/ })).toHaveLength(1)
+  })
+})
+
+describe('CatalogScreen — quick filter taps', () => {
+  it('keeps a grade tap when another filter is tapped before the screen has caught up', async () => {
+    addBoard(LAYOUT)
+    vi.mocked(useSlab).mockReturnValue({
+      problems: [SLAB[0], { ...SLAB[1], grade: '7A' }],
+      loading: false,
+      degraded: false,
+      resync: vi.fn().mockResolvedValue(true),
+    })
+    const { router } = renderWithRouter(`/board/${LAYOUT}/catalog`)
+    await screen.findByText('Visible')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const grade = await screen.findByRole('button', { name: '7A' })
+    const benchmarks = screen.getByRole('button', { name: 'Benchmarks' })
+    // One act: both taps land before React renders the first one.
+    act(() => {
+      grade.click()
+      benchmarks.click()
+    })
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ bench: 1 }))
+    const ord = FONT_GRADES.indexOf('7A')
+    expect(router.state.location.search).toMatchObject({ grade: `${ord}-${ord}` })
+    expect(grade).toHaveAttribute('aria-pressed', 'true')
   })
 })

@@ -68,7 +68,8 @@ const RATING_LABELS: Record<string, string> = {
 interface FacetControlPopoverProps {
   facetId: Exclude<PinnableFacetId, 'benchmarks' | 'favorites' | 'lists' | 'setters'>
   filters: FilterState
-  onChange: (next: FilterState) => void
+  /** Receives only the changed fields; the caller merges them into the current filters. */
+  onChange: (patch: Partial<FilterState>) => void
   ctx: FacetContext
   /** The slab's grade span (ordinal [min, max]) for the Grade buttons. */
   gradeSpan: [number, number]
@@ -111,7 +112,7 @@ export function FacetControlPopover({
   // `active` (which a paused projection correctly turns off).
   const clearable =
     facetId === 'status' && ctx.inSession ? ctx.sessionStatus.members > 0 : active
-  const set = (patch: Partial<FilterState>) => onChange({ ...filters, ...patch })
+  const set = onChange
 
   // Status-in-a-session renders the per-member rows instead of the single-user chips. Read
   // unconditionally (hook rules) — undefined unless a session targets this board.
