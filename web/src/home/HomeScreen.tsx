@@ -123,8 +123,10 @@ function LastSessionOrSignIn({
   if (boardAscents.length > 0) {
     return <LastSession board={board} boardAscents={boardAscents} otherAngle={otherAngle} />
   }
-  // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce) return null
+  // Still loading, or it failed: say nothing rather than claim the logbook is empty. After a
+  // failed reload the climbs from the last load are still here, so say if they are at the
+  // other angle.
+  if (!loadedOnce && !(logbookStatus === 'error' && otherAngle.length > 0)) return null
   // Under an import card the empty state goes, unless it says where the climbs are: at the
   // other angle, perhaps the ones that very import added.
   if (importAbove && otherAngle.length === 0) return null

@@ -181,7 +181,8 @@ bottom:
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board> at <angle>" when
   there are climbs at the other angle or on other boards) and its Import from MoonBoard button. That appears
   only once the logbook has loaded, and stays up while Home reloads it; while it first
-  loads, or if it fails to, the section shows nothing. The empty state also stays away while the
+  loads, or if it fails to, the section shows nothing (unless climbs from an earlier load are at the
+  other angle: then it says so). The empty state also stays away while the
   MoonBoard import above shows a banner, a status or an ending (or its first read is on its way),
   so that Home never offers the import twice; with climbs at the other angle it stays, to say so,
   without its import button.

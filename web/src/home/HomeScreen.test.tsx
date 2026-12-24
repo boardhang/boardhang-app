@@ -465,6 +465,16 @@ describe('HomeScreen — last session', () => {
     expect(screen.queryByRole('button', { name: 'Import from MoonBoard' })).toBeNull()
   })
 
+  it('with climbs only at the other angle, says so when Home opens and the reload fails', async () => {
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z')]
+    h.ascentsStatus = 'loading'
+    const { rerender } = render(<HomeScreen />)
+    await act(async () => {})
+    h.ascentsStatus = 'error'
+    rerender(<HomeScreen />)
+    expect(screen.getByText('You have 1 logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+  })
+
   it('with climbs only on other boards, the empty state names this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
     render(<HomeScreen />)
