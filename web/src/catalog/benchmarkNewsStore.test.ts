@@ -15,6 +15,7 @@ import {
   refreshRecentBenchmarks,
   syncBenchmarkNewsIdentity,
   unseenCount,
+  useHomeVisitor,
   useNewBenchmarksSince,
 } from './benchmarkNewsStore'
 
@@ -419,12 +420,11 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     expect(recentBenchmarks(3, 40)).toHaveLength(2)
   })
 
-  it('clearing leaves out everything fetched, and only a newer benchmark is asked for after it', async () => {
+  it('clearing leaves out everything listed, and only a newer benchmark is asked for after it', async () => {
     const newest = '2026-12-20T10:00:00.123456+00:00'
     h.responses['3_40'] = { data: [{ source_catalog_id: 'new', created_at: newest }, rows[1]], error: null }
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
-    clearNewBenchmarks(3, 40)
-    expect(recentBenchmarks(3, 40)).toEqual([])
+    clearNewBenchmarks(3, 40, newest)
     // The server's own stamp, to the microsecond: a rounded one would ask for the newest again.
     expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe(newest)
     h.calls = []
@@ -438,22 +438,65 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
     await refreshRecentBenchmarks(3, 40)
     expect(unseenCount(3, 40)).toBeGreaterThan(0)
-    clearNewBenchmarks(3, 40)
+    clearNewBenchmarks(3, 40, rows[0].created_at)
     expect(unseenCount(3, 40)).toBe(0)
   })
 
   it('a clear gives way once the visits have moved past it', async () => {
     h.responses['3_40'] = { data: rows, error: null }
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
-    clearNewBenchmarks(3, 40)
+    clearNewBenchmarks(3, 40, rows[0].created_at)
     recordNewBenchmarksVisit(3, 40, at('2027-01-10T08:00:00Z'))
     recordNewBenchmarksVisit(3, 40, at('2027-03-01T08:00:00Z'))
     expect(newBenchmarksSince(3, 40, at('2027-03-01T08:00:00Z'))).toBe('2027-01-10T08:00:00.000Z')
   })
 
-  it('clearing with nothing fetched does nothing', () => {
-    clearNewBenchmarks(3, 40)
-    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
+  it('a benchmark newer than the ones listed survives a clear', async () => {
+    h.responses['3_40'] = { data: rows, error: null }
+    await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
+    clearNewBenchmarks(3, 40, rows[1].created_at)
+    expect(newBenchmarksSince(3, 40, at('2026-12-22T08:00:00Z'))).toBe(rows[1].created_at)
+    expect(recentBenchmarks(3, 40).map((e) => e.sourceCatalogId)).toContain('new')
+  })
+
+  it('a visit that could not reach the server is not on record, so what it missed is not lost', async () => {
+    recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
+    h.errorOnce = true
+    await refreshRecentBenchmarks(3, 40, at('2026-12-01T18:00:00Z'))
+    await refreshRecentBenchmarks(3, 40, at('2027-01-05T18:00:00Z'))
+    expect(newBenchmarksSince(3, 40, at('2027-01-05T18:00:00Z'))).toBe('2026-10-01T09:00:00.000Z')
+  })
+
+  it('drops an answer that a later request has overtaken', async () => {
+    h.hold = true
+    const first = refreshRecentBenchmarks(3, 40)
+    const second = refreshRecentBenchmarks(3, 40)
+    const [early, late] = h.pending.splice(0)
+    late.resolve({ data: rows, error: null })
+    await second
+    early.resolve({ data: [rows[0]], error: null })
+    await first
+    expect(recentBenchmarks(3, 40)).toHaveLength(2)
+  })
+
+  it('an answer that lands after the account changed leaves no visit and no list', async () => {
+    syncBenchmarkNewsIdentity('user-a')
+    h.hold = true
+    const inFlight = refreshRecentBenchmarks(3, 40)
+    syncBenchmarkNewsIdentity('user-b')
+    h.pending.splice(0)[0].resolve({ data: rows, error: null })
+    await inFlight
+    expect(recentBenchmarks(3, 40)).toEqual([])
+    expect(localStorage.getItem('benchmarkHome_user-a_3_40')).toBeNull()
+    expect(localStorage.getItem('benchmarkHome_user-b_3_40')).toBeNull()
+  })
+
+  it('tells its readers whose visits count, also when both start from the same date', () => {
+    const { result } = renderHook(() => ({ visitor: useHomeVisitor(), since: useNewBenchmarksSince(3, 40) }))
+    const before = result.current
+    act(() => syncBenchmarkNewsIdentity('user-a'))
+    expect(result.current.since).toBe(before.since)
+    expect(result.current.visitor).not.toBe(before.visitor)
   })
 
   it('another account starts as a new device', () => {
@@ -469,7 +512,7 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     recordNewBenchmarksVisit(3, 40, at('2026-10-01T09:00:00Z'))
     h.responses['3_40'] = { data: rows, error: null }
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))
-    clearNewBenchmarks(3, 40)
+    clearNewBenchmarks(3, 40, rows[0].created_at)
     syncBenchmarkNewsIdentity(null)
     expect(newBenchmarksSince(3, 40, at('2026-12-22T09:00:00Z'))).toBe('2026-11-22T00:00:00.000Z')
     syncBenchmarkNewsIdentity('user-a')

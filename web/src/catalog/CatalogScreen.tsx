@@ -361,15 +361,30 @@ export function CatalogScreen() {
     void newsVersion
     return new Set(filterNewsIds(board.layoutId, angle, () => true))
   }, [newSinceReadyIds, newsVersion, board.layoutId, angle])
+  // The view Home opens leaves out what the climber has sent. The open problem stays until it
+  // is closed or paged away from, so logging its send does not pull it out from under them.
+  const newUnsent = newSince !== '' && search.newUnsent === 1
+  const openInNewView = newUnsent ? search.problem : ''
+  const hiddenSentIds = useMemo(() => {
+    if (!newUnsent) return null
+    const hidden = new Set(sentIds)
+    hidden.delete(openInNewView)
+    return hidden
+  }, [newUnsent, sentIds, openInNewView])
+  // What the ?newSince view can hold, before the other filters. One that has lost its
+  // benchmark status since is no new benchmark.
+  const inNewView = useCallback(
+    (p: CatalogProblem) =>
+      !newSinceReadyIds ||
+      (newSinceReadyIds.has(p.source_catalog_id) && p.is_benchmark && !hiddenSentIds?.has(p.source_catalog_id)),
+    [newSinceReadyIds, hiddenSentIds],
+  )
   const transform = useMemo(
     () => (list: CatalogProblem[]) => {
       const filtered = applyFilters(list, effectiveFilters, context)
-      if (newSinceReadyIds) {
-        return filtered.filter((p) => newSinceReadyIds.has(p.source_catalog_id))
-      }
-      return filtered
+      return newSinceReadyIds ? filtered.filter(inNewView) : filtered
     },
-    [effectiveFilters, context, newSinceReadyIds],
+    [effectiveFilters, context, newSinceReadyIds, inNewView],
   )
   const displayed = useMemo(() => transform(problems), [transform, problems])
 
@@ -382,14 +397,12 @@ export function CatalogScreen() {
     let cache: SetterOption[] | null = null
     return () => {
       if (!cache) {
-        const scope = newSinceReadyIds
-          ? problems.filter((p) => newSinceReadyIds.has(p.source_catalog_id))
-          : problems
+        const scope = newSinceReadyIds ? problems.filter(inNewView) : problems
         cache = setterOptions(scope, effectiveFilters, context)
       }
       return cache
     }
-  }, [problems, effectiveFilters, context, newSinceReadyIds])
+  }, [problems, effectiveFilters, context, newSinceReadyIds, inNewView])
 
   // Banner action: capture the current watermark (defines the URL's slab-scoped view), reset
   // other filters, then advance the watermark so the banner + dot clear in the same frame.
@@ -409,7 +422,7 @@ export function CatalogScreen() {
     // don't re-appear on the next catalog mount (matches the semantics of the View button
     // that opened this deep-link view in the first place).
     markSeen(board.layoutId, angle)
-    void navigate({ search: (prev) => ({ ...prev, newSince: '' }), replace: true })
+    void navigate({ search: (prev) => ({ ...prev, newSince: '', newUnsent: 0 }), replace: true })
   }, [board.layoutId, angle, navigate])
 
   // Ring the actively-filtered holds on thumbnails + the detail board (iOS parity).
@@ -536,7 +549,7 @@ export function CatalogScreen() {
         />
       )}
       {newSince && (
-        <NewSinceStrip state={newSinceState} showAllCount={displayed.length} onShowAll={clearNewSince} />
+        <NewSinceStrip state={newSinceState} showAllCount={displayed.length} unsentOnly={newUnsent} onShowAll={clearNewSince} />
       )}
       <CatalogList
         board={board}
@@ -654,17 +667,21 @@ function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }
 function NewSinceStrip({
   state,
   showAllCount,
+  unsentOnly,
   onShowAll,
 }: {
   state: { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
   /** How many problems the filter + newSince intersection resolves to right now. */
   showAllCount: number
+  /** The view leaves out sent problems, so an empty one is not down to the hold sets alone. */
+  unsentOnly: boolean
   onShowAll: () => void
 }) {
   let text: string
   if (state.kind === 'loading') text = 'Loading new benchmarks…'
   else if (state.kind === 'error') text = "Couldn't load new benchmarks"
   else if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
+  else if (state.kind === 'ready' && showAllCount === 0 && unsentOnly) text = 'No new benchmarks left to send'
   else if (state.kind === 'ready' && showAllCount === 0)
     text = "These new benchmarks use hold sets you don't have"
   else text = 'Showing new benchmarks'

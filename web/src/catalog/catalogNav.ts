@@ -39,11 +39,13 @@ export function catalogNavTarget(board: CatalogBoardDef) {
 /** The search for a slab's new-benchmarks view: the other filters reset, no problem open,
  *  and `newSince` = `since`. The catalog banner leaves `since` out and gets the slab's
  *  watermark as it stands: build that one BEFORE `markSeen` advances the watermark, or the
- *  view comes up empty. Home's section passes where its list starts. */
+ *  view comes up empty. Home's section passes where its list starts, and its view leaves out
+ *  the sent ones as the section does. */
 export function newBenchmarksSearch(layoutId: number, angle: number, since?: string) {
   return {
     ...filtersToSearch(DEFAULT_FILTERS),
     problem: '',
     newSince: since ?? getWatermark(layoutId, angle) ?? new Date().toISOString(),
+    newUnsent: since === undefined ? 0 : 1,
   }
 }

@@ -63,6 +63,9 @@ export interface CatalogSearch {
    *  with `created_at > newSince` on this slab and renders only those problems. Lives OUTSIDE
    *  FilterState (KTD6) — never written by setFilters, never persisted by filterSeed. */
   newSince: string
+  /** `1` = the `newSince` view leaves out what the climber has sent, as Home's section that
+   *  opens it does. Means nothing without `newSince`, and like it is no part of FilterState. */
+  newUnsent: number
 }
 
 /** The default (stripped) value of every param. */
@@ -82,6 +85,7 @@ export const CATALOG_SEARCH_DEFAULTS: CatalogSearch = {
   setter: '',
   problem: '',
   newSince: '',
+  newUnsent: 0,
 }
 
 const GRADE_MAX = FONT_GRADES.length - 1
@@ -121,6 +125,7 @@ export function validateCatalogSearch(raw: Record<string, unknown>): CatalogSear
       const s = str(raw.newSince)
       return s && !Number.isNaN(Date.parse(s)) ? s : ''
     })(),
+    newUnsent: num(raw.newUnsent) === 1 ? 1 : 0,
   }
 }
 
@@ -199,7 +204,7 @@ export function decodeGrade(s: string): [number, number] | null {
  *  outside FilterState (KTD6) so setFilters and filterSeed never touch it. Defaults are
  *  still emitted (e.g. `bench: 0`) — the route's strip middleware removes them, so every
  *  write site can pass natural values without remembering to omit. */
-export function filtersToSearch(f: FilterState): Omit<CatalogSearch, 'angle' | 'problem' | 'newSince'> {
+export function filtersToSearch(f: FilterState): Omit<CatalogSearch, 'angle' | 'problem' | 'newSince' | 'newUnsent'> {
   return {
     q: f.search,
     grade: encodeGrade(f.gradeRange),

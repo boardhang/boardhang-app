@@ -11,9 +11,11 @@
 // benchmarks above them.
 //
 // The rows come from this device's catalog cache. A benchmark the cache does not hold yet
-// (added since the board's catalog was last opened) is fetched with one catalog sync.
+// (added since the board's catalog was last opened) is fetched with a pull of the catalog's
+// changes. Until that has answered, the clear button stays away: it would also clear the
+// ones still on their way, which nobody has seen.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -25,13 +27,16 @@ import {
   clearNewBenchmarks,
   markSeen,
   refreshRecentBenchmarks,
+  useHomeVisitor,
   useNewBenchmarksSince,
   useRecentBenchmarks,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
-import { getCatalogProblemsByIds, syncSlab, type CatalogProblem } from '../catalog/catalogSync'
+import { getCatalogProblemsByIds, pullSlab, type CatalogProblem } from '../catalog/catalogSync'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { useSessionQueue } from '../sessions/queueStore'
+import { useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 import { sectionTitle } from './sectionTitle'
@@ -40,13 +45,24 @@ import { sectionTitle } from './sectionTitle'
 const NEW_BENCHMARK_ROWS = 3
 
 const NO_ENTRIES: Map<string, CatalogProblem> = new Map()
-const NO_PROBLEMS: CatalogProblem[] = []
+
+interface Listed {
+  problems: CatalogProblem[]
+  /** The date to clear the section through: the newest of `problems`. Null while the catalog
+   *  still owes us one. */
+  clearThrough: string | null
+}
+const NOTHING: Listed = { problems: [], clearThrough: null }
 
 export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
   const navigate = useNavigate()
   const angle = getAngle(board)
   const since = useNewBenchmarksSince(board.layoutId, angle)
-  const problems = useNewBenchmarks(board, angle, since)
+  const { problems, clearThrough } = useNewBenchmarks(board, angle, since)
+  // A swipe on a row queues it for the active session; the row's marker is what confirms it.
+  const { activeSession } = useSessions()
+  const { activeItems } = useSessionQueue(activeSession?.id ?? null)
+  const queuedIds = useMemo(() => new Set(activeItems.map((i) => i.sourceCatalogId)), [activeItems])
   if (problems.length === 0) return null
 
   const count = problems.length
@@ -78,15 +94,17 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
               All {count}
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            aria-label="Clear new benchmarks"
-            onClick={() => clearNewBenchmarks(board.layoutId, angle)}
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          {clearThrough !== null && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+              aria-label="Clear new benchmarks"
+              onClick={() => clearNewBenchmarks(board.layoutId, angle, clearThrough)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
       <div className="overflow-hidden rounded-xl border *:last:border-b-0">
@@ -96,6 +114,7 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
             problem={p}
             board={board}
             isNewBenchmark
+            isQueued={queuedIds.has(p.source_catalog_id)}
             onSelect={() => openView(p.source_catalog_id)}
           />
         ))}
@@ -107,14 +126,26 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
 /** The slab's benchmarks added after `since` that are climbable on the wall's hold sets and
  *  not sent by the climber, in the section's order. Empty until the benchmarks, the catalog
  *  cache and, signed in, the logbook have all answered. */
-function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): CatalogProblem[] {
+function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): Listed {
   const { layoutId } = board
   // Best-effort: offline, or with the fetch failing, the section shows what it last fetched.
-  // Again when `since` moves (another account, a clear, a new day): the list fetched before
-  // may not reach back to it.
+  // Again when `since` moves (a clear, a new day), as the list fetched before may not reach
+  // back to it; for another account, whose visit has to go on record; and, like the sessions
+  // to resume, when the app comes back to the front or the connection returns.
+  const visitor = useHomeVisitor()
   useEffect(() => {
-    void refreshRecentBenchmarks(layoutId, angle)
-  }, [layoutId, angle, since])
+    const refresh = () => void refreshRecentBenchmarks(layoutId, angle)
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    window.addEventListener('online', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+      window.removeEventListener('online', refresh)
+    }
+  }, [layoutId, angle, since, visitor])
   const events = useRecentBenchmarks(layoutId, angle)
   const cached = useCachedProblems(layoutId, angle, events)
   // Read in render: the board store re-renders Home when the wall's hold sets change.
@@ -128,18 +159,24 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
     !isRestoring && (status === 'signedOut' || logbookStatus === 'loaded' || logbookStatus === 'error' || ascents.length > 0)
 
   return useMemo(() => {
-    if (!sendsKnown) return NO_PROBLEMS
+    if (!sendsKnown) return NOTHING
     const sent = new Set(ascents.filter((a) => a.sent && a.boardLayoutId === layoutId).map((a) => a.sourceCatalogId))
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
     const from = Date.parse(since)
-    const listed = events.flatMap(({ sourceCatalogId, createdAt }) => {
-      // The list can hold one from before `since`: fetched on an earlier day, or just cleared.
-      if (Date.parse(createdAt) <= from) return []
+    // The list can hold one from before `since`: fetched on an earlier day, or just cleared.
+    const current = events.filter((e) => Date.parse(e.createdAt) > from)
+    const listed = current.flatMap(({ sourceCatalogId, createdAt }) => {
       const problem = cached.get(sourceCatalogId)
-      if (!problem || sent.has(sourceCatalogId) || !isClimbable(membership, problem.holds, active)) return []
+      // One without the seal was cached before it became a benchmark, or has stopped being one.
+      if (!problem?.is_benchmark || sent.has(sourceCatalogId) || !isClimbable(membership, problem.holds, active)) return []
       return [{ problem, createdAt }]
     })
-    return orderNewBenchmarks(listed, topGradeIndex(ascents, layoutId))
+    if (listed.length === 0) return NOTHING
+    return {
+      problems: orderNewBenchmarks(listed, topGradeIndex(ascents, layoutId)),
+      // The events come newest first, so the first listed is the newest.
+      clearThrough: current.some((e) => isMissing(e, cached)) ? null : listed[0].createdAt,
+    }
   }, [sendsKnown, ascents, layoutId, events, since, cached, board.membershipResource, activeHoldSetsRaw])
 }
 
@@ -148,46 +185,42 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
  *  frame late. */
 const lastRead = new WeakMap<BenchmarkEvent[], Map<string, CatalogProblem>>()
 
-/** The events' problems as this device's catalog cache holds them. When some are missing or
- *  held from before they became benchmarks, the slab is synced once for that set of ids and
- *  the cache is read again after it. */
+/** Benchmarks that a completed pull of the catalog did not deliver: retired, or no longer a
+ *  benchmark. Kept until the app reloads, so they are not pulled for on every visit to Home. */
+const undelivered = new Set<string>()
+const eventKey = (e: BenchmarkEvent) => `${e.sourceCatalogId}@${e.createdAt}`
+
+/** Whether the catalog cache still owes us this event's problem. One promoted after this
+ *  device cached it is there as its old self (no seal, an old grade), so it counts too. */
+const isMissing = (e: BenchmarkEvent, entries: Map<string, CatalogProblem>) =>
+  !entries.get(e.sourceCatalogId)?.is_benchmark && !undelivered.has(eventKey(e))
+
+/** The events' problems as this device's catalog cache holds them. When some are missing,
+ *  the slab's changes are pulled (`pullSlab` joins a pull already running) and the cache is
+ *  read again. A pull that could not reach the server is tried again with the next fetch of
+ *  the events. */
 function useCachedProblems(layoutId: number, angle: number, events: BenchmarkEvent[]): Map<string, CatalogProblem> {
   const [entries, setEntries] = useState(() => lastRead.get(events) ?? NO_ENTRIES)
-  const sync = useRef<{ key: string; done: Promise<unknown> } | null>(null)
   useEffect(() => {
     if (events.length === 0) {
       setEntries(NO_ENTRIES)
       return
     }
-    const ids = events.map((e) => e.sourceCatalogId)
     let cancelled = false
-    const read = async () => {
-      const found = await getCatalogProblemsByIds(ids)
+    const read = () => getCatalogProblemsByIds(events.map((e) => e.sourceCatalogId))
+    const show = (found: Map<string, CatalogProblem>) => {
       lastRead.set(events, found)
       if (!cancelled) setEntries(found)
-      return found
     }
     void (async () => {
       try {
-        const found = await read()
-        // A problem promoted after this device cached it is there as its old self (no seal,
-        // an old grade), so it counts as missing too.
-        const missing = ids.filter((id) => !found.get(id)?.is_benchmark).sort()
-        if (missing.length === 0 || cancelled) return
-        // Every visit to Home fetches the benchmarks again, each time as a new array, and
-        // this effect runs again. One sync serves every run with the same ids missing (so a
-        // benchmark the catalog never delivers is not fetched over and over), and each run
-        // reads the cache again once that sync is done.
-        // A sync that could not reach the server is forgotten, so the next run tries again.
-        const key = `${layoutId}:${angle}:${missing.join(',')}`
-        if (sync.current?.key !== key) {
-          const done = syncSlab(layoutId, angle).then((result) => {
-            if (!result.synced && sync.current?.key === key) sync.current = null
-          })
-          sync.current = { key, done }
-        }
-        await sync.current.done
-        if (!cancelled) await read()
+        const cached = await read()
+        show(cached)
+        if (cancelled || !events.some((e) => isMissing(e, cached))) return
+        const { synced } = await pullSlab(layoutId, angle)
+        const pulled = await read()
+        if (synced) for (const e of events) if (isMissing(e, pulled)) undelivered.add(eventKey(e))
+        show(pulled)
       } catch {
         /* best-effort: the section lists what the cache holds */
       }

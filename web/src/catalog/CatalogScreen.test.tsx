@@ -83,6 +83,13 @@ const SLAB = [
 // Feed CatalogScreen a controllable slab instead of the async cache/sync layer.
 vi.mock('./useSlab', () => ({ useSlab: vi.fn() }))
 
+// The ?newSince view's ids come from the server.
+const newsMock = vi.hoisted(() => ({ ids: [] as string[] }))
+vi.mock('./benchmarkNewsStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./benchmarkNewsStore')>()),
+  fetchEventIdsSince: async () => ({ ids: newsMock.ids, error: false }),
+}))
+
 // Control the logbook store the sent-check derives from. addAttemptTries is also
 // exported here (used by ProblemDetail when a problem opens), so the mock keeps it.
 vi.mock('../logbook/ascents', () => ({
@@ -559,5 +566,46 @@ describe('CatalogScreen — setter filter over routing', () => {
     // One "Alice" row (trailing space folded), zero under stars=5 — listed, not dropped.
     expect(screen.getByRole('button', { name: 'Filter by Alice, No problems match' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /^Filter by Alice/ })).toHaveLength(1)
+  })
+})
+
+describe('CatalogScreen — the ?newSince view', () => {
+  const view = `/board/${LAYOUT}/catalog?newSince=2026-12-01T00:00:00.000Z`
+  beforeEach(() => {
+    newsMock.ids = ['a', 'b', 'c']
+    // 'c' has lost its benchmark status since.
+    const problems = SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id !== 'c' }))
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useAuth).mockReturnValue(authValue('signedInWithProfile'))
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [ascent()], error: null })
+  })
+
+  it('lists the benchmarks among them, sent ones too', async () => {
+    renderWithRouter(view)
+    expect(await screen.findByText('Showing new benchmarks')).toBeInTheDocument()
+    expect(screen.getByText('Visible')).toBeInTheDocument()
+    expect(screen.getByText('HiddenB')).toBeInTheDocument()
+    expect(screen.queryByText('HiddenC')).toBeNull()
+  })
+
+  it('from Home leaves out the sent ones, until "Show all"', async () => {
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Showing new benchmarks')).toBeInTheDocument()
+    expect(screen.getByText('HiddenB')).toBeInTheDocument()
+    expect(screen.queryByText('Visible')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(await screen.findByText('Visible')).toBeInTheDocument()
+    expect(screen.getByText('HiddenC')).toBeInTheDocument()
+  })
+
+  it('from Home keeps the open problem when its send is logged', async () => {
+    renderWithRouter(`${view}&newUnsent=1&problem=a`)
+    expect(await screen.findByRole('heading', { name: 'Visible' })).toBeInTheDocument()
+  })
+
+  it('from Home says so when none are left to send', async () => {
+    newsMock.ids = ['a']
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('No new benchmarks left to send')).toBeInTheDocument()
   })
 })

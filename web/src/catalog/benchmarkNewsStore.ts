@@ -371,6 +371,7 @@ export function syncBenchmarkNewsIdentity(userId: string | null): void {
 export function __resetBenchmarkNewsForTests(): void {
   cache.clear()
   recent.clear()
+  recentRequest.clear()
   listeners.clear()
   slabGeneration.clear()
   identityGeneration = 0
@@ -418,8 +419,17 @@ interface HomeVisits {
 // starts as a new device, but an account's own visits and clear outlive a sign-out, and a
 // launch that reads as signed out (offline with an expired session), which wipes the
 // watermarks.
-const homeVisitsKey = (layoutId: number, angle: number) =>
-  `benchmarkHome_${readLS(LAST_USER_KEY) || 'anon'}_${layoutId}_${angle}`
+const homeVisitor = () => readLS(LAST_USER_KEY) || 'anon'
+const homeVisitsKey = (layoutId: number, angle: number) => `benchmarkHome_${homeVisitor()}_${layoutId}_${angle}`
+
+/** Whose visits Home's section counts: the account, or 'anon'. Reactive, because two of them
+ *  can have the same `newBenchmarksSince` and still each need their own visit on record. */
+export function useHomeVisitor(): string {
+  return useSyncExternalStore((cb) => {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  }, homeVisitor)
+}
 
 function readHomeVisits(layoutId: number, angle: number): HomeVisits {
   try {
@@ -480,14 +490,24 @@ const NO_EVENTS: BenchmarkEvent[] = []
  *  change leaves it alone; it outlives Home so coming back draws the section at once. */
 const recent = new Map<string, BenchmarkEvent[]>()
 
-/** A visit to Home's section: note it, then fetch the slab's benchmarks the section lists.
- *  Best-effort: offline or on an error the list fetched before stands. Unlike the unseen
- *  events above, the watermark plays no part. */
+/** The number of each slab's latest `refreshRecentBenchmarks`. */
+const recentRequest = new Map<string, number>()
+
+/** A visit to Home's section: fetch the slab's benchmarks the section lists, then note the
+ *  visit. A visit that got no answer is not noted: Home could not show what it missed, so
+ *  those benchmarks must not start their 30 days. Best-effort: offline or on an error the
+ *  list fetched before stands. Unlike the unseen events above, the watermark plays no part. */
 export async function refreshRecentBenchmarks(layoutId: number, angle: number, now: Date = new Date()): Promise<void> {
-  recordNewBenchmarksVisit(layoutId, angle, now)
+  const slab = slabKey(layoutId, angle)
+  const request = (recentRequest.get(slab) ?? 0) + 1
+  recentRequest.set(slab, request)
+  const visitor = homeVisitor()
   const events = await fetchEventsSince(layoutId, angle, newBenchmarksSince(layoutId, angle, now))
-  if (!events) return
-  recent.set(slabKey(layoutId, angle), events.length === 0 ? NO_EVENTS : events)
+  // An answer that a later request, or another account, has overtaken is dropped: it may
+  // start from a later date, and the visit would go on the wrong account's record.
+  if (!events || recentRequest.get(slab) !== request || homeVisitor() !== visitor) return
+  recordNewBenchmarksVisit(layoutId, angle, now)
+  recent.set(slab, events.length === 0 ? NO_EVENTS : events)
   emit()
 }
 
@@ -509,15 +529,13 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
   )
 }
 
-/** The climber cleared Home's section: everything fetched for the slab is left out from now
- *  on, and only a benchmark added after the newest of them brings the section back. Clears
- *  the catalog banner and the drawer's mark for the slab as well. */
-export function clearNewBenchmarks(layoutId: number, angle: number): void {
-  const newest = recentBenchmarks(layoutId, angle)[0]
-  if (!newest) return
+/** The climber cleared Home's section. `through` is the server's date of the newest benchmark
+ *  it listed: that one and everything before it are left out from now on, and only a later
+ *  one brings the section back. Clears the catalog banner and the drawer's mark for the slab
+ *  as well. */
+export function clearNewBenchmarks(layoutId: number, angle: number, through: string): void {
   const { visits } = readHomeVisits(layoutId, angle)
-  writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits, clearedAt: newest.createdAt } satisfies HomeVisits))
-  recent.set(slabKey(layoutId, angle), NO_EVENTS)
+  writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits, clearedAt: through } satisfies HomeVisits))
   markSeen(layoutId, angle)
   emit()
 }

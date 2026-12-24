@@ -5,8 +5,10 @@ import {
   clearSlab,
   countSlab,
   fetchCatalogDeltas,
+  pullSlab,
   readSlab,
   rebuildSlab,
+  resyncSlab,
   syncSlab,
 } from './catalogSync'
 
@@ -18,6 +20,8 @@ const h = vi.hoisted(() => ({
   pages: [] as Record<string, unknown>[][],
   failFrom: [] as number[],
   rangeCalls: [] as number[],
+  /** When set, the next page waits for this before it answers. */
+  gate: null as Promise<void> | null,
 }))
 
 vi.mock('../supabase/client', () => {
@@ -27,14 +31,17 @@ vi.mock('../supabase/client', () => {
     eq: () => builder,
     gte: () => builder,
     order: () => builder,
-    range: (from: number) => {
+    range: async (from: number) => {
       h.rangeCalls.push(from)
+      const { gate, pages } = h
+      h.gate = null
+      if (gate) await gate
       if (h.failFrom.includes(from)) {
         return Promise.resolve({ data: null, error: { message: `page ${from} boom` } })
       }
       // Pages are indexed by cumulative offset, matching the caller's `from += page.length`.
       let offset = 0
-      for (const page of h.pages) {
+      for (const page of pages) {
         if (offset === from) return Promise.resolve({ data: page, error: null })
         offset += page.length
       }
@@ -160,6 +167,7 @@ describe('syncSlab cache maintenance', () => {
     h.pages = []
     h.failFrom = []
     h.rangeCalls = []
+    h.gate = null
   })
 
   it('keeps the pages that landed when a later page fails, and resumes from there', async () => {
@@ -246,5 +254,39 @@ describe('syncSlab cache maintenance', () => {
     const recovered = await syncSlab(7, 40)
     expect(recovered.synced).toBe(true)
     expect(recovered.problems).toHaveLength(1)
+  })
+
+  it('shares one download between callers that overlap, and starts a new one after it', async () => {
+    h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+    const [home, catalog] = await Promise.all([pullSlab(7, 40), syncSlab(7, 40)])
+    expect(home.synced).toBe(true)
+    expect(catalog.problems.map((p) => p.source_catalog_id)).toEqual(['a'])
+    expect(h.rangeCalls).toEqual([0, 1])
+    await pullSlab(7, 40)
+    expect(h.rangeCalls).toHaveLength(4)
+  })
+
+  it('does not share between boards or angles', async () => {
+    await Promise.all([pullSlab(7, 40), pullSlab(7, 25), pullSlab(5, 40)])
+    expect(h.rangeCalls).toEqual([0, 0, 0])
+  })
+
+  it.each([
+    ['resyncSlab', resyncSlab],
+    ['rebuildSlab', rebuildSlab],
+  ])('%s starts over at once instead of joining a running pull, which then writes nothing', async (_name, startOver) => {
+    let open = () => {}
+    h.gate = new Promise((resolve) => (open = resolve))
+    h.pages = [[catalogRow('stale', '2026-03-01T00:00:00+00:00')]]
+    const overtaken = syncSlab(7, 40)
+    await vi.waitFor(() => expect(h.rangeCalls).toHaveLength(1))
+    h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+    // Finishes while the first pull is still waiting for its page.
+    expect((await startOver(7, 40)).problems.map((p) => p.source_catalog_id)).toEqual(['a'])
+    open()
+    const result = await overtaken
+    expect(result.synced).toBe(true)
+    expect(result.problems.map((p) => p.source_catalog_id)).toEqual(['a'])
+    expect(localStorage.getItem(CURSOR_KEY)).toBe('2026-01-01T00:00:00+00:00')
   })
 })

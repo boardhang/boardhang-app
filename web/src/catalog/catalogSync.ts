@@ -196,14 +196,57 @@ async function applyPage(rows: CatalogRow[]): Promise<string> {
   }
 }
 
+/** How a slab's network pull went (see SyncResult). */
+export type PullResult = Omit<SyncResult, 'problems'>
+
+/** Each slab's latest pull. While it runs, `pullSlab` hands it to every caller, so Home and
+ *  the catalog never download the same slab side by side. */
+const pulls = new Map<string, { result: Promise<PullResult>; running: boolean }>()
+
+/** Start a pull and make it the slab's latest. One still running is overtaken: it writes
+ *  nothing more, and its callers get this pull's result. `prepare` runs first, as part of the
+ *  pull, so nothing can start another between the two. */
+function startPull(layoutId: number, angle: number, prepare?: () => void | Promise<void>): Promise<PullResult> {
+  const slab = cursorKey(layoutId, angle)
+  const isLatest = () => pulls.get(slab) === pull
+  const run = async (): Promise<PullResult> => {
+    try {
+      await prepare?.()
+      const result = await runPull(layoutId, angle, isLatest)
+      return isLatest() ? result : await pulls.get(slab)!.result
+    } finally {
+      pull.running = false
+    }
+  }
+  const pull = { result: undefined as unknown as Promise<PullResult>, running: true }
+  pulls.set(slab, pull)
+  pull.result = run()
+  return pull.result
+}
+
 /**
  * Pull catalog deltas for one board+angle slab from Supabase, merge them into IndexedDB,
- * and advance the high-water-mark cursor. Lazy per board — call it when a board is
+ * and advance the high-water-mark cursor, without reading the slab back. Joins a pull of the
+ * slab that is already running. Best-effort, like `syncSlab`.
+ */
+export function pullSlab(layoutId: number, angle: number): Promise<PullResult> {
+  const latest = pulls.get(cursorKey(layoutId, angle))
+  return latest?.running ? latest.result : startPull(layoutId, angle)
+}
+
+/**
+ * `pullSlab`, then the slab as cached. Lazy per board — call it when a board is
  * selected. Best-effort: on an offline / transient failure it leaves the cursor untouched
  * and returns whatever is already cached (with `synced: false`), so the next call retries
  * and callers can flag the data as degraded. Problems are sorted by (grade, name).
  */
 export async function syncSlab(layoutId: number, angle: number): Promise<SyncResult> {
+  const pulled = await pullSlab(layoutId, angle)
+  return { problems: await readSlab(layoutId, angle), ...pulled }
+}
+
+/** The pull itself. `isLatest` turns false once another pull of the slab has overtaken it. */
+async function runPull(layoutId: number, angle: number, isLatest: () => boolean): Promise<PullResult> {
   const key = cursorKey(layoutId, angle)
   const cursor = localStorage.getItem(key) ?? EPOCH
   let synced = true
@@ -214,7 +257,10 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     // data" (the app still runs) rather than failing — same as the old anon REST path.
     if (supabase) {
       await eachCatalogDeltaPage(supabase, layoutId, angle, cursor, async (page) => {
+        if (!isLatest()) throw new Error('overtaken by another pull')
         const newest = await applyPage(page)
+        // Overtaken while writing: the cursor now belongs to the pull that started over.
+        if (!isLatest()) throw new Error('overtaken by another pull')
         // Persist per page, not once at the end: pages arrive oldest-first, so every row
         // older than `newest` is already committed and a pull that dies on a later page
         // leaves a shorter — never a gappy — slab. Safe against equal `updated_at` values
@@ -228,7 +274,7 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     synced = false
     error = errorMessage(err)
   }
-  return { problems: await readSlab(layoutId, angle), synced, error }
+  return { synced, error }
 }
 
 /**
@@ -239,8 +285,8 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
  * are still pruned by the usual `deleted`-tombstone delta. Backs the catalog pull-to-refresh.
  */
 export async function resyncSlab(layoutId: number, angle: number): Promise<SyncResult> {
-  localStorage.removeItem(cursorKey(layoutId, angle))
-  return syncSlab(layoutId, angle)
+  const pulled = await startPull(layoutId, angle, () => localStorage.removeItem(cursorKey(layoutId, angle)))
+  return { problems: await readSlab(layoutId, angle), ...pulled }
 }
 
 /**
@@ -257,8 +303,8 @@ export async function resyncSlab(layoutId: number, angle: number): Promise<SyncR
  * UI confirms first, and the next sync refills it.
  */
 export async function rebuildSlab(layoutId: number, angle: number): Promise<SyncResult> {
-  await clearSlab(layoutId, angle)
-  return syncSlab(layoutId, angle)
+  const pulled = await startPull(layoutId, angle, () => clearSlab(layoutId, angle))
+  return { problems: await readSlab(layoutId, angle), ...pulled }
 }
 
 /** Delete one slab's cached rows and forget its cursor (leaves other boards alone). */
