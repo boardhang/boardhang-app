@@ -27,6 +27,7 @@ import { LogbookExportSection } from '../logbook/LogbookExportSection'
 import { useAuth } from '../auth/AuthProvider'
 import { BleLabSection } from './BleLabSection'
 import { setTheme, useTheme, type Theme } from './themeStore'
+import { versionLabel } from './version'
 
 const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
   { value: 'light', label: 'Light', icon: Sun },
@@ -180,6 +181,8 @@ export function SettingsScreen() {
       </Card>
 
       {isAdmin && <BleLabSection />}
+
+      <p className="text-center text-xs text-muted-foreground">{versionLabel()}</p>
     </div>
   )
 }

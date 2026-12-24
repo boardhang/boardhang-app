@@ -10,7 +10,8 @@
 // • the board's new benchmarks (`NewBenchmarks`), hidden when there are none;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
-//   state (`NoAscents`), unless the import above has something to show.
+//   state (`NoAscents`). While the import above has something to show, that appears only to
+//   say that there are climbs at the board's other angle.
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
@@ -22,7 +23,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
-import { getActiveHoldSetsRaw, getAngle, useBoardStore } from '../board/boardStore'
+import { getActiveHoldSetsRaw, getAngle, getOtherAngle, useBoardStore } from '../board/boardStore'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { filterableSetIds, holdSetContext } from '../board/holdSetMembership'
 import { BoardPicture } from '../boards/BoardPicture'
@@ -34,6 +35,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { AscentRow } from '../logbook/AscentRow'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
+import { useAngleAscents } from '../logbook/problemAngles'
 import { priorHistoryIds } from '../logbook/problemHistory'
 import { sessions as daySessions } from '../logbook/sessions'
 import { JoinSessionRow } from '../sessions/JoinSessionRow'
@@ -84,7 +86,7 @@ export function HomeScreen() {
       <ResumeSessions />
       <HomeImport view={homeImport} />
       <NewBenchmarks board={board} />
-      <LastSessionOrSignIn board={board} hideEmpty={homeImport.card !== null || homeImport.pending} />
+      <LastSessionOrSignIn board={board} importAbove={homeImport.card !== null || homeImport.pending} />
     </div>
   )
 }
@@ -93,18 +95,15 @@ export function HomeScreen() {
 
 function LastSessionOrSignIn({
   board,
-  hideEmpty,
+  importAbove,
 }: {
   board: CatalogBoardDef
   /** An import card is, or may be about to be, above: the empty state would offer the import twice. */
-  hideEmpty: boolean
+  importAbove: boolean
 }) {
   const { status, isRestoring } = useAuth()
   const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
-  const boardAscents = useMemo(
-    () => ascents.filter((a) => a.boardLayoutId === board.layoutId),
-    [ascents, board.layoutId],
-  )
+  const { ascents: boardAscents, otherAngle, ready } = useAngleAscents(ascents, board)
   // Every visit to Home reloads the logbook, which puts it back to "loading": once it has
   // loaded, keep the empty state up through reloads rather than blink it away. Signing out
   // clears the logbook ("idle"), so the next account starts over.
@@ -114,13 +113,28 @@ function LastSessionOrSignIn({
   // While the session restores we don't know which to show, so show neither.
   if (isRestoring) return null
   if (status === 'signedOut') return <LogbookSignInPrompt />
-  if (boardAscents.length > 0) return <LastSession board={board} boardAscents={boardAscents} />
-  // Still loading, or it failed: say nothing rather than claim the logbook is empty.
-  if (!loadedOnce || hideEmpty) return null
+  // Some climbs' angles are still being looked up: the newest day isn't known yet.
+  if (!ready) return null
+  if (boardAscents.length > 0) {
+    return <LastSession board={board} boardAscents={boardAscents} otherAngle={otherAngle} />
+  }
+  // Still loading, or it failed: say nothing rather than claim the logbook is empty. After a
+  // failed reload the climbs from the last load are still here, so say if they are at the
+  // other angle.
+  if (!loadedOnce && !(logbookStatus === 'error' && otherAngle.length > 0)) return null
+  // Under an import card the empty state goes, unless it says where the climbs are: at the
+  // other angle, perhaps the ones that very import added.
+  if (importAbove && otherAngle.length === 0) return null
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
-      <NoAscents boardName={board.name} loggedElsewhere={ascents.length > 0} heading="h3" />
+      <NoAscents
+        board={board}
+        loggedElsewhere={ascents.length > 0}
+        otherAngleCount={otherAngle.length}
+        offerImport={!importAbove}
+        heading="h3"
+      />
     </section>
   )
 }
@@ -252,9 +266,21 @@ function ResumeRow({
 
 // ── The last session in the logbook ────────────────────────────────────────────
 
-function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAscents: Ascent[] }) {
+function LastSession({
+  board,
+  boardAscents,
+  otherAngle,
+}: {
+  board: CatalogBoardDef
+  boardAscents: Ascent[]
+  /** The climbs at the board's other angle. */
+  otherAngle: Ascent[]
+}) {
   const navigate = useNavigate()
   const last = useMemo(() => daySessions(boardAscents)[0], [boardAscents])
+  // Climbs at the other angle, when they are as recent as the day shown: without a word about
+  // them, a climb just logged there would look lost.
+  const otherLast = useMemo(() => daySessions(otherAngle)[0], [otherAngle])
   // As in the Logbook: a one-try send of a problem logged on an earlier day is a "Session flash".
   const historyIds = useMemo(() => priorHistoryIds(boardAscents), [boardAscents])
   const rows = useMemo(() => last?.ascents.slice(0, LAST_SESSION_ROWS) ?? [], [last])
@@ -287,6 +313,11 @@ function LastSession({ board, boardAscents }: { board: CatalogBoardDef; boardAsc
           )
         })}
       </div>
+      {otherLast && otherLast.dayKey >= last.dayKey && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {`${otherLast.ascents.length} more at ${getOtherAngle(board)}° · ${lastSessionDay(otherLast.date)}`}
+        </p>
+      )}
       <div className="flex justify-center">
         <Button variant="link" size="sm" onClick={() => void navigate({ to: '/logbook' })}>
           View more

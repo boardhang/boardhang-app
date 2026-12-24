@@ -210,18 +210,21 @@ bottom:
     updates the cache with them, unless the slab was never synced: an unsynced slab stays
     empty, as the Logbook's progress card and the catalog's first load rely on. That brings one the cache lacks, and leaves out one that
     was retired or is no longer a benchmark.
-- **Last session:** the newest logbook day on this board ("today", "yesterday" or the date),
+- **Last session:** the newest logbook day on this board at its angle ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
   device's catalog cache holds it (the Logbook can only open those), else the plain Logbook. A
-  "View more" link under the rows opens the Logbook. With
-  nothing logged on the board it shows the Logbook tab's empty state (`NoAscents` in
-  `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board>" when
-  there are climbs on other boards) and its Import from MoonBoard button. That appears
+  "View more" link under the rows opens the Logbook. When the board's other angle has climbs from
+  that day or later, a line says so ("2 more at 25° · today"). With
+  nothing logged there it shows the Logbook tab's empty state (`NoAscents` in
+  `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board> at <angle>" when
+  there are climbs at the other angle or on other boards) and its Import from MoonBoard button. That appears
   only once the logbook has loaded, and stays up while Home reloads it; while it first
-  loads, or if it fails to, the section shows nothing. The empty state also stays away while the
+  loads, or if it fails to, the section shows nothing (unless climbs from an earlier load are at the
+  other angle: then it says so). The empty state also stays away while the
   MoonBoard import above shows a banner, a status or an ending (or its first read is on its way),
-  so that Home never offers the import twice.
+  so that Home never offers the import twice; with climbs at the other angle it stays, to say so,
+  without its import button.
 
 Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
 Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in
@@ -358,7 +361,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   re-expands the bar in place; see `catalog/useScrollCollapse.ts` for the hysteresis and
   gesture rules, and [collaboration-sessions.md](collaboration-sessions.md) for the pill's
   behavior).
-  Empty slots collapse (`.app-header-slot:empty`). The bottom `Navigation` stays a solid
+  Empty slots collapse (`.app-header-slot:empty`). As an iPhone Home Screen app the page
+  starts below the status bar; `index.html` sets no status-bar style, because drawing under the
+  bar gets the header blurred by iOS 26+. The bottom `Navigation` stays a solid
   grid-row bar. Stacking convention: the header (and everything hanging off it, like the
   session pill) sits at `z-40` — above in-page floating chrome such as the catalog's
   sticky FAB cluster (`z-30`), below portaled overlays (drawers/dialogs/popovers, `z-50`).

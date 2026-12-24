@@ -104,6 +104,12 @@ export function getAngle(board: CatalogBoardDef): number {
   return board.angles.includes(angle) ? angle : defaultAngle(board)
 }
 
+/** On a board with two angles, the one it is not set to. */
+export function getOtherAngle(board: CatalogBoardDef): number | undefined {
+  const angle = getAngle(board)
+  return board.angles.find((a) => a !== angle)
+}
+
 export function setAngle(layoutId: number, angle: number): void {
   writeLS(angleKey(layoutId), String(angle))
   emit()

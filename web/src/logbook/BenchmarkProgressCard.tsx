@@ -22,7 +22,7 @@ import { GradeRangeBadges } from '../board/GradeRangeBadges'
 import { GradeRangeButtons } from '../board/GradeRangeButtons'
 import type { GradeRange } from '../board/gradeRange'
 import { FONT_GRADES } from '../board/grades'
-import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
+import { defaultAngle, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from '../catalog/catalogSearch'
@@ -178,9 +178,7 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">
-            {hasAngleChoice(board) ? `Benchmarks at ${angle}°` : 'Benchmarks'}
-          </h2>
+          <h2 className="text-sm font-semibold">Benchmarks</h2>
           <p className="text-xs text-muted-foreground tabular-nums">
             {summary.sent} of {summary.total} sent
             {rangeNote}

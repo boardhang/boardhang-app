@@ -1243,7 +1243,7 @@ deploys only by hand.
 4. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the `boardhang-site` Vercel project
    for Production, the key as a sensitive variable (see [`site/CLAUDE.md`](../site/CLAUDE.md)).
 5. Merge the PR.
-6. Deploy the site by hand from latest `main` with `npx vercel deploy --cwd site --prod --yes`
+6. Deploy the site by hand from latest `production` with `npx vercel deploy --cwd site --prod --yes`
    from the repo root (see [`site/CLAUDE.md`](../site/CLAUDE.md)). Check a confirmed gym's
    page, a closed gym's page and `/sitemap.xml`.
 7. Check that the repository has the secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
@@ -1413,7 +1413,7 @@ owner's shell points at production: check that line before any `--apply`.
 
    Run the workflow by hand on `main`, and check that the private repository holds one file
    under `photos/` for each photo.
-7. Deploy the site in two steps, from latest `main` at the repository root. Check first
+7. Deploy the site in two steps, from latest `production` at the repository root. Check first
    that `site/.vercel/project.json` names `boardhang-site`.
 
    ```bash

@@ -85,7 +85,7 @@ const cachedProblems = (ids: string[]) =>
   new Map(
     ids
       .filter((id) => h.cachedIds === null || h.cachedIds.has(id))
-      .map((id) => [id, { source_catalog_id: id, holds: h.cachedHolds, ...h.problems[id] }]),
+      .map((id) => [id, { source_catalog_id: id, angle: id.startsWith('p-low') ? 25 : 40, holds: h.cachedHolds, ...h.problems[id] }]),
   )
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -110,6 +110,7 @@ vi.mock('../auth/SignInDialog', () => ({
 }))
 
 import { HomeScreen } from './HomeScreen'
+import { resolveAngles } from '../logbook/problemAngles'
 import { lastSessionDay } from './lastSessionDay'
 
 const MB2024 = 3
@@ -692,8 +693,9 @@ describe('HomeScreen — resume session', () => {
 })
 
 describe('HomeScreen — join a session', () => {
-  it('shows the "Join a session" row first, above the board card', () => {
+  it('shows the "Join a session" row first, above the board card', async () => {
     render(<HomeScreen />)
+    await act(async () => {})
     const join = screen.getByRole('button', { name: /Join a session/ })
     const card = screen.getByRole('button', { name: 'Browse problems' })
     expect(join.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -713,6 +715,46 @@ describe('HomeScreen — join a session', () => {
 })
 
 describe('HomeScreen — last session', () => {
+  // Known up front, so the rows are there on the first render.
+  beforeEach(() => resolveAngles(['a', 'b', 'c', 'd', 'x', 'old'].map((id) => `p-${id}`)))
+
+  it('leaves out climbs at the board’s other angle', async () => {
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z'), ascent('a', '2026-12-17T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Problem low' })).toBeNull()
+  })
+
+  it('says when the other angle has climbs from that day or later, and only then', async () => {
+    h.ascents = [
+      ascent('low', '2026-12-18T20:00:00Z'),
+      ascent('low2', '2026-12-18T19:00:00Z'),
+      ascent('low3', '2026-12-01T19:00:00Z'),
+      ascent('a', '2026-12-17T20:00:00Z'),
+    ]
+    const { unmount } = render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByText(`2 more at 25° · ${lastSessionDay(new Date('2026-12-18T20:00:00Z'))}`)).toBeInTheDocument()
+    unmount()
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z'), ascent('low3', '2026-12-01T19:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
+    expect(screen.queryByText(/more at 25°/)).toBeNull()
+  })
+
+  it('names no last session until the angles are known', async () => {
+    h.ascents = [
+      ascent('late', '2026-12-17T20:00:00Z'),
+      ascent('own', '2026-10-01T20:00:00Z', { sourceCatalogId: null }),
+    ]
+    render(<HomeScreen />)
+    expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Open Problem late' })).toBeInTheDocument()
+  })
+
   it('lists the newest day on this board, at most three climbs', () => {
     h.ascents = [
       ascent('a', '2026-12-17T20:00:00Z', { tries: 1 }),
@@ -822,10 +864,29 @@ describe('HomeScreen — last session', () => {
     expect(screen.getByRole('button', { name: 'Open Problem a' })).toBeInTheDocument()
   })
 
+  it('with climbs only at the other angle, says so under an import card, without a second import button', async () => {
+    h.importView = { card: 'ending', pending: false }
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z')]
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.getByText('You have 1 logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import from MoonBoard' })).toBeNull()
+  })
+
+  it('with climbs only at the other angle, says so when Home opens and the reload fails', async () => {
+    h.ascents = [ascent('low', '2026-12-18T20:00:00Z')]
+    h.ascentsStatus = 'loading'
+    const { rerender } = render(<HomeScreen />)
+    await act(async () => {})
+    h.ascentsStatus = 'error'
+    rerender(<HomeScreen />)
+    expect(screen.getByText('You have 1 logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+  })
+
   it('with climbs only on other boards, the empty state names this board', () => {
     h.ascents = [ascent('other', '2026-12-18T10:00:00Z', { boardLayoutId: 7 })]
     render(<HomeScreen />)
-    expect(screen.getByRole('heading', { name: `No ascents on ${boardByLayoutId(MB2024)!.name}` })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: `No ascents on ${boardByLayoutId(MB2024)!.name} at 40°` })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Open Problem / })).toBeNull()
   })
 

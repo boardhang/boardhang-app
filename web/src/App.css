@@ -31,7 +31,9 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 1rem 1rem 0.5rem;
+  /* The inset is 0 unless the page is drawn under the status bar, as in Home Screen
+     installs made while index.html still asked for that. */
+  padding: calc(1rem + env(safe-area-inset-top)) 1rem 0.5rem;
 }
 
 /* Where backdrop-filter is unsupported (old Android WebView / Chrome < ~76) the
