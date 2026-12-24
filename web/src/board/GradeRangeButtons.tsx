@@ -75,8 +75,10 @@ export function GradeRangeButtons({ span, value, onChange, className }: GradeRan
               onPressedChange={() => tap(grade)}
               className={cn(
                 'h-11 w-[50px] shrink-0 px-0 font-semibold tabular-nums',
-                isEnd &&
-                  'hover:bg-primary hover:text-primary-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground',
+                isEnd
+                  ? 'hover:bg-primary hover:text-primary-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground'
+                  : // Between the ends: the same tint as the readout badges (gradeBadgeCls).
+                    'aria-pressed:border-transparent aria-pressed:bg-primary/10 aria-pressed:text-primary dark:aria-pressed:text-blue-200',
               )}
             >
               {FONT_GRADES[grade]}
