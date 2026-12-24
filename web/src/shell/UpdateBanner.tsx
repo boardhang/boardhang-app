@@ -1,5 +1,5 @@
 // "A new version is ready": shown once a new release has downloaded. Nothing reloads
-// until the person taps Update (see appUpdate.ts for why).
+// until the person taps Update or refreshes (see appUpdate.ts for why).
 
 import { useState } from 'react'
 import { X } from 'lucide-react'
@@ -17,7 +17,7 @@ export function UpdateBanner() {
 
   const update = () => {
     setUpdating(true)
-    applyUpdate()
+    applyUpdate(() => setUpdating(false))
   }
 
   return (

@@ -2,7 +2,8 @@ name: Release
 
 # `production` is the branch Vercel publishes to users (docs/releases.md).
 #   • pull request into `production`: fails if web/package.json still has a version that was
-#     already released, so a release cannot go out without a new number.
+#     already released. The `production` ruleset requires this job (`version`) to pass, so a
+#     release cannot go out without a new number. Renaming the job means updating the ruleset.
 #   • merge into `production`: tags the commit vX.Y.Z and writes the GitHub release.
 # It does not deploy: Vercel builds the branch by itself.
 

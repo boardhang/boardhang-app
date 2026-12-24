@@ -22,7 +22,8 @@ one unfinished feature holds back the rest. Larger work goes in switched off.
 2. Raise the version, in a pull request to `main`: `npm version <x.y.z> --no-git-tag-version`
    in `web/`. New features raise the middle number, fixes alone raise the last one.
 3. Open a pull request from `main` into `production`, titled `release: x.y.z`, listing what
-   is new. The `Release` check fails if the number was used before.
+   is new. The `Release` check fails if the number was used before,
+   and `production` does not accept the merge until it passes.
 4. List the new migrations: `git diff --name-only origin/production origin/main -- supabase/migrations`.
    Apply them to the production project by hand, before merging. The version users have
    keeps running against the changed database, so a migration must not break it: add first,
@@ -53,8 +54,10 @@ by hand, so promote the fixed release when it is ready.
 
 The installed app downloads a new version in the background, then shows "A new version is
 ready" at the top. **Update** reloads into it. Someone who ignores the banner gets it the
-next time they fully close and reopen the app. The app looks for a new version when it
+next time they refresh, or fully close and reopen the app. The app looks for a new version when it
 opens, when it returns to the screen after ten minutes or more, and once an hour.
 
-It never reloads unasked, because a reload drops the Bluetooth connection to the board. The
+It never reloads unasked, because a reload drops the Bluetooth connection to the board. A
+refresh counts as asking: the page then reloads a second time, into the new version. That is
+also the way out of a release that crashes before it can show the banner. The
 code is `web/src/shell/appUpdate.ts` and `UpdateBanner.tsx`.

@@ -31,7 +31,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       // A new version downloads in the background and then waits until the person accepts it
-      // in the UpdateBanner, or closes the app. src/shell/appUpdate.ts registers the worker.
+      // in the UpdateBanner, refreshes, or closes the app. src/shell/appUpdate.ts registers the worker.
       registerType: 'prompt',
       injectRegister: false,
       workbox: {

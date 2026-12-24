@@ -3,7 +3,10 @@
 // The browser downloads a new version in the background and holds it as a "waiting"
 // service worker. We only announce it (UpdateBanner): a reload drops the Bluetooth
 // connection to the board, so it must never happen unasked. A person who ignores the
-// banner gets the new version the next time they fully close and reopen the app.
+// banner gets the new version the next time they refresh, or fully close and reopen the app.
+//
+// The refresh matters when a release crashes: the banner then never renders, and without it
+// a refresh would load the same broken version again.
 //
 // Browsers look for a new worker on page load, but an installed app can stay open for
 // days, so we also ask when the app comes back to the screen and once an hour.
@@ -12,6 +15,7 @@ import { useSyncExternalStore } from 'react'
 
 const HOUR_MS = 60 * 60 * 1000
 const RETURN_CHECK_MS = 10 * 60 * 1000
+const SWITCH_TIMEOUT_MS = 5 * 1000
 
 /** The downloaded version waiting to be applied, or null when there is nothing to offer. */
 let offered: ServiceWorker | null = null
@@ -36,20 +40,42 @@ export function dismissUpdate(): void {
   setOffered(null)
 }
 
-/** Switch to the offered version, then reload into it. */
-export function applyUpdate(reload: () => void = () => window.location.reload()): void {
-  const worker = offered
-  if (!worker) return
+const reloadPage = () => window.location.reload()
+
+/** Switch to the offered version, then reload into it. `onStalled`: it did not take over in time. */
+export function applyUpdate(onStalled: () => void, reload: () => void = reloadPage): void {
+  if (offered) switchTo(offered, onStalled, reload)
+}
+
+function switchTo(worker: ServiceWorker, onStalled: () => void, reload: () => void): void {
   // Another tab already applied it, or a newer version replaced it: a reload is enough.
   if (worker.state !== 'installed') return reload()
-  worker.addEventListener('statechange', () => {
+  const onChange = () => {
     // `redundant`: a newer version replaced this one while the person was tapping.
-    if (worker.state === 'activated' || worker.state === 'redundant') reload()
-  })
+    if (worker.state !== 'activated' && worker.state !== 'redundant') return
+    stop()
+    reload()
+  }
+  // After the timeout a late switch must not reload: a board may be connected by then.
+  const timer = setTimeout(() => {
+    stop()
+    onStalled()
+  }, SWITCH_TIMEOUT_MS)
+  const stop = () => {
+    clearTimeout(timer)
+    worker.removeEventListener('statechange', onChange)
+  }
+  worker.addEventListener('statechange', onChange)
   worker.postMessage({ type: 'SKIP_WAITING' })
 }
 
-export async function initAppUpdate(): Promise<void> {
+/** Opening a second tab or returning from sign-in also loads the page, but is no refresh. */
+function isRefresh(): boolean {
+  const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+  return entry?.type === 'reload'
+}
+
+export async function initAppUpdate(reload: () => void = reloadPage): Promise<void> {
   if (!('serviceWorker' in navigator)) return
   let registration: ServiceWorkerRegistration
   try {
@@ -64,7 +90,11 @@ export async function initAppUpdate(): Promise<void> {
       if (worker.state === 'installed' && registration.active) setOffered(worker)
     })
   }
-  if (registration.waiting && registration.active) setOffered(registration.waiting)
+  const waiting = registration.waiting
+  if (waiting && registration.active) {
+    if (isRefresh()) switchTo(waiting, () => setOffered(waiting), reload)
+    else setOffered(waiting)
+  }
   watch(registration.installing)
   registration.addEventListener('updatefound', () => watch(registration.installing))
 
