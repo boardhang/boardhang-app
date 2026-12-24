@@ -56,6 +56,7 @@ import { useSlab } from './useSlab'
 import { usePullToRefresh } from './usePullToRefresh'
 import { useProblemDrawer } from './useProblemDrawer'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { sendsKnown } from '../logbook/sendsKnown'
 import { useAuth } from '../auth/AuthProvider'
 import { useSessions } from '../sessions/sessionsStore'
 import { useSessionQueue } from '../sessions/queueStore'
@@ -118,7 +119,7 @@ export function CatalogScreen() {
   // Logged sends → the green "sent" check on rows/detail (iOS parity). The ascents
   // store is a global singleton the Logbook tab also feeds; ensure it's loaded here too
   // so the check appears even when the catalog is opened without first visiting the logbook.
-  const { status: ascentsStatus } = useEnsureAscentsLoaded()
+  const { status: ascentsStatus, failed: ascentsFailed } = useEnsureAscentsLoaded()
   const { status: authStatus, isRestoring } = useAuth()
   // Two derived gates (see plan KTD5): `statusReady` decides whether the status
   // predicate + count run (needs ascents actually loaded, else a ?status= deep-link
@@ -430,9 +431,9 @@ export function CatalogScreen() {
     return hidden
   }, [newUnsent, sentIds, openInNewView])
   // Until the logbook has answered, that view lists nothing, as on Home: a sent one would show
-  // and then go. One that failed to load holds nothing back.
+  // and then go.
   const awaitingSends =
-    newUnsent && (isRestoring || (signedIn && (ascentsStatus === 'idle' || ascentsStatus === 'loading')))
+    newUnsent && !sendsKnown({ status: authStatus, isRestoring }, { status: ascentsStatus, failed: ascentsFailed })
   // What the ?newSince view can hold, before the other filters. One that has lost its
   // benchmark status since is no new benchmark.
   const inNewView = useCallback(
@@ -456,8 +457,8 @@ export function CatalogScreen() {
   const newViewEmpty = useMemo((): NewViewEmpty | null => {
     if (!newSinceReadyIds || displayed.length > 0) return null
     if (loading || resyncs > 0 || awaitingSends) return 'loading'
-    const inSlab = new Set(problems.map((p) => p.source_catalog_id))
-    if (degraded && [...newSinceReadyIds].some((id) => !inSlab.has(id))) return 'unreachable'
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    if (degraded && [...newSinceReadyIds].some((id) => !benchmarks.has(id))) return 'unreachable'
     const inView = problems.filter(inNewView)
     if (inView.length === 0) return 'none'
     return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
@@ -751,7 +752,8 @@ function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }
 type NewViewEmpty =
   /** The catalog is still being read or synced, so it may only be early. */
   | 'loading'
-  /** Some of them are not on this device, and the catalog could not be synced. */
+  /** Some of them are not on this device, or from before they became benchmarks, and the
+   *  catalog could not be synced. */
   | 'unreachable'
   /** There are some, all on hold sets that are not on the wall. */
   | 'holdSets'

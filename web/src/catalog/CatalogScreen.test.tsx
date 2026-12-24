@@ -682,7 +682,13 @@ describe('CatalogScreen — the ?newSince view', () => {
     const second = renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
     second.unmount()
+    // Here, but from before it became a benchmark.
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
+    const third = renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    third.unmount()
     // Not on this device yet, and being fetched.
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
     resync.mockReturnValue(new Promise(() => {}))
     renderWithRouter(`${view}&newUnsent=1`)
     expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
@@ -711,6 +717,11 @@ describe('CatalogScreen — the ?newSince view', () => {
     const failed = open()
     expect(await screen.findByText('HiddenB')).toBeInTheDocument()
     failed.unmount()
+    // Nor does it while it is loaded again.
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loading', ascents: [], error: null, failed: true })
+    const again = open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+    again.unmount()
     logbook('idle')
     vi.mocked(useAuth).mockReturnValue(authValue('signedOut'))
     open()

@@ -109,6 +109,8 @@ export interface AscentsState {
   /** Non-deleted ascents for the signed-in user, newest first. */
   ascents: Ascent[]
   error: string | null
+  /** The last load that ended failed. Still true while the logbook is loaded again. */
+  failed?: boolean
 }
 
 let state: AscentsState = { status: 'idle', ascents: [], error: null }
@@ -116,6 +118,7 @@ const listeners = new Set<() => void>()
 
 function setState(next: Partial<AscentsState>): void {
   state = { ...state, ...next }
+  if (next.status && next.status !== 'loading') state.failed = next.status === 'error'
   for (const l of listeners) l()
 }
 

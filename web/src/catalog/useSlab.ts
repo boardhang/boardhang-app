@@ -4,7 +4,7 @@
 // results with an offline banner (see the catalog list, U8).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { readSlab, resyncSlab, syncSlab, type CatalogProblem } from './catalogSync'
+import { readSlab, resyncSlab, syncSlab, type CatalogProblem, type SyncResult } from './catalogSync'
 
 export interface SlabState {
   /** The slab's problems (cached, then refreshed). */
@@ -39,10 +39,20 @@ export function useSlab(layoutId: number, angle: number): SlabState {
   slabRef.current = { layoutId, angle }
 
   const pull = useCallback(async (sync: typeof syncSlab): Promise<boolean | null> => {
-    const { problems, synced, superseded } = await sync(layoutId, angle)
+    const isShown = () => slabRef.current.layoutId === layoutId && slabRef.current.angle === angle
+    let result: SyncResult
+    try {
+      result = await sync(layoutId, angle)
+    } catch {
+      // The cache could not be read. Keep what is shown, but do not leave it loading: a load
+      // that this pull overtook has left that to it.
+      if (isShown()) setState((s) => ({ ...s, loading: false, degraded: true }))
+      return false
+    }
+    const { problems, synced, superseded } = result
     // The pull that overtook this one shows its own result.
     if (superseded) return null
-    if (slabRef.current.layoutId === layoutId && slabRef.current.angle === angle) {
+    if (isShown()) {
       setState({ problems, loading: false, degraded: !synced })
     }
     return synced

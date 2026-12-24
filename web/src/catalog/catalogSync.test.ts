@@ -337,6 +337,17 @@ describe('pullCatalogProblems', () => {
     expect((await getCatalogProblemsByIds(['a'])).get('a')?.name).toBe('new')
   })
 
+  it('does not bring back one that a sync has removed meanwhile', async () => {
+    h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+    await syncSlab(7, 40)
+    // Retired after the server read it for this answer, and the catalog has synced past that.
+    h.pages = [[catalogRow('a', '2026-03-01T00:00:00+00:00', { deleted: true }), catalogRow('z', '2026-03-02T00:00:00+00:00')]]
+    await syncSlab(7, 40)
+    h.byId = { a: catalogRow('a', '2026-01-01T00:00:00+00:00') }
+    await pullCatalogProblems(['a'])
+    expect(await ids('a', 'z')).toEqual(['z'])
+  })
+
   it('asks in short requests, and says when the server cannot be reached', async () => {
     await pullCatalogProblems(Array.from({ length: 250 }, (_, i) => `p${i}`))
     expect(h.inCalls.map((c) => c.length)).toEqual([100, 100, 50])

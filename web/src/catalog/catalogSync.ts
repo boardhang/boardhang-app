@@ -181,7 +181,7 @@ async function fetchPage(
 
 /** Merge one page into IndexedDB (tombstones delete, rest upsert); returns the page's
  *  newest `updated_at` so the caller can advance the high-water mark. */
-async function applyPage(rows: CatalogRow[], keepNewer = false): Promise<string> {
+async function applyPage(rows: CatalogRow[], mayBeOld = false): Promise<string> {
   const db = await openDB()
   try {
     const tx = db.transaction(STORE, 'readwrite')
@@ -189,9 +189,11 @@ async function applyPage(rows: CatalogRow[], keepNewer = false): Promise<string>
     let newest = EPOCH
     for (const row of rows) {
       if (row.updated_at > newest) newest = row.updated_at
-      if (keepNewer) {
+      if (mayBeOld) {
         const held = await requestResult<CatalogRow | undefined>(store.get(row.source_catalog_id))
         if (held && held.updated_at > row.updated_at) continue
+        // Not held although the slab is synced past it: a sync may have removed it since.
+        if (!held && row.updated_at <= (localStorage.getItem(cursorKey(row.layout_id, row.angle)) ?? EPOCH)) continue
       }
       if (row.deleted) store.delete(row.source_catalog_id)
       else store.put(row)
@@ -362,7 +364,8 @@ export async function pullCatalogProblems(ids: string[]): Promise<Map<string, Ca
     const rows = (data ?? []) as CatalogRow[]
     for (const row of rows) if (!row.deleted) found.set(row.source_catalog_id, row)
     const held = rows.filter((r) => localStorage.getItem(cursorKey(r.layout_id, r.angle)) !== null)
-    // A sync that overlapped this may have written a newer copy, and its cursor is past it now.
+    // A sync that overlapped this may have written a newer copy or removed it, and does not come
+    // back to it: its cursor is past it.
     // Best-effort: with the storage full the caller still gets its rows.
     if (held.length > 0) await applyPage(held, true).catch(() => {})
   }

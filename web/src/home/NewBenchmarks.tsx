@@ -36,6 +36,7 @@ import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
 import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from '../catalog/catalogSync'
 import { loadAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
+import { sendsKnown } from '../logbook/sendsKnown'
 import { useSessionQueue } from '../sessions/queueStore'
 import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
@@ -161,7 +162,7 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
   const activeHoldSetsRaw = getActiveHoldSetsRaw(layoutId)
 
   const { status, isRestoring } = useAuth()
-  const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
+  const { status: logbookStatus, ascents, failed } = useEnsureAscentsLoaded()
   // Nothing else loads a logbook again that failed to, and until it has loaded, sent
   // benchmarks are listed as new.
   useEffect(() => {
@@ -177,19 +178,10 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
       window.removeEventListener('online', retry)
     }
   }, [logbookStatus])
-  // Signed in, the list waits for the logbook, or a sent benchmark would show and then go. Rows
-  // alone do not mean it has loaded: a climb logged during the first load is there before it.
-  // A logbook that failed to load holds nothing back: nothing counts as sent. That goes on
-  // while it is loaded again, or the section would go and come back with every retry.
-  const [failedFor, setFailedFor] = useState<string | null>(null)
-  if (logbookStatus === 'error' && failedFor !== visitor) setFailedFor(visitor)
-  if (logbookStatus === 'loaded' && failedFor !== null) setFailedFor(null)
-  const sendsKnown =
-    !isRestoring &&
-    (status === 'signedOut' || logbookStatus === 'loaded' || failedFor === visitor)
+  const known = sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
 
   const listed = useMemo((): Listed => {
-    if (!sendsKnown) return WAITING
+    if (!known) return WAITING
     const sent = new Set(ascents.filter((a) => a.sent && a.boardLayoutId === layoutId).map((a) => a.sourceCatalogId))
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
     const from = Date.parse(since)
@@ -209,7 +201,7 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
       clearThrough: settled ? listed[0].createdAt : null,
       settled,
     }
-  }, [sendsKnown, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
+  }, [known, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
 
   // The one place where a visit to Home goes on record, which starts the 30 days: Home is in
   // front of the climber and the section has settled on what this visit fetched. In a hidden
