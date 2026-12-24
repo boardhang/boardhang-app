@@ -29,6 +29,17 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      // Which build the server has, for browsers without a service worker (appUpdate.ts).
+      name: 'version-json',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'version.json',
+          source: JSON.stringify({ version, commit }),
+        })
+      },
+    },
     VitePWA({
       // A new version downloads in the background and then waits until the person accepts it
       // in the UpdateBanner, refreshes, or closes the app. src/shell/appUpdate.ts registers the worker.

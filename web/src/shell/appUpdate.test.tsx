@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+declare const __APP_VERSION__: string
+declare const __APP_COMMIT__: string
+
 const h = vi.hoisted(() => ({ state: 'disconnected' }))
 vi.mock('../ble/useBle', () => ({ useBle: () => ({ state: h.state }) }))
 
@@ -187,5 +190,68 @@ describe('app update', () => {
     expect(registration.update).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(60 * 60 * 1000)
     expect(registration.update).toHaveBeenCalledTimes(2)
+  })
+
+  describe('in a browser without a service worker', () => {
+    const fetchVersion = vi.fn()
+    const serve = (version: string) =>
+      fetchVersion.mockImplementation(async () => Response.json({ version, commit: __APP_COMMIT__ }))
+    const comeBackAfter = async (minutes: number) => {
+      vi.advanceTimersByTime(minutes * 60 * 1000)
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    }
+
+    beforeEach(() => {
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker
+      vi.stubGlobal('fetch', fetchVersion)
+      serve(__APP_VERSION__)
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      fetchVersion.mockReset()
+    })
+
+    it('offers a version that appears on the server, and reloads into it', async () => {
+      const store = await start()
+      await comeBackAfter(11)
+      expect(banner()).toBeNull()
+      serve('99.0.0')
+      await comeBackAfter(11)
+      expect(banner()).toBeInTheDocument()
+      const reload = vi.fn()
+      store.applyUpdate(vi.fn(), reload)
+      expect(reload).toHaveBeenCalledOnce()
+    })
+
+    it('stays dismissed until a newer version appears', async () => {
+      await start()
+      serve('99.0.0')
+      await comeBackAfter(11)
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss new version banner' }))
+      await comeBackAfter(11)
+      expect(banner()).toBeNull()
+      serve('99.0.1')
+      await comeBackAfter(11)
+      expect(banner()).toBeInTheDocument()
+    })
+
+    it('says nothing when the server cannot be reached', async () => {
+      fetchVersion.mockRejectedValue(new TypeError('offline'))
+      await start()
+      await comeBackAfter(11)
+      expect(banner()).toBeNull()
+    })
+
+    it('does the same when the browser refuses the service worker', async () => {
+      const register = vi.fn().mockRejectedValue(new Error('blocked'))
+      Object.defineProperty(navigator, 'serviceWorker', { value: { register }, configurable: true })
+      serve('99.0.0')
+      await start()
+      await comeBackAfter(11)
+      expect(banner()).toBeInTheDocument()
+    })
   })
 })

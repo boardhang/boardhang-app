@@ -5,6 +5,11 @@ declare const __APP_VERSION__: string
 declare const __APP_COMMIT__: string
 declare const __APP_TEST_BUILD__: boolean
 
+/** Is this the build we are running? `build` is the server's version.json. */
+export function isThisBuild(build: { version: string; commit: string }): boolean {
+  return build.version === __APP_VERSION__ && build.commit === __APP_COMMIT__
+}
+
 export function versionLabel(
   version = __APP_VERSION__,
   commit = __APP_COMMIT__,

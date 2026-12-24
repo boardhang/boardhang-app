@@ -57,6 +57,10 @@ ready" at the top. **Update** reloads into it. Someone who ignores the banner ge
 next time they refresh, or fully close and reopen the app. The app looks for a new version when it
 opens, when it returns to the screen after ten minutes or more, and once an hour.
 
+Bluefy on the iPhone cannot store the app, so it loads the newest version whenever the page
+loads. For a page that stays open, the app compares itself with `/version.json` on the server
+at the same times, and shows the same banner.
+
 It never reloads unasked, because a reload drops the Bluetooth connection to the board. A
 refresh counts as asking: the page then reloads a second time, into the new version. That is
 also the way out of a release that crashes before it can show the banner. The
