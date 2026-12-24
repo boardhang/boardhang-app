@@ -444,9 +444,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. When the
-  slab lacks some of the events' problems, the catalog brings them, once per view: after a
-  failed sync it goes on from the cursor, and after a good one it re-pulls the slab, if the
-  server still has them (`pullCatalogProblems`). When that fails it is tried again once the
+  slab lacks some of the events' problems as benchmarks, the catalog runs one delta sync per
+  view. It re-pulls the whole slab only for a problem still absent after that which the
+  server has (`pullCatalogProblems`). When that fails it is tried again once the
   connection returns or the app comes back to the front.
   When the view is empty its strip says why: still loading, the catalog could not be reached,
   hold sets not on the wall, other filters, or none left (`NewViewEmpty`).

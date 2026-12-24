@@ -83,10 +83,12 @@ const SLAB = [
 ]
 
 /** The listed problems the server still has, for the view's check of the ones this device lacks. */
-const live = vi.hoisted(() => ({ pull: vi.fn() }))
+const live = vi.hoisted(() => ({ pull: vi.fn(), /** Which of them the cache holds after a sync. */ held: [] as string[] }))
 vi.mock('./catalogSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./catalogSync')>()),
   pullCatalogProblems: (ids: string[]) => live.pull(ids),
+  getCatalogProblemsByIds: async (ids: string[]) =>
+    new Map(ids.filter((id) => live.held.includes(id)).map((id) => [id, {}])),
 }))
 
 // The gesture itself is tested with its hook; here a test pulls by calling what it would.
@@ -234,6 +236,7 @@ beforeEach(() => {
   // slab this suite uses so an open in one test doesn't leak the bar into the next.
   dismissLastOpened(LAYOUT, ANGLE)
   vi.clearAllMocks()
+  live.held = []
   live.pull.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, {}])))
   vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
   // clearAllMocks keeps mockReturnValue overrides, so reset the auth + ascents stubs
@@ -734,6 +737,39 @@ describe('CatalogScreen — the ?newSince view', () => {
     live.pull.mockResolvedValue(new Map([['x', {}]]))
     act(() => void window.dispatchEvent(new Event('online')))
     await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+  })
+
+  it('fetches only the changes for one added, or made a benchmark, since the catalog was opened', async () => {
+    newsMock.ids = ['a', 'b', 'x']
+    live.held = ['a', 'b', 'x'] // what the sync brings
+    const resync = vi.fn().mockResolvedValue(true)
+    const refresh = vi.fn().mockResolvedValue(true)
+    for (const problems of [[{ ...SLAB[0], is_benchmark: true }], SLAB]) {
+      refresh.mockClear()
+      vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync, refresh })
+      const { unmount } = renderWithRouter(view)
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+      await act(() => new Promise<void>((r) => setTimeout(r, 30)))
+      unmount()
+    }
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('from Home also brings one that only the server’s list has', async () => {
+    newsMock.held = [{ sourceCatalogId: 'c', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['c', 'x']
+    live.held = ['c', 'x']
+    let answer = () => {}
+    newsMock.gate = new Promise((resolve) => (answer = resolve))
+    const refresh = vi.fn().mockResolvedValue(true)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh })
+    renderWithRouter(`${view}&newUnsent=1`)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await act(async () => answer())
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2))
+    await act(() => new Promise<void>((r) => setTimeout(r, 30)))
+    expect(refresh).toHaveBeenCalledTimes(2)
   })
 
   it('starts no download once it is closed', async () => {

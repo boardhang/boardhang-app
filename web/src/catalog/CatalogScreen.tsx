@@ -63,7 +63,7 @@ import { useSessionQueue } from '../sessions/queueStore'
 import { useMemberAscents, withSelfSends } from '../sessions/memberAscentsStore'
 import { useBoardSelfSends } from './useBoardSelfSends'
 import { useMemberSenders } from './useMemberSenders'
-import { pullCatalogProblems, type CatalogProblem } from './catalogSync'
+import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from './catalogSync'
 
 const routeApi = getRouteApi('/board/$layoutId/catalog')
 
@@ -364,14 +364,13 @@ export function CatalogScreen() {
     // first render hits the strip's else branch and briefly shows "Showing new benchmarks"
     // before the fetch effect flips state to 'loading'.
   >(() => (newSince ? (heldByHome() ?? { kind: 'loading' }) : { kind: 'idle' }))
-  // Guard the repair single-shot on the (newSince, slab) triple — otherwise revisiting the
-  // same ?newSince value on another board/angle suppresses the repair on the second slab.
-  const newSinceRepairRef = useRef<string | null>(null)
+  // The problems a repair was run for, on this view, slab and try: one run each.
+  const repaired = useRef<{ key: string; ids: Set<string> }>({ key: '', ids: new Set() })
   const [repairFailed, setRepairFailed] = useState(false)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
-      newSinceRepairRef.current = null
+      repaired.current = { key: '', ids: new Set() }
       return
     }
     let cancelled = false
@@ -395,11 +394,11 @@ export function CatalogScreen() {
       openSlab.current = null
     }
   }, [board.layoutId, angle])
-  // When the slab lacks some of the events' problems, bring them, once per view and slab: the
-  // events row can precede the slab rows locally, a first download can have been cut short, and
-  // a cache can have lost rows that no delta sync returns to. Without this the deep link would
-  // show "nothing" when it means "syncing". After a failed sync, go on from where it stopped;
-  // after a good one, pull the whole slab again, but only for problems the server still has.
+  // When the slab lacks some of the events' problems, or holds them from before they became
+  // benchmarks, bring them, once each per view and slab. A delta sync does it for one that is newer
+  // than the slab, and goes on with a first download that was cut short. Only for one that is
+  // still absent after that, although the server has it (a cache can lose rows that no delta
+  // returns to), is the whole slab pulled again.
   // Tried again, as on Home, when the connection returns or the app comes back to the front.
   const [repairTries, setRepairTries] = useState(0)
   const repairOwed = newSince !== '' && (degraded || repairFailed)
@@ -415,26 +414,31 @@ export function CatalogScreen() {
       window.removeEventListener('online', retry)
     }
   }, [repairOwed])
-  const repairKey = `${newSince}:${board.layoutId}:${angle}:${degraded}:${repairTries}`
+  const repairKey = `${newSince}:${board.layoutId}:${angle}:${repairTries}`
   useEffect(() => {
     if (newSinceState.kind !== 'ready' || loading) return
-    // After a failed sync one that is here without the seal may be from before its promotion.
-    const upToDate = new Set(problems.filter((p) => p.is_benchmark || !degraded).map((p) => p.source_catalog_id))
-    const lacking = [...newSinceState.ids].filter((id) => !upToDate.has(id))
-    if (lacking.length === 0 || newSinceRepairRef.current === repairKey) return
-    newSinceRepairRef.current = repairKey
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    if (repaired.current.key !== repairKey) repaired.current = { key: repairKey, ids: new Set() }
+    const { ids: done } = repaired.current
+    const lacking = [...newSinceState.ids].filter((id) => !benchmarks.has(id) && !done.has(id))
+    if (lacking.length === 0) return
+    for (const id of lacking) done.add(id)
     setRepairFailed(false)
     const failed = () => setRepairFailed(true)
     const slab = openSlab.current
     void trackPull(async () => {
-      if (degraded) return refresh()
-      const live = await pullCatalogProblems(lacking)
+      const synced = await refresh()
+      if (!synced) return synced
+      const held = await getCatalogProblemsByIds(lacking)
+      const absent = lacking.filter((id) => !held.has(id))
+      if (absent.length === 0) return synced
+      const live = await pullCatalogProblems(absent)
       if (!live) failed()
       // Closed, or on another slab, by now: nobody is waiting for it here.
       if (openSlab.current !== slab) return null
-      return live && live.size > 0 ? resyncSlab() : null
+      return live && live.size > 0 ? resyncSlab() : synced
     }).catch(failed)
-  }, [newSinceState, problems, loading, degraded, repairKey, trackPull, refresh, resyncSlab])
+  }, [newSinceState, problems, loading, repairKey, trackPull, refresh, resyncSlab])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
   // filters are left ALONE for the transform (the "view" tap resets them to defaults via the
