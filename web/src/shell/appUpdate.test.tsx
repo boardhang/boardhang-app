@@ -32,6 +32,8 @@ class FakeRegistration extends EventTarget {
 }
 
 let registration: FakeRegistration
+const setController = (worker: FakeWorker) =>
+  Object.assign(navigator.serviceWorker, { controller: worker })
 const banner = () => screen.queryByRole('button', { name: /New version ready/ })
 
 // The store is module state, so each test loads a fresh copy.
@@ -160,6 +162,27 @@ describe('app update', () => {
     expect(banner()).toBeNull()
     act(() => void vi.advanceTimersByTime(5000))
     expect(banner()).toBeInTheDocument()
+  })
+
+  it('offers a version that the refresh is already switching to, if that stalls', async () => {
+    openedBy('reload')
+    const switching = (registration.active = new FakeWorker('activating'))
+    setController(switching)
+    const store = await start()
+    expect(banner()).toBeNull()
+    act(() => void vi.advanceTimersByTime(5000))
+    expect(banner()).toBeInTheDocument()
+    const reload = vi.fn()
+    store.applyUpdate(vi.fn(), reload)
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('says nothing when a refresh interrupts the first install', async () => {
+    openedBy('reload')
+    registration.active = new FakeWorker('activating')
+    await start()
+    act(() => void vi.advanceTimersByTime(5000))
+    expect(banner()).toBeNull()
   })
 
   it('lets the person tap Update again when the switch stalls', async () => {

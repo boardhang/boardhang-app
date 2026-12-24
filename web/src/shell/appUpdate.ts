@@ -97,12 +97,14 @@ export async function initAppUpdate(): Promise<void> {
       if (worker.state === 'installed' && registration.active) setOffered(worker)
     })
   }
-  const waiting = registration.waiting
-  if (waiting && registration.active) {
-    // On a refresh, index.html is already switching to it: offer it only if that stalls.
-    if (isRefresh()) setTimeout(() => setOffered(waiting), SWITCH_TIMEOUT_MS)
-    else setOffered(waiting)
-  }
+  const { waiting, active } = registration
+  if (isRefresh()) {
+    // index.html is already switching to the new version, which may have left `waiting` by now:
+    // offer it only if that stalls. An uncontrolled page is in its first install, not an update.
+    const switching = active?.state === 'activating' && navigator.serviceWorker.controller
+    const next = active && (waiting ?? (switching ? active : null))
+    if (next) setTimeout(() => setOffered(next), SWITCH_TIMEOUT_MS)
+  } else if (waiting && active) setOffered(waiting)
   watch(registration.installing)
   registration.addEventListener('updatefound', () => watch(registration.installing))
 
