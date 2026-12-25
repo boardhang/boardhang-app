@@ -370,7 +370,9 @@ slabs' older rows with those rules; the snapshot has no label for them. Where th
 own system account as the setter, the new row carries that (MoonBoardSystem, 63 rows).
 
 Added this way on 2026-12-25, at 40°, none a benchmark: 23 on MoonBoard 2024 and 6 on Masters 2017,
-the problems that had reached ten repeats since 2026-12-21. Kruse is still left out.
+the problems that had reached ten repeats since 2026-12-21. Kruse is still left out. The same day at
+25°: 12 on MoonBoard 2024 and 5 on Masters 2017, none a benchmark; Ply Pinches and "Everthing is 5+"
+are still left out.
 
 ## Runbook: refreshing a slab
 
