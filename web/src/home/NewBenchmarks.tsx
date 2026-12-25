@@ -7,6 +7,9 @@
 // back after two months gets everything added while they were away (the store keeps the
 // visits and says where the list starts). It leaves earlier when the climber sends it, or
 // clears the list with the button in the strip; opening one does not remove it.
+// With grades picked in the progress half, the ones in other grades are folded away under a
+// row that says how many there are; the strip keeps counting them all. The clear button comes
+// once they are unfolded: it clears those too.
 // A row opens its problem among those benchmarks. With more than three, "All N" opens them
 // all; that also clears the catalog banner, which would otherwise announce the same
 // benchmarks above them.
@@ -16,12 +19,14 @@
 // are no longer benchmarks. While one is missing and the server has not answered, the clear
 // button stays away: it would also clear the ones still on their way, which nobody has seen.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { Sparkles, X } from 'lucide-react'
+import { ChevronDown, Sparkles, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import type { CatalogBoardDef } from '../board/boards'
+import { GRADE_FILTER_FLOOR, gradeIndex } from '../board/grades'
+import type { GradeRange } from '../board/gradeRange'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
 import {
   type BenchmarkEvent,
@@ -37,10 +42,12 @@ import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
 import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from '../catalog/catalogSync'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { rangeText } from '../logbook/benchmarkProgress'
 import { sendsKnown } from '../logbook/sendsKnown'
 import { useSessionQueue } from '../sessions/queueStore'
 import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 
 /** Problems shown before the link to the rest. */
@@ -61,12 +68,15 @@ export function NewBenchmarks({
   board,
   since,
   listed: { problems, clearThrough },
+  grades,
 }: {
   board: CatalogBoardDef
   /** Where the list starts, from `useNewBenchmarksSince`. */
   since: string
   /** From `useNewBenchmarks`. */
   listed: Listed
+  /** The grades picked in the progress half; null for all of them. */
+  grades: GradeRange | null
 }) {
   const navigate = useNavigate()
   const angle = getAngle(board)
@@ -76,6 +86,13 @@ export function NewBenchmarks({
   const queuedIds = useMemo(() => new Set(activeItems.map((i) => i.sourceCatalogId)), [activeItems])
 
   const count = problems.length
+  const inGrades = grades ? problems.filter((p) => isInGrades(p, grades)) : problems
+  const others = grades ? problems.filter((p) => !isInGrades(p, grades)) : []
+  // Unfolded for the grades picked at the time: picking others folds the rest away again.
+  const othersId = useId()
+  const [unfoldedFor, setUnfoldedFor] = useState<string | null>(null)
+  const gradesText = grades ? rangeText(grades) : ''
+  const unfolded = unfoldedFor === gradesText
   const openView = (problem: string) => {
     const target = catalogNavTarget(board)
     // The view opens with every filter reset, and in a session on this board the status chips
@@ -86,6 +103,17 @@ export function NewBenchmarks({
       search: { ...target.search, ...newBenchmarksSearch(board.layoutId, angle, since), problem },
     })
   }
+
+  const row = (p: CatalogProblem) => (
+    <CatalogRow
+      key={p.source_catalog_id}
+      problem={p}
+      board={board}
+      isNewBenchmark
+      isQueued={queuedIds.has(p.source_catalog_id)}
+      onSelect={() => openView(p.source_catalog_id)}
+    />
+  )
 
   return (
     <section aria-label="New benchmarks">
@@ -109,7 +137,7 @@ export function NewBenchmarks({
               All {count}
             </Button>
           )}
-          {clearThrough !== null && (
+          {clearThrough !== null && (others.length === 0 || unfolded) && (
             <Button
               variant="ghost"
               size="icon"
@@ -122,20 +150,45 @@ export function NewBenchmarks({
           )}
         </div>
       </div>
-      <div className="*:last:border-b-0">
-        {problems.slice(0, NEW_BENCHMARK_ROWS).map((p) => (
-          <CatalogRow
-            key={p.source_catalog_id}
-            problem={p}
-            board={board}
-            isNewBenchmark
-            isQueued={queuedIds.has(p.source_catalog_id)}
-            onSelect={() => openView(p.source_catalog_id)}
-          />
-        ))}
-      </div>
+      {inGrades.length > 0 && (
+        <div className="*:last:border-b-0">{inGrades.slice(0, NEW_BENCHMARK_ROWS).map(row)}</div>
+      )}
+      {others.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            aria-controls={othersId}
+            onClick={() => setUnfoldedFor(unfolded ? null : gradesText)}
+            className={cn(
+              'flex min-h-11 w-full items-center justify-between gap-3 px-3 text-left text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground',
+              inGrades.length > 0 && 'border-t border-border/50',
+            )}
+          >
+            {othersText(others.length, inGrades.length > 0 ? null : gradesText)}
+            <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform', unfolded && 'rotate-180')} />
+          </button>
+          {unfolded && (
+            <div id={othersId} className="border-t border-border/50 *:last:border-b-0">
+              {others.map(row)}
+            </div>
+          )}
+        </>
+      )}
     </section>
   )
+}
+
+/** Grades below the filter's lowest count as that one, as in the progress half. */
+function isInGrades(problem: CatalogProblem, [lo, hi]: GradeRange): boolean {
+  const grade = Math.max(gradeIndex(problem.grade), GRADE_FILTER_FLOOR)
+  return grade >= lo && grade <= hi
+}
+
+/** `emptyGrades`: the picked grades when none of the new ones is in them. */
+function othersText(count: number, emptyGrades: string | null): string {
+  const where = count === 1 ? 'in another grade' : 'in other grades'
+  return emptyGrades === null ? `${count} more ${where}` : `None in ${emptyGrades}. ${count} ${where}`
 }
 
 /** The slab's benchmarks added after `since` that are climbable on the wall's hold sets and

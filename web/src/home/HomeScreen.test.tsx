@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, setActiveHoldSetsRaw, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
+import { FONT_GRADES } from '../board/grades'
 import type { Ascent } from '../logbook/ascents'
+import { saveMode, saveRange } from '../logbook/benchmarkProgress'
 import type { Session, SessionMember } from '../sessions/sessionsTypes'
 
 const h = vi.hoisted(() => ({
@@ -279,6 +281,67 @@ describe('HomeScreen — the Benchmarks section', () => {
     expect(within(news).getByRole('heading', { name: '1 new' })).toBeInTheDocument()
     expect(await section()).toContainElement(news)
     expect(progress.compareDocumentPosition(news) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  describe('with grades picked', () => {
+    const ord = (grade: string) => FONT_GRADES.indexOf(grade)
+    const fold = (name: RegExp) => screen.findByRole('button', { name })
+    /** b1 is a sent 6C, and the new ones have the given grades; b2 and b3 widen the span. */
+    function withPicked(range: [string, string], news: Record<string, string>) {
+      h.slabBenchmarks = [benchmark('b1'), { ...benchmark('b2'), grade: '6B+' }, { ...benchmark('b3'), grade: '7B' }]
+      h.ascents = sentOne()
+      newBenchmarks(40, Object.keys(news))
+      for (const [id, grade] of Object.entries(news)) h.problems[id].grade = grade
+      saveMode('custom')
+      saveRange(MB2024, [ord(range[0]), ord(range[1])])
+      render(<HomeScreen />)
+    }
+
+    it('folds away the new ones in other grades, and clears only once they are unfolded', async () => {
+      withPicked(['6C', '6C+'], { n1: '7A', n2: '6C', n3: '7B', n4: '6C+' })
+      const news = await newSection()
+      expect(within(news).getByRole('heading', { name: '4 new' })).toBeInTheDocument()
+      expect(within(news).getByRole('button', { name: 'View all 4 new benchmarks' })).toBeInTheDocument()
+      expect(listedNames(news)).toEqual(['Problem n2', 'Problem n4'])
+      expect(within(news).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+
+      const row = await fold(/^2 more in other grades$/)
+      expect(row).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(row)
+      expect(row).toHaveAttribute('aria-expanded', 'true')
+      expect(listedNames(news).sort()).toEqual(['Problem n1', 'Problem n2', 'Problem n3', 'Problem n4'])
+      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    })
+
+    it('says so when none is in them', async () => {
+      withPicked(['6B+', '6B+'], { n1: '7A' })
+      const news = await newSection()
+      expect(within(news).getByRole('heading', { name: '1 new' })).toBeInTheDocument()
+      expect(within(news).queryByText('Problem n1')).toBeNull()
+      fireEvent.click(await fold(/^None in 6B\+\. 1 in another grade$/))
+      expect(listedNames(news)).toEqual(['Problem n1'])
+    })
+
+    it('has no fold when all of them are, and none with All grades', async () => {
+      withPicked(['6C', '6C'], { n1: '6C', n2: '6C' })
+      const news = await newSection()
+      expect(listedNames(news)).toEqual(['Problem n1', 'Problem n2'])
+      expect(screen.queryByRole('button', { name: /other grade/ })).toBeNull()
+      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    })
+
+    it('follows a change of the choice at once, and folds again', async () => {
+      withPicked(['6B+', '6B+'], { n1: '7A', n2: '6C' })
+      const news = await newSection()
+      fireEvent.click(await fold(/^None in 6B\+/))
+      fireEvent.click(screen.getByRole('button', { name: 'Show grades' }))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Grade range' })).getByRole('button', { name: '6C' }))
+      expect(listedNames(news)).toEqual(['Problem n2'])
+      expect(await fold(/^1 more in another grade$/)).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(screen.getByRole('button', { name: 'All grades' }))
+      expect(listedNames(news)).toHaveLength(2)
+      expect(screen.queryByRole('button', { name: /another grade/ })).toBeNull()
+    })
   })
 
   it('shows only the progress with nothing new', async () => {

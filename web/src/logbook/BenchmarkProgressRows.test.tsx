@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boardByLayoutId } from '../board/boards'
 import { FONT_GRADES } from '../board/grades'
 import type { CatalogProblem } from '../catalog/catalogSync'
-import { BenchmarkProgress, useBenchmarkProgress } from './BenchmarkProgressRows'
+import { BenchmarkProgress, useBenchmarkProgress, useGradeChoice } from './BenchmarkProgressRows'
 import { loadMode, loadRange, saveMode, saveRange } from './benchmarkProgress'
 
 const navigate = vi.fn()
@@ -27,7 +27,8 @@ const board = boardByLayoutId(7)!
 /** The hook and the rows as Home puts them together. */
 function Progress({ sentIds }: { sentIds: Set<string> }) {
   const rows = useBenchmarkProgress(board, sentIds)
-  return rows && rows.length > 0 ? <BenchmarkProgress board={board} rows={rows} /> : null
+  const choice = useGradeChoice(board.layoutId)
+  return rows && rows.length > 0 ? <BenchmarkProgress board={board} rows={rows} choice={choice} /> : null
 }
 const ord = (grade: string) => FONT_GRADES.indexOf(grade)
 
@@ -61,6 +62,7 @@ const SLAB = [
 const SENT = new Set(['a', 'c'])
 
 const rowTexts = () => screen.getAllByRole('listitem').map((li) => li.textContent)
+const filterPill = () => screen.queryByRole('button', { name: /^Grade filter: / })
 const gradeButtons = () => screen.queryByRole('group', { name: 'Grade range' })
 const tapGrade = (name: string) => fireEvent.click(within(gradeButtons()!).getByRole('button', { name }))
 
@@ -109,7 +111,8 @@ describe('BenchmarkProgress', () => {
     expect(pressed.map((b) => b.textContent)).toEqual(['6C', '6C+', '7A'])
     expect(screen.getByText('Grade').parentElement).toHaveTextContent('Grade6Cto7A')
     // Custom counts only its range: 7B drops out of the total.
-    expect(screen.getByText('2 of 4 sent · 6C to 7A')).toBeInTheDocument()
+    expect(screen.getByText('2 of 4 sent')).toBeInTheDocument()
+    expect(filterPill()).toHaveTextContent('6C to 7A')
     expect(loadMode()).toBe('custom')
   })
 
@@ -119,16 +122,32 @@ describe('BenchmarkProgress', () => {
 
     tapGrade('7A')
 
-    expect(screen.getByText('1 of 1 sent · 7A')).toBeInTheDocument()
+    expect(screen.getByText('1 of 1 sent')).toBeInTheDocument()
+    expect(filterPill()).toHaveTextContent('7A')
     expect(rowTexts()).toEqual(['7A1/1'])
     expect(loadRange(board.layoutId)).toEqual([ord('7A'), ord('7A')])
 
     // A second grade extends it; tapping a lone grade again goes back to every grade.
     tapGrade('7B')
-    expect(screen.getByText('1 of 2 sent · 7A to 7B')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 sent')).toBeInTheDocument()
+    expect(filterPill()).toHaveTextContent('7A to 7B')
     tapGrade('7B')
     tapGrade('7B')
     expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
+  })
+
+  it('has a filter pill only while some grades are left out, and it opens the grades', async () => {
+    slab = SLAB
+    saveMode('custom')
+    saveRange(board.layoutId, [ord('7A'), ord('7B')])
+    render(<Progress sentIds={SENT} />)
+    expect(await screen.findByRole('button', { name: 'Grade filter: 7A to 7B' })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(filterPill()!)
+    expect(filterPill()).toHaveAttribute('aria-expanded', 'true')
+    expect(gradeButtons()).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'All grades' }))
+    expect(filterPill()).toBeNull()
   })
 
   it('keeps the custom range when switching away and back', async () => {
@@ -138,7 +157,8 @@ describe('BenchmarkProgress', () => {
     // The stored custom range is not applied until Custom is chosen.
     expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
-    expect(screen.getByText('1 of 2 sent · 7A to 7B')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 sent')).toBeInTheDocument()
+    expect(filterPill()).toHaveTextContent('7A to 7B')
     fireEvent.click(screen.getByRole('button', { name: 'All grades' }))
     expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
     expect(loadMode()).toBe('all')
@@ -151,7 +171,8 @@ describe('BenchmarkProgress', () => {
     slab = SLAB
     const first = render(<Progress sentIds={SENT} />)
     // The custom range applies while the card is still collapsed.
-    expect(await screen.findByText('1 of 2 sent · 7A to 7B')).toBeInTheDocument()
+    expect(await screen.findByText('1 of 2 sent')).toBeInTheDocument()
+    expect(filterPill()).toHaveTextContent('7A to 7B')
     fireEvent.click(screen.getByRole('button', { name: 'Show grades' }))
     first.unmount()
 

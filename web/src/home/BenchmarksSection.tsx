@@ -2,6 +2,9 @@
 // climber has sent (`BenchmarkProgress`), and under it the new ones (`NewBenchmarks`). Either
 // half can be missing, and with neither the section is hidden.
 //
+// The grades picked in the progress half apply to both: new ones in other grades are folded
+// away under a row that counts them.
+//
 // Progress is there once the climber is signed in and has logged something on this board, on
 // a device that holds the board's catalog. The new ones wait for it, or it would push them
 // down as it arrived.
@@ -13,17 +16,24 @@ import type { CatalogBoardDef } from '../board/boards'
 import { useNewBenchmarksSince } from '../catalog/benchmarkNewsStore'
 import { cn } from '@/lib/utils'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
-import { BenchmarkProgress, useBenchmarkProgress } from '../logbook/BenchmarkProgressRows'
+import { pickedGrades } from '../logbook/benchmarkProgress'
+import { BenchmarkProgress, useBenchmarkProgress, useGradeChoice } from '../logbook/BenchmarkProgressRows'
 import { sendsKnown } from '../logbook/sendsKnown'
 import { NewBenchmarks, useNewBenchmarks } from './NewBenchmarks'
 import { sectionTitle } from './sectionTitle'
 
 export function BenchmarksSection({ board }: { board: CatalogBoardDef }) {
+  // Another board has its own picked grades, and its new ones start folded.
+  return <Section key={board.layoutId} board={board} />
+}
+
+function Section({ board }: { board: CatalogBoardDef }) {
   const { layoutId } = board
   const angle = getAngle(board)
   const since = useNewBenchmarksSince(layoutId, angle)
   const listed = useNewBenchmarks(board, angle, since)
   const progress = useBenchmarkProgress(board, useSentIds(layoutId))
+  const choice = useGradeChoice(layoutId)
 
   if (progress === undefined) return null
   const hasProgress = progress.length > 0
@@ -34,10 +44,15 @@ export function BenchmarksSection({ board }: { board: CatalogBoardDef }) {
     <section aria-label="Benchmarks" className="space-y-2">
       <h2 className={sectionTitle}>Benchmarks</h2>
       <div className="overflow-hidden rounded-xl border">
-        {hasProgress && <BenchmarkProgress key={layoutId} board={board} rows={progress} />}
+        {hasProgress && <BenchmarkProgress board={board} rows={progress} choice={choice} />}
         {hasNew && (
           <div className={cn(hasProgress && 'border-t')}>
-            <NewBenchmarks board={board} since={since} listed={listed} />
+            <NewBenchmarks
+              board={board}
+              since={since}
+              listed={listed}
+              grades={pickedGrades(progress, choice.mode, choice.picked)}
+            />
           </div>
         )}
       </div>

@@ -76,6 +76,20 @@ export function clampRange(range: GradeRange | null, span: GradeRange): GradeRan
   return lo <= hi ? [lo, hi] : null
 }
 
+/** The grades picked with Custom, or null when the choice leaves none out. */
+export function pickedGrades(rows: BenchmarkGradeRow[], mode: RangeMode, picked: GradeRange | null): GradeRange | null {
+  const span = gradeSpan(rows)
+  if (mode !== 'custom' || !span) return null
+  // A custom range starts out as "up to my hardest send" until a grade is tapped.
+  const range = clampRange(picked, span) ?? defaultRange(rows)
+  return range && (range[0] !== span[0] || range[1] !== span[1]) ? range : null
+}
+
+/** "7A", or "7A to 7B". */
+export function rangeText([lo, hi]: GradeRange): string {
+  return lo === hi ? FONT_GRADES[lo] : `${FONT_GRADES[lo]} to ${FONT_GRADES[hi]}`
+}
+
 /** The rows whose grade falls inside the range, easiest first. */
 export function rowsInRange(rows: BenchmarkGradeRow[], range: GradeRange): BenchmarkGradeRow[] {
   return rows.filter((r) => r.ordinal >= range[0] && r.ordinal <= range[1])

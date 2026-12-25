@@ -175,6 +175,9 @@ bottom:
   for it, so nothing moves down as it arrives. Below it, the new benchmarks:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
+  - **With grades picked** in the progress half, the ones in other grades are folded away under a
+    row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
+    counting every new one, and "All 5" opens them all.
   - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
     that cannot reach the server does not count). Opened
     often, that is 30 days from the day it became a benchmark in our catalog. After a long
@@ -195,7 +198,7 @@ bottom:
     as the section does, and wait for the logbook like it; the banner's view lists them too. The view starts from the
     benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
     resets the catalog's filters, the status chips of a session on this board included.
-  - **The X** in the strip clears the list: everything listed is gone for good, and
+  - **The X** in the strip, away while some are folded, clears the list: everything listed is gone for good, and
     only a benchmark added later brings it back. The progress above stays. It advances the watermark too. It
     is not there while a listed event's problem is still being fetched, as it would clear
     that one unseen.

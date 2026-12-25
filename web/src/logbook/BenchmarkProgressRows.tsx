@@ -14,14 +14,13 @@
 
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import { GradeRangeBadges } from '../board/GradeRangeBadges'
 import { GradeRangeButtons } from '../board/GradeRangeButtons'
 import type { GradeRange } from '../board/gradeRange'
-import { FONT_GRADES } from '../board/grades'
 import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
@@ -31,12 +30,13 @@ import { DEFAULT_FILTERS } from '../catalog/filters'
 import {
   benchmarkRows,
   type BenchmarkGradeRow,
-  clampRange,
   defaultRange,
   gradeSpan,
   loadExpanded,
   loadMode,
   loadRange,
+  pickedGrades,
+  rangeText,
   rowsInRange,
   saveExpanded,
   saveMode,
@@ -98,55 +98,63 @@ export function useBenchmarkProgress(
   }, [read, slabKey, board.membershipResource, activeHoldSetsRaw, sentIds])
 }
 
+/** The All grades / Custom choice and the custom range, as remembered on this device. */
+export interface GradeChoice {
+  mode: RangeMode
+  picked: GradeRange | null
+  changeMode: (next: RangeMode) => void
+  changeRange: (next: GradeRange) => void
+}
+
+/** Use in a component with `key={layoutId}`, so the custom range reloads on a board switch. */
+export function useGradeChoice(layoutId: number): GradeChoice {
+  const [mode, setMode] = useState<RangeMode>(loadMode)
+  const [picked, setPicked] = useState<GradeRange | null>(() => loadRange(layoutId))
+  return {
+    mode,
+    picked,
+    changeMode: (next) => {
+      saveMode(next)
+      setMode(next)
+    },
+    changeRange: (next) => {
+      setPicked(next)
+      saveRange(layoutId, next)
+    },
+  }
+}
+
 interface Props {
   board: CatalogBoardDef
   /** From `useBenchmarkProgress`. */
   rows: BenchmarkGradeRow[]
+  /** From `useGradeChoice`. */
+  choice: GradeChoice
 }
 
-/** Render with `key={board.layoutId}` so the custom range reloads on a board switch. */
-export function BenchmarkProgress({ board, rows: allRows }: Props) {
+export function BenchmarkProgress({ board, rows: allRows, choice: { mode, picked, changeMode, changeRange } }: Props) {
   const navigate = useNavigate()
   const gradesId = useId()
   const angle = getAngle(board)
 
   const [expanded, setExpanded] = useState(loadExpanded)
-  const [mode, setMode] = useState<RangeMode>(loadMode)
-  const [picked, setPicked] = useState<GradeRange | null>(() => loadRange(board.layoutId))
 
   const span = gradeSpan(allRows)
   const upToHardest = defaultRange(allRows)
   if (!span || !upToHardest) return null
 
-  // A custom range starts out as "up to my hardest send" until a grade is tapped.
-  const custom = clampRange(picked, span) ?? upToHardest
+  const narrowed = pickedGrades(allRows, mode, picked)
+  const custom = narrowed ?? span
   const isCustom = mode === 'custom'
   // The bars: the custom range, or only up to the hardest send.
   const rows = rowsInRange(allRows, isCustom ? custom : upToHardest)
   const maxTotal = summarize(rows).maxTotal
   // The ring and count: the custom range, or the whole board.
   const summary = summarize(isCustom ? rows : allRows)
-  // Say what a smaller total covers, so it isn't mistaken for the whole board.
-  const rangeNote =
-    !isCustom || (custom[0] === span[0] && custom[1] === span[1])
-      ? ''
-      : custom[0] === custom[1]
-        ? ` · ${FONT_GRADES[custom[0]]}`
-        : ` · ${FONT_GRADES[custom[0]]} to ${FONT_GRADES[custom[1]]}`
 
   function toggleExpanded() {
     saveExpanded(!expanded)
     setExpanded(!expanded)
-  }
-
-  function changeMode(next: RangeMode) {
-    saveMode(next)
-    setMode(next)
-  }
-
-  function changeRange(next: GradeRange) {
-    setPicked(next)
-    saveRange(board.layoutId, next)
   }
 
   /** Open the catalog on this grade's benchmarks the user hasn't sent yet. */
@@ -196,15 +204,33 @@ export function BenchmarkProgress({ board, rows: allRows }: Props) {
           </span>
         </div>
 
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold tabular-nums">
-            {summary.sent} of {summary.total} sent
-            {rangeNote}
-          </p>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {summary.total - summary.sent} left
-            {hasAngleChoice(board) && ` at ${angle}°`}
-          </p>
+        {/* Wraps: on a small phone the pill goes under the count. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div className="whitespace-nowrap">
+            <p className="text-sm font-semibold tabular-nums">
+              {summary.sent} of {summary.total} sent
+            </p>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {summary.total - summary.sent} left
+              {hasAngleChoice(board) && ` at ${angle}°`}
+            </p>
+          </div>
+
+          {/* Says what a smaller total covers, so it isn't mistaken for the whole board, and that
+              the new ones are filtered too. after: a taller touch target than the pill. */}
+          {narrowed && (
+            <button
+              type="button"
+              aria-label={`Grade filter: ${rangeText(narrowed)}`}
+              aria-expanded={expanded}
+              aria-controls={gradesId}
+              onClick={toggleExpanded}
+              className="relative flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-primary/10 pr-2.5 pl-2 text-xs font-semibold whitespace-nowrap text-primary tabular-nums transition-colors outline-none after:absolute after:-inset-y-2 after:inset-x-0 hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-primary/20 dark:text-blue-200 dark:hover:bg-primary/30"
+            >
+              <SlidersHorizontal aria-hidden className="size-3.5" />
+              {rangeText(narrowed)}
+            </button>
+          )}
         </div>
 
         <Button
