@@ -15,11 +15,22 @@
 }
 
 /* On a phone a message is as wide as the screen. On the catalog it leaves the right edge
-   free, where the round filter and recents buttons float (3.5rem wide, 1rem in). */
+   free, where the round filter and recents buttons float (3.5rem wide, 1rem in), unless an
+   open drawer covers them. */
 @media (max-width: 600px) {
-  .app-shell[data-floating-buttons] [data-sonner-toast][data-y-position='bottom'] {
+  body:not(:has([data-slot='drawer-viewport'][data-modal='true']))
+    .app-shell[data-floating-buttons]
+    [data-sonner-toast][data-y-position='bottom'] {
     width: calc(100% - 2rem - 4.5rem);
   }
+}
+
+/* An open drawer covers the bottom bar and what is docked on it, so there is nothing to stay
+   above: messages go back to the bottom edge, below a problem's row of buttons. `!important`
+   because the toaster sets its offsets inline. */
+body:has([data-slot='drawer-viewport'][data-modal='true']) [data-sonner-toaster] {
+  --offset-bottom: 24px !important;
+  --mobile-offset-bottom: 16px !important;
 }
 
 /* The sticky top chrome: three stacked slots — an environment-banner slot, the
