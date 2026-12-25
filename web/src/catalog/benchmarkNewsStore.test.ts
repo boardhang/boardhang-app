@@ -9,6 +9,7 @@ import {
   clearNewBenchmarks,
   newBenchmarksCutoff,
   newBenchmarksSince,
+  reachesBackTo,
   recordNewBenchmarksVisit,
   recentBenchmarks,
   refreshBenchmarkNews,
@@ -481,6 +482,27 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
       const next = refreshRecentBenchmarks(3, 40, now)
       h.pending.splice(0)[0].resolve({ data: [rows[0]], error: null })
       expect(await next).toHaveLength(1)
+    })
+
+    it('keeps a benchmark that was fetched while the list was cleared', async () => {
+      const undo = await clearAll()
+      const added = { source_catalog_id: 'added', created_at: '2026-12-22T09:00:00.000Z' }
+      h.responses['3_40'] = { data: [added], error: null }
+      await refreshRecentBenchmarks(3, 40, now)
+      await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
+      h.calls = []
+      undo()
+      expect(h.calls).toEqual([])
+      expect(recentBenchmarks(3, 40).map((e) => e.sourceCatalogId)).toEqual(['added', 'new', 'older'])
+      expect(reachesBackTo(recentBenchmarks(3, 40), newBenchmarksSince(3, 40, now))).toBe(true)
+      expect(filterNewsIds(3, 40, () => true)).toEqual(['added', 'new', 'older'])
+    })
+
+    it('lists each benchmark once when nothing was fetched in between', async () => {
+      const undo = await clearAll()
+      undo()
+      expect(recentBenchmarks(3, 40).map((e) => e.sourceCatalogId)).toEqual(['new', 'older'])
+      expect(filterNewsIds(3, 40, () => true)).toEqual(['new', 'older'])
     })
 
     it('fetches the unseen events when they had not been loaded before the clear', async () => {

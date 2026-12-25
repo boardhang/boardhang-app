@@ -549,13 +549,25 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
   )
 }
 
+/** `before` with whatever `since` has on top of it, newest first. */
+function mergeEvents(since: BenchmarkEvent[], before: BenchmarkEvent[]): BenchmarkEvent[] {
+  const key = (e: BenchmarkEvent) => `${e.sourceCatalogId} ${e.createdAt}`
+  const had = new Set(before.map(key))
+  return [...since.filter((e) => !had.has(key(e))), ...before].sort(
+    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  )
+}
+
+const snapshotEvents = ({ ids, createdAt }: BenchmarkNewsSnapshot): BenchmarkEvent[] =>
+  ids.map((sourceCatalogId, i) => ({ sourceCatalogId, createdAt: createdAt[i] }))
+
 /** The climber marked the benchmarks in Home's section as seen. `through` is the server's date
  *  of the newest one it listed: that one and everything before it are left out from now on, and
  *  only a later one brings the section back. Clears the catalog banner and the drawer's mark for
  *  the slab as well.
  *
- *  Returns the way back: it puts all three back as they were, without the network unless
- *  the unseen events had not been loaded yet. It does nothing once another account is in, or after a later clear. */
+ *  Returns the way back: it puts all three back, with any benchmark fetched since on top,
+ *  without the network unless the unseen events had not been loaded yet. It does nothing once another account is in, or after a later clear. */
 export function clearNewBenchmarks(layoutId: number, angle: number, through: string): () => void {
   const slab = slabKey(layoutId, angle)
   const visitor = homeVisitor()
@@ -573,10 +585,13 @@ export function clearNewBenchmarks(layoutId: number, angle: number, through: str
     const now = readHomeVisits(layoutId, angle)
     if (homeVisitor() !== visitor || now.clearedAt !== through) return
     writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits: now.visits, clearedAt } satisfies HomeVisits))
-    // Home has fetched again since, from the cleared date: put the longer list back, and drop
-    // the answers still on their way, which would empty it again.
+    // Home has fetched again since, from the cleared date: put the longer list back under
+    // what that brought, and drop the answers still on their way, which would empty it again.
     if (listed) {
-      recent.set(slab, listed)
+      const merged = mergeEvents(recentBenchmarks(layoutId, angle), listed)
+      const from = fetchedSince.get(listed)
+      if (from !== undefined) fetchedSince.set(merged, from)
+      recent.set(slab, merged)
       const requests = recentRequests.get(slab)
       if (requests) requests.answered = requests.sent + 1
     }
@@ -584,8 +599,13 @@ export function clearNewBenchmarks(layoutId: number, angle: number, through: str
     if (watermark !== null && getWatermark(layoutId, angle) === seenAt) {
       bumpSlabGeneration(layoutId, angle)
       writeLS(watermarkKey(layoutId, angle), watermark)
-      if (unseen && unseen.ids.length > 0) cache.set(slab, unseen)
-      else {
+      if (unseen && unseen.ids.length > 0) {
+        const merged = mergeEvents(snapshotEvents(snapshotFor(layoutId, angle)), snapshotEvents(unseen))
+        cache.set(slab, {
+          ids: merged.map((e) => e.sourceCatalogId),
+          createdAt: merged.map((e) => e.createdAt),
+        })
+      } else {
         // Not loaded before the tap (Home does not load them), and what was fetched since came
         // from the later watermark: ask again.
         cache.delete(slab)
