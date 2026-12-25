@@ -549,11 +549,14 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
   )
 }
 
-/** `before` with whatever `since` has on top of it, newest first. */
+/** `before` with whatever `since` has on top of it, newest first. The same array when that is
+ *  nothing: Home knows a list's problems by it. */
 function mergeEvents(since: BenchmarkEvent[], before: BenchmarkEvent[]): BenchmarkEvent[] {
   const key = (e: BenchmarkEvent) => `${e.sourceCatalogId} ${e.createdAt}`
   const had = new Set(before.map(key))
-  return [...since.filter((e) => !had.has(key(e))), ...before].sort(
+  const added = since.filter((e) => !had.has(key(e)))
+  if (added.length === 0) return before
+  return [...added, ...before].sort(
     (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
   )
 }

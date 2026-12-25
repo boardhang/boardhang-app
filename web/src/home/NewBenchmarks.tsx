@@ -314,15 +314,21 @@ const lastKnown = new WeakMap<BenchmarkEvent[], Known>()
  *  When the server cannot be reached, it is asked again with the next fetch of the events. */
 function useCachedProblems(events: BenchmarkEvent[]): Known {
   const [known, setKnown] = useState(() => lastKnown.get(events) ?? NOTHING_KNOWN)
-  // What the section shows now, for the next list to start from: on a board whose catalog was
-  // never downloaded the cache holds none of it.
+  // What the section has shown, for the next list to start from: on a board whose catalog was
+  // never downloaded the cache holds none of it. It keeps the problems of the lists before,
+  // which an Undo of "Mark as seen" brings back.
   const shown = useRef(known)
   useEffect(() => {
     let cancelled = false
     const show = (next: Known) => {
       if (events.length > 0) lastKnown.set(events, next)
       if (cancelled) return
-      shown.current = next
+      const earlier = [...shown.current.entries].filter(([id]) => !next.answered.has(id))
+      shown.current = {
+        entries: new Map([...earlier, ...next.entries]),
+        confirmed: null,
+        answered: new Set([...shown.current.answered, ...next.answered]),
+      }
       setKnown(next)
     }
     const before = lastKnown.get(events)
