@@ -42,6 +42,9 @@ import { cn } from '@/lib/utils'
 
 const Q_DEBOUNCE_MS = 250
 
+/** Messages sit above the bottom bar, whose tabs are about 60 px high. */
+const TOAST_OFFSET = { bottom: 'calc(4.5rem + env(safe-area-inset-bottom))' }
+
 export function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const matchRoute = useMatchRoute()
@@ -267,7 +270,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           onClear={onClear}
           onNavigate={go}
         />
-        <Toaster position="bottom-center" />
+        <Toaster position="bottom-center" offset={TOAST_OFFSET} mobileOffset={TOAST_OFFSET} />
       </div>
       </HeaderSessionSlotContext.Provider>
       </HeaderFilterSlotContext.Provider>

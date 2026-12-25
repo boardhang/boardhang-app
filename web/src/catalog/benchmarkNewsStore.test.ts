@@ -444,6 +444,73 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     expect(unseenCount(3, 40)).toBe(0)
   })
 
+  describe('undoing a clear', () => {
+    const now = at('2026-12-22T08:00:00Z')
+    async function clearAll() {
+      localStorage.setItem('benchmarkSeen_3_40', '2026-12-01T00:00:00.000Z')
+      h.responses['3_40'] = { data: rows, error: null }
+      await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
+      await refreshRecentBenchmarks(3, 40, now)
+      return clearNewBenchmarks(3, 40, rows[0].created_at)
+    }
+
+    it('brings back the list, the start date and the unseen events, without the network', async () => {
+      const before = newBenchmarksSince(3, 40, now)
+      const undo = await clearAll()
+      h.responses['3_40'] = { data: [], error: null }
+      await refreshRecentBenchmarks(3, 40, now)
+      expect(recentBenchmarks(3, 40)).toEqual([])
+      h.calls = []
+      undo()
+      expect(h.calls).toEqual([])
+      expect(newBenchmarksSince(3, 40, now)).toBe(before)
+      expect(recentBenchmarks(3, 40).map((e) => e.sourceCatalogId)).toEqual(['new', 'older'])
+      expect(unseenCount(3, 40)).toBe(2)
+      expect(localStorage.getItem('benchmarkSeen_3_40')).toBe('2026-12-01T00:00:00.000Z')
+    })
+
+    it('is not emptied again by a fetch sent while the list was cleared', async () => {
+      const undo = await clearAll()
+      h.hold = true
+      const inFlight = refreshRecentBenchmarks(3, 40, now)
+      undo()
+      h.pending.splice(0)[0].resolve({ data: [], error: null })
+      expect(await inFlight).toBeNull()
+      expect(recentBenchmarks(3, 40)).toHaveLength(2)
+      // The next one counts again.
+      const next = refreshRecentBenchmarks(3, 40, now)
+      h.pending.splice(0)[0].resolve({ data: [rows[0]], error: null })
+      expect(await next).toHaveLength(1)
+    })
+
+    it('keeps a visit recorded in the meantime', async () => {
+      const undo = await clearAll()
+      recordNewBenchmarksVisit(3, 40, now)
+      undo()
+      expect(newBenchmarksSince(3, 40, at('2027-01-22T07:00:00Z'))).toBe('2026-12-22T08:00:00.000Z')
+    })
+
+    it('does nothing for another account', async () => {
+      syncBenchmarkNewsIdentity('user-a')
+      const undo = await clearAll()
+      syncBenchmarkNewsIdentity('user-b')
+      undo()
+      expect(localStorage.getItem('benchmarkSeen_3_40')).toBeNull()
+      expect(localStorage.getItem('benchmarkHome_user-b_3_40')).toBeNull()
+      syncBenchmarkNewsIdentity('user-a')
+      expect(newBenchmarksSince(3, 40, now)).toBe(rows[0].created_at)
+    })
+
+    it('leaves the unseen events alone when the catalog has marked them as seen since', async () => {
+      const undo = await clearAll()
+      localStorage.setItem('benchmarkSeen_3_40', '2027-01-01T00:00:00.000Z')
+      undo()
+      expect(localStorage.getItem('benchmarkSeen_3_40')).toBe('2027-01-01T00:00:00.000Z')
+      expect(unseenCount(3, 40)).toBe(0)
+      expect(recentBenchmarks(3, 40)).toHaveLength(2)
+    })
+  })
+
   it('a clear gives way once the visits have moved past it', async () => {
     h.responses['3_40'] = { data: rows, error: null }
     await refreshRecentBenchmarks(3, 40, at('2026-12-22T08:00:00Z'))

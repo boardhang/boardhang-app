@@ -114,6 +114,7 @@ vi.mock('../auth/SignInDialog', () => ({
   SignInDialog: ({ open, title }: { open: boolean; title: string }) => (open ? <div role="dialog" aria-label={title} /> : null),
 }))
 
+import { toast } from 'sonner'
 import { HomeScreen } from './HomeScreen'
 import { resolveAngles } from '../logbook/problemAngles'
 import { lastSessionDay } from './lastSessionDay'
@@ -297,20 +298,20 @@ describe('HomeScreen — the Benchmarks section', () => {
       render(<HomeScreen />)
     }
 
-    it('folds away the new ones in other grades, and clears only once they are unfolded', async () => {
+    it('folds away the new ones in other grades, and can mark them as seen all the same', async () => {
       withPicked(['6C', '6C+'], { n1: '7A', n2: '6C', n3: '7B', n4: '6C+' })
       const news = await newSection()
       expect(within(news).getByRole('heading', { name: '4 new' })).toBeInTheDocument()
-      expect(within(news).getByRole('button', { name: 'View all 4 new benchmarks' })).toBeInTheDocument()
+      expect(within(news).getByRole('button', { name: 'Show all 4 new benchmarks' })).toBeInTheDocument()
       expect(listedNames(news)).toEqual(['Problem n2', 'Problem n4'])
-      expect(within(news).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+      expect(within(news).getByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
 
       const row = await fold(/^2 more in other grades$/)
       expect(row).toHaveAttribute('aria-expanded', 'false')
       fireEvent.click(row)
       expect(row).toHaveAttribute('aria-expanded', 'true')
       expect(listedNames(news).sort()).toEqual(['Problem n1', 'Problem n2', 'Problem n3', 'Problem n4'])
-      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+      expect(within(news).getByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
     })
 
     it('says so when none is in them', async () => {
@@ -327,7 +328,7 @@ describe('HomeScreen — the Benchmarks section', () => {
       const news = await newSection()
       expect(listedNames(news)).toEqual(['Problem n1', 'Problem n2'])
       expect(screen.queryByRole('button', { name: /other grade/ })).toBeNull()
-      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+      expect(within(news).getByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
     })
 
     it('follows a change of the choice at once, and folds again', async () => {
@@ -404,7 +405,7 @@ describe('HomeScreen — new benchmarks', () => {
     const section = await newSection()
     expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2', 'Problem n3'])
     expect(within(section).getAllByRole('img', { name: 'Newly added benchmark' })).toHaveLength(3)
-    expect(within(section).getByRole('button', { name: 'View all 4 new benchmarks' })).toHaveTextContent('All 4')
+    expect(within(section).getByRole('button', { name: 'Show all 4 new benchmarks' })).toHaveTextContent('Show all 4')
     const card = screen.getByRole('button', { name: 'Browse problems' })
     const last = screen.getByRole('heading', { name: /^Last session/ })
     expect(card.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -427,11 +428,11 @@ describe('HomeScreen — new benchmarks', () => {
     expect(listedNames(await newSection())).toEqual(['Problem n1', 'Problem n2'])
   })
 
-  it('"All N" opens the listed benchmarks and clears the catalog banner; the section stays', async () => {
+  it('"Show all N" opens the listed benchmarks and clears the catalog banner; the section stays', async () => {
     setAngle(MB2024, 25)
     newBenchmarks(25, ['n1', 'n2', 'n3', 'n4'])
     const { rerender } = render(<HomeScreen />)
-    fireEvent.click(within(await newSection()).getByRole('button', { name: 'View all 4 new benchmarks' }))
+    fireEvent.click(within(await newSection()).getByRole('button', { name: 'Show all 4 new benchmarks' }))
     expect(h.navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         to: '/board/$layoutId/catalog',
@@ -447,7 +448,7 @@ describe('HomeScreen — new benchmarks', () => {
     newBenchmarks(40, ['n1', 'n2', 'n3', 'n4'])
     h.activeSession = { ...session('s1'), boardLayoutId: 7 }
     render(<HomeScreen />)
-    const all = within(await newSection()).getByRole('button', { name: 'View all 4 new benchmarks' })
+    const all = within(await newSection()).getByRole('button', { name: 'Show all 4 new benchmarks' })
     fireEvent.click(all)
     expect(h.clearStatusChips).not.toHaveBeenCalled()
     act(() => setActiveSession(session('s1')))
@@ -460,8 +461,8 @@ describe('HomeScreen — new benchmarks', () => {
     render(<HomeScreen />)
     const section = await newSection()
     expect(listedNames(section)).toEqual(['Problem n1', 'Problem n2', 'Problem n3'])
-    expect(within(section).queryByRole('button', { name: /^(View|Mark)/ })).toBeNull()
-    expect(within(section).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: /^Show all/ })).toBeNull()
+    expect(within(section).getByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
   })
 
   it('leaves out a benchmark from before the section counts', async () => {
@@ -480,15 +481,22 @@ describe('HomeScreen — new benchmarks', () => {
     expect(listedNames(await newSection())).toEqual(['Problem n9'])
   })
 
-  it('the clear button clears the section and opens nothing', async () => {
+  it('"Mark as seen" clears the section, opens nothing and offers an Undo', async () => {
+    const success = vi.spyOn(toast, 'success')
+    const undo = vi.fn()
     newBenchmarks(40, ['n1', 'n2', 'n3', 'n4'])
     h.clear.mockImplementation(() => {
       h.since = '2026-12-20T10:00:00+00:00'
+      return undo
     })
     const { rerender } = render(<HomeScreen />)
-    fireEvent.click(within(await newSection()).getByRole('button', { name: 'Clear new benchmarks' }))
+    fireEvent.click(within(await newSection()).getByRole('button', { name: 'Mark as seen' }))
     expect(h.clear).toHaveBeenCalledWith(MB2024, 40, '2026-12-20T10:00:00+00:00')
     expect(h.navigate).not.toHaveBeenCalled()
+    expect(success).toHaveBeenCalledWith(
+      '4 benchmarks marked as seen',
+      expect.objectContaining({ action: { label: 'Undo', onClick: undo } }),
+    )
     rerender(<HomeScreen />)
     expect(screen.queryByRole('region', { name: 'New benchmarks' })).toBeNull()
   })
@@ -502,7 +510,7 @@ describe('HomeScreen — new benchmarks', () => {
     render(<HomeScreen />)
     const section = await newSection()
     expect(listedNames(section)).toEqual(['Problem n1', 'Problem n3', 'Problem n4'])
-    expect(within(section).getByRole('button', { name: 'View all 4 new benchmarks' })).toBeInTheDocument()
+    expect(within(section).getByRole('button', { name: 'Show all 4 new benchmarks' })).toBeInTheDocument()
   })
 
   it('shows no section when you have sent them all', async () => {
@@ -630,7 +638,7 @@ describe('HomeScreen — new benchmarks', () => {
     expect(h.pullProblems).toHaveBeenCalledTimes(1)
   })
 
-  it('offers no clear button while one is still on its way, and clears through the newest listed', async () => {
+  it('offers no "Mark as seen" while one is still on its way, and clears through the newest listed', async () => {
     newBenchmarks(40, ['n1', 'n2'])
     h.cachedIds = new Set(['n1'])
     let arrive = () => {}
@@ -643,10 +651,10 @@ describe('HomeScreen — new benchmarks', () => {
     render(<HomeScreen />)
     const section = await newSection()
     await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
-    expect(within(section).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    expect(within(section).queryByRole('button', { name: 'Mark as seen' })).toBeNull()
     h.cachedIds.add('n2')
     await act(async () => arrive())
-    expect(await within(section).findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    expect(await within(section).findByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
   })
 
   it('leaves out one that is no longer a benchmark, and asks about it once for each fetch', async () => {
@@ -656,8 +664,8 @@ describe('HomeScreen — new benchmarks', () => {
     const first = render(<HomeScreen />)
     const section = await newSection()
     expect(listedNames(section)).toEqual(['Problem n2'])
-    // Asked and answered: the clear button is there.
-    await within(section).findByRole('button', { name: 'Clear new benchmarks' })
+    // Asked and answered: the button is there.
+    await within(section).findByRole('button', { name: 'Mark as seen' })
     first.unmount()
     render(<HomeScreen />)
     expect(listedNames(await newSection())).toEqual(['Problem n2'])

@@ -549,13 +549,43 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
   )
 }
 
-/** The climber cleared Home's section. `through` is the server's date of the newest benchmark
- *  it listed: that one and everything before it are left out from now on, and only a later
- *  one brings the section back. Clears the catalog banner and the drawer's mark for the slab
- *  as well. */
-export function clearNewBenchmarks(layoutId: number, angle: number, through: string): void {
-  const { visits } = readHomeVisits(layoutId, angle)
+/** The climber marked the benchmarks in Home's section as seen. `through` is the server's date
+ *  of the newest one it listed: that one and everything before it are left out from now on, and
+ *  only a later one brings the section back. Clears the catalog banner and the drawer's mark for
+ *  the slab as well.
+ *
+ *  Returns the way back: it puts all three back as they were, without the network. It does
+ *  nothing once another account is in, or after a later clear. */
+export function clearNewBenchmarks(layoutId: number, angle: number, through: string): () => void {
+  const slab = slabKey(layoutId, angle)
+  const visitor = homeVisitor()
+  const { visits, clearedAt } = readHomeVisits(layoutId, angle)
+  const watermark = getWatermark(layoutId, angle)
+  const unseen = cache.get(slab)
+  const listed = recent.get(slab)
+
   writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits, clearedAt: through } satisfies HomeVisits))
   markSeen(layoutId, angle)
-  emit()
+  const seenAt = getWatermark(layoutId, angle)
+
+  return () => {
+    // The visits as they are now: Home may have recorded one since.
+    const now = readHomeVisits(layoutId, angle)
+    if (homeVisitor() !== visitor || now.clearedAt !== through) return
+    writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits: now.visits, clearedAt } satisfies HomeVisits))
+    // Home has fetched again since, from the cleared date: put the longer list back, and drop
+    // the answers still on their way, which would empty it again.
+    if (listed) {
+      recent.set(slab, listed)
+      const requests = recentRequests.get(slab)
+      if (requests) requests.answered = requests.sent + 1
+    }
+    // Unless the catalog has marked the slab as seen in the meantime.
+    if (watermark !== null && getWatermark(layoutId, angle) === seenAt) {
+      bumpSlabGeneration(layoutId, angle)
+      writeLS(watermarkKey(layoutId, angle), watermark)
+      if (unseen) cache.set(slab, unseen)
+    }
+    emit()
+  }
 }

@@ -220,7 +220,7 @@ describe('a cache that was not brought up to date', () => {
   })
 })
 
-describe('the clear button after signing in', () => {
+describe('"Mark as seen" after signing in', () => {
   it('waits for a list that reaches back as far as this account’s does', async () => {
     h.answer = events('v9')
     cache('v9')
@@ -228,15 +228,15 @@ describe('the clear button after signing in', () => {
     const last = new Date(Date.now() - 60 * 86_400_000).toISOString()
     localStorage.setItem('benchmarkHome_u_3_40', JSON.stringify({ visits: [last], clearedAt: null }))
     render(<BenchmarksSection board={board} />)
-    await screen.findByRole('button', { name: 'Clear new benchmarks' })
+    await screen.findByRole('button', { name: 'Mark as seen' })
     h.answer = { data: null, error: { message: 'offline' } }
     act(() => syncBenchmarkNewsIdentity('u'))
     await settle()
     expect(screen.getByText('v9')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark as seen' })).toBeNull()
     h.answer = events('v9')
     act(() => void window.dispatchEvent(new Event('online')))
-    expect(await screen.findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
   })
 })
 

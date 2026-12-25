@@ -6,22 +6,24 @@
 // A benchmark stays for 30 days from the first visit to Home that could show it, so someone
 // back after two months gets everything added while they were away (the store keeps the
 // visits and says where the list starts). It leaves earlier when the climber sends it, or
-// clears the list with the button in the strip; opening one does not remove it.
+// taps "Mark as seen" in the strip, which clears the list and offers an Undo; opening one
+// does not remove it.
 // With grades picked in the progress half, the ones in other grades are folded away under a
-// row that says how many there are; the strip keeps counting them all. The clear button comes
-// once they are unfolded: it clears those too.
-// A row opens its problem among those benchmarks. With more than three, "All N" opens them
-// all; that also clears the catalog banner, which would otherwise announce the same
-// benchmarks above them.
+// row that says how many there are; the strip keeps counting them all, and "Mark as seen"
+// clears them all.
+// A row opens its problem among those benchmarks. With more than three, "Show all N" under
+// the rows opens them all; that also clears the catalog banner, which would otherwise
+// announce the same benchmarks above them.
 //
 // The rows come from this device's catalog cache, and each new list of benchmarks is
 // checked against the server, which brings the ones the cache lacks and drops the ones that
-// are no longer benchmarks. While one is missing and the server has not answered, the clear
-// button stays away: it would also clear the ones still on their way, which nobody has seen.
+// are no longer benchmarks. While one is missing and the server has not answered, "Mark as
+// seen" stays away: it would also clear the ones still on their way, which nobody has seen.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronDown, Sparkles, X } from 'lucide-react'
+import { ChevronDown, Sparkles } from 'lucide-react'
+import { toast } from 'sonner'
 import { useAuth } from '../auth/AuthProvider'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import type { CatalogBoardDef } from '../board/boards'
@@ -52,6 +54,9 @@ import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 
 /** Problems shown before the link to the rest. */
 const NEW_BENCHMARK_ROWS = 3
+
+/** How long the message with Undo stays up. */
+const UNDO_MS = 5_000
 
 export interface Listed {
   problems: CatalogProblem[]
@@ -105,6 +110,14 @@ export function NewBenchmarks({
     })
   }
 
+  const markAsSeen = (through: string) => {
+    const undo = clearNewBenchmarks(board.layoutId, angle, through)
+    toast.success(`${count} ${count === 1 ? 'benchmark' : 'benchmarks'} marked as seen`, {
+      duration: UNDO_MS,
+      action: { label: 'Undo', onClick: undo },
+    })
+  }
+
   const row = (p: CatalogProblem) => (
     <CatalogRow
       key={p.source_catalog_id}
@@ -123,33 +136,11 @@ export function NewBenchmarks({
           <Sparkles aria-hidden strokeWidth={2.5} className="size-3.5 text-benchmark" />
           {count} new
         </h3>
-        <div className="flex items-center gap-1">
-          {count > NEW_BENCHMARK_ROWS && (
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto p-0"
-              aria-label={`View all ${count} new benchmarks`}
-              onClick={() => {
-                openView('')
-                markSeen(board.layoutId, angle)
-              }}
-            >
-              All {count}
-            </Button>
-          )}
-          {clearThrough !== null && (others.length === 0 || unfolded) && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-              aria-label="Clear new benchmarks"
-              onClick={() => clearNewBenchmarks(board.layoutId, angle, clearThrough)}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+        {clearThrough !== null && (
+          <Button variant="link" size="sm" className="h-10 px-2 text-xs" onClick={() => markAsSeen(clearThrough)}>
+            Mark as seen
+          </Button>
+        )}
       </div>
       {inGrades.length > 0 && (
         <div className="*:last:border-b-0">{inGrades.slice(0, NEW_BENCHMARK_ROWS).map(row)}</div>
@@ -175,6 +166,19 @@ export function NewBenchmarks({
             </div>
           )}
         </>
+      )}
+      {count > NEW_BENCHMARK_ROWS && (
+        <Button
+          variant="ghost"
+          className="h-11 w-full rounded-none border-0 border-t border-border/50 text-xs text-muted-foreground tabular-nums"
+          aria-label={`Show all ${count} new benchmarks`}
+          onClick={() => {
+            openView('')
+            markSeen(board.layoutId, angle)
+          }}
+        >
+          Show all {count}
+        </Button>
       )}
     </section>
   )
