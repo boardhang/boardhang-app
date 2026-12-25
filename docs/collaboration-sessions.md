@@ -366,6 +366,8 @@ Backend: [`supabase/migrations/0015_session_queue.sql`](../supabase/migrations/0
 - **Attribution is server-authoritative** — `added_by` is pinned on INSERT and immutable on
   UPDATE; `done_by` is pinned to the checker at check-off (a `BEFORE UPDATE` trigger). A member
   cannot spoof who added or checked off an item.
+  When an account is deleted both names on its items become null and the items stay
+  (0026; the trigger lets only a non-client write clear them).
 - **RLS** — members-only read/write via `is_session_member`; no DELETE policy (removal is a
   soft-delete UPDATE). Access goes **direct through RLS** (no projection RPC) — the queue has no
   cross-user privacy constraint, unlike `ascents`.

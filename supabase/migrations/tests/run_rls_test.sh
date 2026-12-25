@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019, 0020, 0021, 0022, 0023, and the logbook import's 0024 and 0025) gets Supabase's defaults
+# (0019, 0020, 0021, 0022, 0023, 0026, and the logbook import's 0024 and 0025) gets Supabase's defaults
 # BEFORE the migration instead, from stub_default_privileges.sql at the head of its chain, and
 # its tables are left out of the grant block. See that file.
 #
@@ -139,11 +139,10 @@ SQL
   trap - RETURN EXIT
 }
 
-# 0008: logbook-imports bucket (applied alone — its delete_user() sweeps only logbook).
+# 0008: logbook-imports bucket (applied alone).
 run_case "$HERE/0008_logbook_imports_rls.sql" "$HERE/../0008_logbook_imports.sql"
 
-# 0009: avatars bucket + avatar_url CHECK + extended delete_user(). Needs the 0008 → 0009
-# chain so the final delete_user() (both sweeps) and both buckets exist.
+# 0009: avatars bucket + avatar_url CHECK, on the 0008 → 0009 chain so both buckets exist.
 run_case "$HERE/0009_avatars_rls.sql" "$HERE/../0008_logbook_imports.sql" "$HERE/../0009_avatars.sql"
 
 # 0010: beta videos — public approved-only read + Phase-1 write-closed + partial dedupe index.
@@ -727,7 +726,8 @@ run_0022_guard_case
 # last delete_user(), 0015, 0016, 0017) and 0012, 0013 and 0022 for the two helpers 0023's
 # guard looks at. stub_default_privileges.sql comes FIRST so the ten are created executable by
 # anon, as on a hosted project, and 0023's REVOKE is what takes that away. 0023 is applied
-# twice: a second run must change nothing.
+# twice: a second run must change nothing. 0026 comes last: it has the delete_user() that works,
+# and must leave it closed to anon.
 run_case "$HERE/0023_signed_in_only_functions_rls.sql" \
   "$HERE/stub_default_privileges.sql" \
   "$HERE/../0002_logbook_sync.sql" \
@@ -743,7 +743,8 @@ run_case "$HERE/0023_signed_in_only_functions_rls.sql" \
   "$HERE/../0017_session_lit_problem.sql" \
   "$HERE/../0022_session_nudge_helpers_private.sql" \
   "$HERE/../0023_signed_in_only_functions.sql" \
-  "$HERE/../0023_signed_in_only_functions.sql"
+  "$HERE/../0023_signed_in_only_functions.sql" \
+  "$HERE/../0026_delete_user_without_storage_sql.sql"
 
 # 0023's guards and its check. 0023 is EXPECTED TO FAIL, with nothing revoked, where one of the
 # ten functions is missing, where a helper 0022 closed is open again, where a row policy that
@@ -1149,5 +1150,54 @@ SQL
   trap - RETURN EXIT
 }
 run_0025_guard_case
+
+# 0026: delete_user() without SQL deletes on storage.objects, which Supabase refuses. Applied
+# twice: a second run must change nothing. stub_default_privileges.sql comes first so the
+# function starts out executable by anon, as on a hosted project.
+run_case "$HERE/0026_delete_user_without_storage_sql_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0008_logbook_imports.sql" \
+  "$HERE/../0009_avatars.sql" \
+  "$HERE/../0026_delete_user_without_storage_sql.sql" \
+  "$HERE/../0026_delete_user_without_storage_sql.sql"
+
+# 0015's whole suite again with 0026's version of its attribution trigger.
+run_case --label 0015_session_queue_rls_after_0026 "$HERE/0015_session_queue_rls.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0015_session_queue.sql" \
+  "$HERE/../0026_delete_user_without_storage_sql.sql"
+
+# 0026 again, on every migration there is but 0001 (the stub has its profiles table): an account
+# with a row behind every foreign key to an account is deleted. Add each new migration here.
+run_case "$HERE/0026_delete_user_every_table.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0003_collaborative_lists.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/../0008_logbook_imports.sql" \
+  "$HERE/../0009_avatars.sql" \
+  "$HERE/../0010_problem_beta_videos.sql" \
+  "$HERE/../0011_beta_user_submissions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/../0013_session_membership_realtime.sql" \
+  "$HERE/../0014_session_end_realtime.sql" \
+  "$HERE/../0015_session_queue.sql" \
+  "$HERE/../0016_session_resume.sql" \
+  "$HERE/../0017_session_lit_problem.sql" \
+  "$HERE/../0018_benchmark_notifications.sql" \
+  "$HERE/../0019_gyms.sql" \
+  "$HERE/../0020_gyms_identity.sql" \
+  "$HERE/../0021_gym_photos.sql" \
+  "$HERE/../0022_session_nudge_helpers_private.sql" \
+  "$HERE/../0023_signed_in_only_functions.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0026_delete_user_without_storage_sql.sql"
 
 echo "✅ ALL RLS CASES PASSED"

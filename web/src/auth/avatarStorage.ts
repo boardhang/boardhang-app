@@ -47,7 +47,7 @@ export async function uploadAvatar(userId: string, blob: Blob): Promise<{ path: 
 }
 
 /** Best-effort delete of a stored avatar object. Swallows errors (a stray orphan is public
- *  and tiny, and account deletion sweeps the folder anyway — see 0009 delete_user()). */
+ *  and tiny, and account deletion empties the folder anyway — see accountFiles.ts). */
 export async function deleteAvatarObject(path: string): Promise<void> {
   if (!supabase) return
   await supabase.storage
