@@ -179,17 +179,22 @@ in the flash bucket.
   ascent per distinct problem (earliest send kept, keyed by `sourceCatalogID` or `problemName`),
   groups by `problemGrade` (consensus, not the vote), and stacks by try bucket (flash / 2nd / 3rd /
   4+, see `TryBadge.swift`).
-- **Benchmark progress** (web only, `web/src/logbook/BenchmarkProgressCard.tsx`) sits above the
-  pyramid: a ring and count of sent / total benchmarks on the active board at its current angle.
+- **Benchmark progress** (web only, `web/src/logbook/BenchmarkProgressRows.tsx`) is the upper half
+  of Home's Benchmarks section: a ring and count of sent / total benchmarks on the active board at
+  its current angle, and how many are left.
   A chevron expands a two-way switch and one bar per grade. "All grades" (default): the ring and
   count cover every benchmark, while the bars stop at the user's hardest send (a grade with no
   sends below it keeps its bar). "Custom": the catalog filter's grade buttons set a
-  range, and the ring, count and bars all follow it. The mode (`logbookBenchmarkRange`) and the
+  range, and the ring, count and bars all follow it, as do the new benchmarks below; a pill with the
+  filter icon names the range, and opens the grades like the chevron. The mode (`logbookBenchmarkRange`) and the
   expanded state (`logbookBenchmarkExpanded`) are remembered per device, the custom range per
   board (`logbookBenchmarkGrades_<layoutId>`), all in localStorage. Totals come from the cached
-  catalog slab (no download is started; no cache → no card) and count only benchmarks climbable
+  catalog slab (no download is started; no cache → no progress) and count only benchmarks climbable
   with the installed hold sets. Tapping a grade opens the catalog on that grade's benchmarks not
-  yet sent.
+  yet sent. The count waits for a logbook load that succeeded: after a failed one, a climb logged
+  since would pass for the whole logbook. The slab is read again when Home has fetched new
+  benchmarks into it. Every grade picked in Custom is remembered as the whole scale, so a harder
+  benchmark added later is not left out.
 
 ## Settings live in `@AppStorage`, not SwiftData
 

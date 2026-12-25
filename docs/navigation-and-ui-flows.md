@@ -147,13 +147,12 @@ logbook import) highlights none.
 **Home (`web/src/home/HomeScreen.tsx`)** is where the app opens once a board is added. Top to
 bottom:
 
+- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
+  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
 - **The active board's card:** its picture (installed hold sets, the same height on every
   board), full name, the setup line the add page uses (`40° · all hold sets` or
   `25° · 3 of 7 hold sets`, `setupSummary`), a "Browse problems" line and an arrow. The
-  whole card opens its catalog (via `catalogNavTarget`). While the board has unseen new
-  benchmarks at its angle (`unseenCount`, the raw count the drawer's tile mark uses), an amber
-  chip ("3 new benchmarks") takes the place of the "Browse problems" line; it opens the
-  catalog's `?newSince` view and marks them seen — what the catalog banner's "View" does.
+  whole card opens its catalog (via `catalogNavTarget`).
 - **Resume session:** the drawer's list (`useResumableSessions`), hidden while a session is
   active or when there is nothing to resume. As in the drawer, a tapped row stays up reading
   "Resuming…" while the server checks it, and a session that has ended gives way to "That
@@ -162,8 +161,6 @@ bottom:
   it reads "Anna, Leo and you" over the
   board name; past three, the session's name over "7 climbers · <board>" with three avatars
   and "+4" (`home/resumeRowText.ts`). No start time.
-- **Join a session:** one row (`sessions/JoinSessionRow.tsx`) that opens the join dialog (scan a
-  friend's QR code, or paste their link). Hidden while a session is active; shown signed out too.
 - **MoonBoard import** (`home/HomeImport.tsx`): a banner for people the import by login is open
   to (`available` in the overview, in a build with a key) who have not imported yet. Its Import
   button opens the login form in a drawer on Home (`LoginImportSheet`). While a request is open
@@ -171,6 +168,57 @@ bottom:
   banner's place; an ending not yet seen shows the Logbook's card (`ImportNoticeCard`), which
   leads to `/logbook/import`. A refused send says why, for that visit. The banner's X hides only
   the banner, for good on this device, separately from the Logbook's own import banner.
+- **Benchmarks** (`home/BenchmarksSection.tsx`): one card in two halves, hidden when both are
+  empty. On top, how many of the board's benchmarks the climber has sent, with the grades behind a
+  chevron ([data-model-and-logging.md](data-model-and-logging.md)). It needs a signed-in climber
+  with something logged on this board, a logbook that has loaded, and the board's catalog on the
+  device; the new ones wait
+  for it, so nothing moves down as it arrives. Below it, the new benchmarks:
+- **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
+  angle, in the catalog's rows (`CatalogRow`), at most three.
+  - **With grades picked** in the progress half, the ones in other grades are folded away under a
+    row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
+    counting every new one, and "All 5" opens them all.
+  - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
+    that cannot reach the server does not count). Opened
+    often, that is 30 days from the day it became a benchmark in our catalog. After a long
+    time away, everything added since the last visit is listed, for 30 days from the
+    return. A device new to the board and angle starts with the last 30 days.
+  - **Which ones:** the ones climbable on the installed hold sets that the climber has not
+    sent. Signed in, the list waits for the logbook, so a sent one never shows and then
+    goes; signed out, nothing counts as sent.
+  - **Order** (`home/newBenchmarkOrder.ts`): around the climber's hardest send on the board
+    first (one grade step below it to one above), then down to three steps below, then the
+    rest, nearest first; inside each, newest first, then most repeats. With no sends: newest
+    first, then most repeats.
+  - **A row** opens that problem inside the catalog's `?newSince` view of the listed ones.
+    The section stays.
+  - **"All 4"** in the "4 new" strip above the rows, only with more than three, opens that view. It also
+    advances the slab's watermark, so the catalog banner does not announce the same
+    benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
+    as the section does, and wait for the logbook like it; the banner's view lists them too. The view starts from the
+    benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
+    resets the catalog's filters, the status chips of a session on this board included.
+  - **The X** in the strip, away while some are folded, clears the list: everything listed is gone for good, and
+    only a benchmark added later brings it back. The progress above stays. It advances the watermark too. It
+    is not there while a listed event's problem is still being fetched, as it would clear
+    that one unseen.
+  - In a session on this board a row can be swiped to the queue, and shows its in-queue
+    marker, as in the catalog.
+  - The section is fetched again when the app comes back to the front, when the connection
+    returns and when the account changes. A logbook that failed to load is loaded again at
+    the first two as well, on every screen that uses it (`useEnsureAscentsLoaded`); the
+    section stays up meanwhile.
+  - A visit goes on record, and so starts the 30 days, in one place: when Home is in front
+    of the climber and the section has settled, with something to list or not. Settled means
+    that the server has answered this visit, the logbook is known, and the catalog cache
+    holds every listed event's problem or the server has answered for them. A hidden tab fetches and records nothing.
+  - With nothing to list this half is hidden.
+  - The rows come from the device's catalog cache. Each time the benchmarks are fetched, Home
+    also fetches those problems by id (`pullCatalogProblems`, not a sync of the slab) and
+    updates the cache with them, unless the slab was never synced: an unsynced slab stays
+    empty, as the benchmark progress and the catalog's first load rely on. That brings one the cache lacks, and leaves out one that
+    was retired or is no longer a benchmark.
 - **Last session:** the newest logbook day on this board at its angle ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and
   without the board thumbnail, whatever the Logbook's preview setting); a row opens its problem in the Logbook (`/logbook?problem=…`) when this
@@ -391,18 +439,32 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   (`beforeinstallprompt`) never fires on iOS, where `FullscreenTipBanner` lives. All suppress once
   `isStandalone()`.
 - **New-benchmark surfaces** (`web/src/catalog/benchmarkNewsStore.ts`) — a public-read events
-  table (`benchmark_events`, migration 0018) drives three UI surfaces off the same source:
-  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, an amber sparkle on
+  table (`benchmark_events`, migration 0018) drives four UI surfaces off the same source:
+  the catalog banner ("N new benchmarks — view/dismiss") on the active slab, Home's "New
+  benchmarks" section for the active slab, an amber sparkle on
   each such board's tile in the boards drawer, and the `?newSince=<iso>` deep-link view that
   renders only problems promoted after that timestamp. The device-local watermark (one per
   slab, `benchmarkSeen_${layoutId}_${angle}` localStorage) defaults to now-on-first-touch so
   a fresh install / first-ever sync never presents pre-existing benchmarks as new. "View",
   "Dismiss", and the R3 silent-advance (every unseen event on the slab is filtered out by
-  uninstalled hold sets) all advance the watermark, which drops the banner + tile mark in the same
-  frame. `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
+  uninstalled hold sets or is no longer a benchmark; not after a failed catalog sync, and an open
+  catalog whose copy disagrees with the news syncs first) all advance the watermark, which drops the banner + tile mark in the same
+  frame. Home's section does not go by the watermark. The device keeps the last visit to
+  Home of each day per slab, and the date of a clear, in
+  `benchmarkHome_${userId or 'anon'}_${layoutId}_${angle}`: per account, so another account
+  starts as a new device, and not wiped on sign-out as the watermarks are.
+  `newBenchmarksSince` turns those into the one date the section lists from: the
+  newest visit that is 30 days old, or the clear if that is later. Its "All N" link and its
+  clear button advance the watermark like the banner's "View".
+  `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
-  re-opens a stale `?newSince` on cold launch. The catalog forces one `syncSlab` when the
-  events resolve to ids the slab doesn't yet have (events row can precede slab rows locally).
+  re-opens a stale `?newSince` on cold launch. When the
+  slab lacks some of the events' problems as benchmarks, the catalog runs one delta sync per
+  view. It re-pulls the whole slab only for a problem still absent after that which the
+  server has (`pullCatalogProblems`). When that fails it is tried again once the
+  connection returns or the app comes back to the front.
+  When the view is empty its strip says why: still loading, the catalog could not be reached,
+  hold sets not on the wall, other filters, or none left (`NewViewEmpty`).
 - **Deferred**: scroll restoration (accepts jump-to-top on Back for now); the `holds` param is
   reserved but its picker UI is not built yet.
 

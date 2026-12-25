@@ -1,4 +1,4 @@
-// Pure derivations for the Logbook's benchmark progress card: how many of a slab's
+// Pure derivations for the benchmark progress on Home: how many of a slab's
 // benchmarks the user has sent, per grade, and which grade range the card covers. No React
 // here so it stays unit-testable (same split as sessions.ts).
 
@@ -67,6 +67,10 @@ export function defaultRange(rows: BenchmarkGradeRow[]): GradeRange | null {
   return [span[0], hardest === -1 ? span[1] : hardest]
 }
 
+/** What Custom remembers when every grade is picked: the whole scale, not the grades that have
+ *  benchmarks now, or a harder one added later (or at the other angle) would be left out. */
+export const EVERY_GRADE: GradeRange = [GRADE_FILTER_FLOOR, FONT_GRADES.length - 1]
+
 /** Fit a remembered range inside the span; one that misses the span entirely (or is
  *  inverted) is dropped so the caller falls back to the default. */
 export function clampRange(range: GradeRange | null, span: GradeRange): GradeRange | null {
@@ -74,6 +78,20 @@ export function clampRange(range: GradeRange | null, span: GradeRange): GradeRan
   const lo = Math.max(range[0], span[0])
   const hi = Math.min(range[1], span[1])
   return lo <= hi ? [lo, hi] : null
+}
+
+/** The grades picked with Custom, or null when the choice leaves none out. */
+export function pickedGrades(rows: BenchmarkGradeRow[], mode: RangeMode, picked: GradeRange | null): GradeRange | null {
+  const span = gradeSpan(rows)
+  if (mode !== 'custom' || !span) return null
+  // A custom range starts out as "up to my hardest send" until a grade is tapped.
+  const range = clampRange(picked, span) ?? defaultRange(rows)
+  return range && (range[0] !== span[0] || range[1] !== span[1]) ? range : null
+}
+
+/** "7A", or "7A to 7B". */
+export function rangeText([lo, hi]: GradeRange): string {
+  return lo === hi ? FONT_GRADES[lo] : `${FONT_GRADES[lo]} to ${FONT_GRADES[hi]}`
 }
 
 /** The rows whose grade falls inside the range, easiest first. */

@@ -109,6 +109,11 @@ export interface AscentsState {
   /** Non-deleted ascents for the signed-in user, newest first. */
   ascents: Ascent[]
   error: string | null
+  /** The last load that ended failed. Still true while the logbook is loaded again. */
+  failed?: boolean
+  /** `ascents` is this user's whole logbook, kept up to date by later loads. Still true when one
+   *  of those fails; false while all there is are climbs logged since the first load failed. */
+  complete?: boolean
 }
 
 let state: AscentsState = { status: 'idle', ascents: [], error: null }
@@ -116,6 +121,7 @@ const listeners = new Set<() => void>()
 
 function setState(next: Partial<AscentsState>): void {
   state = { ...state, ...next }
+  if (next.status && next.status !== 'loading') state.failed = next.status === 'error'
   for (const l of listeners) l()
 }
 
@@ -362,7 +368,7 @@ export async function loadAscents(): Promise<void> {
   if (!user.userId) {
     retireLoad()
     shownUserId = null
-    setState({ status: 'loaded', ascents: [], error: null })
+    setState({ status: 'loaded', ascents: [], error: null, complete: false })
     return
   }
   if (loadInFlight && loadInFlight.userId !== user.userId) resetAscents()
@@ -470,7 +476,7 @@ async function readAndPublish(
   for (const write of load.writes) write.readByLoad = { row: readById.get(write.id) }
   loadInFlight = null
   shownUserId = load.userId
-  setState({ status: 'loaded', ascents: withLocalWrites(rows, load.writes), error: null })
+  setState({ status: 'loaded', ascents: withLocalWrites(rows, load.writes), error: null, complete: true })
   load.end()
 }
 
@@ -481,7 +487,7 @@ export function resetAscents(): void {
   retireLoad()
   shownUserId = null
   openWrites.clear()
-  setState({ status: 'idle', ascents: [], error: null })
+  setState({ status: 'idle', ascents: [], error: null, complete: false })
 }
 
 /** The freshest rows known right now, WITHOUT waiting for a React re-render — event
@@ -886,5 +892,21 @@ export function useEnsureAscentsLoaded(): AscentsState {
     if (signedIn) void loadAscents()
     else resetAscents()
   }, [signedIn, isRestoring])
-  return useAscents()
+  const ascents = useAscents()
+  // A load that failed is tried again when the connection returns or the app comes back to
+  // the front: until one succeeds, no screen knows what has been sent.
+  const owed = signedIn && ascents.status === 'error'
+  useEffect(() => {
+    if (!owed) return
+    const retry = () => {
+      if (document.visibilityState === 'visible') void loadAscents()
+    }
+    document.addEventListener('visibilitychange', retry)
+    window.addEventListener('online', retry)
+    return () => {
+      document.removeEventListener('visibilitychange', retry)
+      window.removeEventListener('online', retry)
+    }
+  }, [owed])
+  return ascents
 }

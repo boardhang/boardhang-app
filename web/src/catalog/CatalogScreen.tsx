@@ -42,6 +42,7 @@ import { saveSeed } from './filterSeed'
 import { useFavorites } from './favoritesStore'
 import {
   fetchEventIdsSince,
+  recentBenchmarks,
   filterNewsIds,
   markSeen,
   refreshBenchmarkNews,
@@ -55,13 +56,14 @@ import { useSlab } from './useSlab'
 import { usePullToRefresh } from './usePullToRefresh'
 import { useProblemDrawer } from './useProblemDrawer'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { sendsKnown } from '../logbook/sendsKnown'
 import { useAuth } from '../auth/AuthProvider'
 import { useSessions } from '../sessions/sessionsStore'
 import { useSessionQueue } from '../sessions/queueStore'
 import { useMemberAscents, withSelfSends } from '../sessions/memberAscentsStore'
 import { useBoardSelfSends } from './useBoardSelfSends'
 import { useMemberSenders } from './useMemberSenders'
-import type { CatalogProblem } from './catalogSync'
+import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from './catalogSync'
 
 const routeApi = getRouteApi('/board/$layoutId/catalog')
 
@@ -101,13 +103,23 @@ export function CatalogScreen() {
     setAngle(board.layoutId, angle)
   }, [board, angle, navigate])
 
-  const { problems, loading, degraded, resync } = useSlab(board.layoutId, angle)
+  const { problems, loading, degraded, resync: resyncSlab, refresh } = useSlab(board.layoutId, angle)
+  // Pulls under way: by hand and for the ?newSince view, and one can overtake the other.
+  const [pulls, setPulls] = useState(0)
+  const trackPull = useCallback(async (pull: () => Promise<boolean | null>) => {
+    setPulls((n) => n + 1)
+    try {
+      return await pull()
+    } finally {
+      setPulls((n) => n - 1)
+    }
+  }, [])
   const { favoriteIds } = useFavorites()
 
   // Logged sends → the green "sent" check on rows/detail (iOS parity). The ascents
   // store is a global singleton the Logbook tab also feeds; ensure it's loaded here too
   // so the check appears even when the catalog is opened without first visiting the logbook.
-  const { status: ascentsStatus } = useEnsureAscentsLoaded()
+  const { status: ascentsStatus, failed: ascentsFailed } = useEnsureAscentsLoaded()
   const { status: authStatus, isRestoring } = useAuth()
   // Two derived gates (see plan KTD5): `statusReady` decides whether the status
   // predicate + count run (needs ascents actually loaded, else a ?status= deep-link
@@ -279,77 +291,154 @@ export function CatalogScreen() {
 
   // Which unseen events on this slab are climbable given the installed hold sets. The banner
   // count comes from here (R1); a slab where all unseen events land on uninstalled hold sets
-  // shows no banner and silently advances the watermark below (R3 no-dead-end).
+  // shows no banner and silently advances the watermark below (R3 no-dead-end). Benchmarks
+  // only, like the view it opens: one that has lost its status since is not announced.
   const climbableUnseenIds = useMemo(() => {
     void newsVersion  // subscribe on cache mutations without pulling the map into deps
     if (loading) return []  // don't decide climbability against a partial slab
     const byId = new Map(problems.map((p) => [p.source_catalog_id, p]))
     return filterNewsIds(board.layoutId, angle, (id) => {
       const p = byId.get(id)
-      return p ? context.isClimbable(p.holds) : false
+      return p ? p.is_benchmark && context.isClimbable(p.holds) : false
     })
   }, [newsVersion, problems, loading, board.layoutId, angle, context])
+
+  // The news can be newer than the problems on screen: the boards drawer fetches it again over
+  // an open catalog. When an unseen event's problem is missing here or not a benchmark, pull
+  // the slab's changes once per arrival of news, so only a copy synced after the news decides.
+  const hasStaleUnseen = useMemo(() => {
+    void newsVersion
+    if (loading) return false
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    return filterNewsIds(board.layoutId, angle, (id) => !benchmarks.has(id)).length > 0
+  }, [newsVersion, problems, loading, board.layoutId, angle])
+  const newsKey = `${board.layoutId}:${angle}:${newsVersion}`
+  const [syncedNewsKey, setSyncedNewsKey] = useState<string | null>(null)
+  const awaitingSync = hasStaleUnseen && syncedNewsKey !== newsKey
+  useEffect(() => {
+    if (!awaitingSync) return
+    let cancelled = false
+    refresh()
+      .then((synced) => {
+        if (synced && !cancelled) setSyncedNewsKey(newsKey)
+      })
+      .catch(() => {
+        /* best-effort: the news stays unseen until the next fetch of it */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [awaitingSync, newsKey, refresh])
 
   // R3 no-dead-end: when the slab has unseen events but ALL are hold-set-filtered, silently
   // advance the watermark so the banner never dead-ends AND the Boards-page dot clears. Only
   // runs when the slab is loaded (so a mid-load partial doesn't spuriously advance) and there
-  // was at least one raw unseen event to begin with.
+  // was at least one raw unseen event to begin with. Not after a failed sync, nor before the
+  // one above: the copy may be from before the promotion, and the news would be lost.
   const rawUnseenCount = useMemo(() => {
     void newsVersion
     return filterNewsIds(board.layoutId, angle, () => true).length
   }, [newsVersion, board.layoutId, angle])
   useEffect(() => {
-    if (!loading && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
+    if (!loading && !degraded && !awaitingSync && rawUnseenCount > 0 && climbableUnseenIds.length === 0) {
       markSeen(board.layoutId, angle)
     }
-  }, [loading, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
+  }, [loading, degraded, awaitingSync, rawUnseenCount, climbableUnseenIds.length, board.layoutId, angle])
 
   // Deep link: `?newSince=<iso>` renders only the events promoted after that timestamp on this
   // slab. Independent of the watermark — a shared URL resolves the same set for anyone.
   const newSince = search.newSince
+  // The view Home opens: only what the climber has not sent.
+  const newUnsent = newSince !== '' && search.newUnsent === 1
+  // Home has just listed these benchmarks, so its view starts from the ones it holds and
+  // keeps them if the server cannot be reached. Null when it holds none (a shared link).
+  const heldByHome = useCallback(() => {
+    if (!newUnsent) return null
+    const from = Date.parse(newSince)
+    const held = recentBenchmarks(board.layoutId, angle).filter((e) => Date.parse(e.createdAt) > from)
+    return held.length > 0 ? { kind: 'ready' as const, ids: new Set(held.map((e) => e.sourceCatalogId)) } : null
+  }, [newUnsent, newSince, board.layoutId, angle])
   const [newSinceState, setNewSinceState] = useState<
     { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
     // Seed with 'loading' when the URL already carries ?newSince on mount — otherwise the
     // first render hits the strip's else branch and briefly shows "Showing new benchmarks"
     // before the fetch effect flips state to 'loading'.
-  >(newSince ? { kind: 'loading' } : { kind: 'idle' })
-  // Guard the resync single-shot on the (newSince, slab) triple — otherwise revisiting the
-  // same ?newSince value on another board/angle suppresses the resync on the second slab.
-  const newSinceResyncRef = useRef<string | null>(null)
+  >(() => (newSince ? (heldByHome() ?? { kind: 'loading' }) : { kind: 'idle' }))
+  // The problems a repair was run for, on this view, slab and try: one run each.
+  const repaired = useRef<{ key: string; ids: Set<string> }>({ key: '', ids: new Set() })
+  const [repairFailed, setRepairFailed] = useState(false)
   useEffect(() => {
     if (!newSince) {
       setNewSinceState({ kind: 'idle' })
-      newSinceResyncRef.current = null
+      repaired.current = { key: '', ids: new Set() }
       return
     }
     let cancelled = false
-    setNewSinceState({ kind: 'loading' })
+    const held = heldByHome()
+    setNewSinceState(held ?? { kind: 'loading' })
     void fetchEventIdsSince(board.layoutId, angle, newSince).then((res) => {
       if (cancelled) return
-      if (res.error) setNewSinceState({ kind: 'error' })
+      if (res.error) setNewSinceState(held ?? { kind: 'error' })
       else setNewSinceState({ kind: 'ready', ids: new Set(res.ids) })
     })
     return () => {
       cancelled = true
     }
-  }, [newSince, board.layoutId, angle])
+  }, [newSince, board.layoutId, angle, heldByHome])
 
-  // If the events resolved to ids we don't have in the slab yet, force one resync — the events
-  // row can precede the slab rows locally, and without this the deep link would show "nothing"
-  // when it means "syncing". Guard-key includes the slab so a repeated ?newSince value on a
-  // different board/angle still gets its own single-shot resync.
-  const resyncGuardKey = `${newSince}:${board.layoutId}:${angle}`
+  // The slab this screen shows; null once it is closed.
+  const openSlab = useRef<string | null>(null)
   useEffect(() => {
-    if (newSinceState.kind !== 'ready') return
-    if (loading) return
-    const ids = newSinceState.ids
-    if (ids.size === 0) return
-    const anyInSlab = problems.some((p) => ids.has(p.source_catalog_id))
-    if (anyInSlab) return
-    if (newSinceResyncRef.current === resyncGuardKey) return
-    newSinceResyncRef.current = resyncGuardKey
-    void resync()
-  }, [newSinceState, problems, loading, resyncGuardKey, resync])
+    openSlab.current = `${board.layoutId}:${angle}`
+    return () => {
+      openSlab.current = null
+    }
+  }, [board.layoutId, angle])
+  // When the slab lacks some of the events' problems, or holds them from before they became
+  // benchmarks, bring them, once each per view and slab. A delta sync does it for one that is newer
+  // than the slab, and goes on with a first download that was cut short. Only for one that is
+  // still absent after that, although the server has it (a cache can lose rows that no delta
+  // returns to), is the whole slab pulled again.
+  // Tried again, as on Home, when the connection returns or the app comes back to the front.
+  const [repairTries, setRepairTries] = useState(0)
+  const repairOwed = newSince !== '' && (degraded || repairFailed)
+  useEffect(() => {
+    if (!repairOwed) return
+    const retry = () => {
+      if (document.visibilityState === 'visible') setRepairTries((n) => n + 1)
+    }
+    document.addEventListener('visibilitychange', retry)
+    window.addEventListener('online', retry)
+    return () => {
+      document.removeEventListener('visibilitychange', retry)
+      window.removeEventListener('online', retry)
+    }
+  }, [repairOwed])
+  const repairKey = `${newSince}:${board.layoutId}:${angle}:${repairTries}`
+  useEffect(() => {
+    if (newSinceState.kind !== 'ready' || loading) return
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    if (repaired.current.key !== repairKey) repaired.current = { key: repairKey, ids: new Set() }
+    const { ids: done } = repaired.current
+    const lacking = [...newSinceState.ids].filter((id) => !benchmarks.has(id) && !done.has(id))
+    if (lacking.length === 0) return
+    for (const id of lacking) done.add(id)
+    setRepairFailed(false)
+    const failed = () => setRepairFailed(true)
+    const slab = openSlab.current
+    void trackPull(async () => {
+      const synced = await refresh()
+      if (!synced) return synced
+      const held = await getCatalogProblemsByIds(lacking)
+      const absent = lacking.filter((id) => !held.has(id))
+      if (absent.length === 0) return synced
+      const live = await pullCatalogProblems(absent)
+      if (!live) failed()
+      // Closed, or on another slab, by now: nobody is waiting for it here.
+      if (openSlab.current !== slab) return null
+      return live && live.size > 0 ? resyncSlab() : synced
+    }).catch(failed)
+  }, [newSinceState, problems, loading, repairKey, trackPull, refresh, resyncSlab])
 
   // The deep-link view narrows the displayed list to only the `?newSince` id set. Other
   // filters are left ALONE for the transform (the "view" tap resets them to defaults via the
@@ -369,17 +458,48 @@ export function CatalogScreen() {
     void newsVersion
     return new Set(filterNewsIds(board.layoutId, angle, () => true))
   }, [newSinceReadyIds, newsVersion, board.layoutId, angle])
+  // In the view Home opens, the open problem stays until it is closed or paged away from, so
+  // logging its send does not pull it out from under the climber.
+  const openInNewView = newUnsent ? search.problem : ''
+  const hiddenSentIds = useMemo(() => {
+    if (!newUnsent) return null
+    const hidden = new Set(sentIds)
+    hidden.delete(openInNewView)
+    return hidden
+  }, [newUnsent, sentIds, openInNewView])
+  // Until the logbook has answered, that view lists nothing, as on Home: a sent one would show
+  // and then go.
+  const awaitingSends =
+    newUnsent && !sendsKnown({ status: authStatus, isRestoring }, { status: ascentsStatus, failed: ascentsFailed })
+  // What the ?newSince view can hold, before the other filters. One that has lost its
+  // benchmark status since is no new benchmark.
+  const inNewView = useCallback(
+    (p: CatalogProblem) =>
+      !newSinceReadyIds ||
+      (!awaitingSends &&
+        newSinceReadyIds.has(p.source_catalog_id) &&
+        p.is_benchmark &&
+        !hiddenSentIds?.has(p.source_catalog_id)),
+    [newSinceReadyIds, awaitingSends, hiddenSentIds],
+  )
   const transform = useMemo(
     () => (list: CatalogProblem[]) => {
       const filtered = applyFilters(list, effectiveFilters, context)
-      if (newSinceReadyIds) {
-        return filtered.filter((p) => newSinceReadyIds.has(p.source_catalog_id))
-      }
-      return filtered
+      return newSinceReadyIds ? filtered.filter(inNewView) : filtered
     },
-    [effectiveFilters, context, newSinceReadyIds],
+    [effectiveFilters, context, newSinceReadyIds, inNewView],
   )
   const displayed = useMemo(() => transform(problems), [transform, problems])
+  // Why the ?newSince view is empty, when it is: "none left" may only be said when that is so.
+  const newViewEmpty = useMemo((): NewViewEmpty | null => {
+    if (!newSinceReadyIds || displayed.length > 0) return null
+    if (loading || pulls > 0 || awaitingSends) return 'loading'
+    const benchmarks = new Set(problems.filter((p) => p.is_benchmark).map((p) => p.source_catalog_id))
+    if ((degraded || repairFailed) && [...newSinceReadyIds].some((id) => !benchmarks.has(id))) return 'unreachable'
+    const inView = problems.filter(inNewView)
+    if (inView.length === 0) return 'none'
+    return inView.some((p) => context.isClimbable(p.holds)) ? 'filtered' : 'holdSets'
+  }, [newSinceReadyIds, displayed.length, loading, pulls, awaitingSends, degraded, repairFailed, problems, inNewView, context])
 
   // The setter picker's rows: every setter on the slab (within a ?newSince view, on those
   // problems) with the count of theirs that pass every OTHER filter. A lazily-evaluated thunk,
@@ -390,14 +510,12 @@ export function CatalogScreen() {
     let cache: SetterOption[] | null = null
     return () => {
       if (!cache) {
-        const scope = newSinceReadyIds
-          ? problems.filter((p) => newSinceReadyIds.has(p.source_catalog_id))
-          : problems
+        const scope = newSinceReadyIds ? problems.filter(inNewView) : problems
         cache = setterOptions(scope, effectiveFilters, context)
       }
       return cache
     }
-  }, [problems, effectiveFilters, context, newSinceReadyIds])
+  }, [problems, effectiveFilters, context, newSinceReadyIds, inNewView])
 
   // Banner action: capture the current watermark (defines the URL's slab-scoped view), reset
   // other filters, then advance the watermark so the banner + dot clear in the same frame.
@@ -417,7 +535,7 @@ export function CatalogScreen() {
     // don't re-appear on the next catalog mount (matches the semantics of the View button
     // that opened this deep-link view in the first place).
     markSeen(board.layoutId, angle)
-    void navigate({ search: (prev) => ({ ...prev, newSince: '' }), replace: true })
+    void navigate({ search: (prev) => ({ ...prev, newSince: '', newUnsent: 0 }), replace: true })
   }, [board.layoutId, angle, navigate])
 
   // Ring the actively-filtered holds on thumbnails + the detail board (iOS parity).
@@ -446,7 +564,8 @@ export function CatalogScreen() {
   // A deep link can request a problem before its slab has synced (cold cache / first
   // open). Keep the drawer open showing a spinner rather than nothing until the slab
   // resolves; if it loads and the id still isn't there, the drawer closes.
-  const problemPending = Boolean(openId) && !current && loading
+  const problemPending =
+    Boolean(openId) && !current && (loading || (pulls > 0 && Boolean(newSinceReadyIds?.has(openId))))
   const drawerOpen = current !== undefined || problemPending
 
   // Pull-to-refresh: a downward drag at the top of the list forces a full slab re-pull
@@ -457,7 +576,8 @@ export function CatalogScreen() {
   const pull = usePullToRefresh(
     pullAnchorRef,
     async () => {
-      const synced = await resync()
+      const synced = await trackPull(resyncSlab)
+      if (synced === null) return // a later full pull reports for itself
       // Top-center: the gesture originates at the top of the list, so the confirmation
       // reads there rather than at the app-default bottom (per-toast position override).
       toast(synced ? 'Catalog synced' : 'Offline — showing cached catalog', {
@@ -544,13 +664,18 @@ export function CatalogScreen() {
         />
       )}
       {newSince && (
-        <NewSinceStrip state={newSinceState} showAllCount={displayed.length} onShowAll={clearNewSince} />
+        <NewSinceStrip
+          state={newSinceState}
+          empty={newViewEmpty}
+          unsentOnly={newUnsent}
+          onShowAll={clearNewSince}
+        />
       )}
       <CatalogList
         board={board}
         angle={angle}
-        problems={problems}
-        loading={loading}
+        problems={awaitingSends ? NO_PROBLEMS : problems}
+        loading={loading || awaitingSends}
         degraded={degraded}
         favoriteIds={favoriteIds}
         sentIds={sentIds}
@@ -639,6 +764,9 @@ export function CatalogScreen() {
   )
 }
 
+/** What the list gets while it waits, so that it shows its loading rows. */
+const NO_PROBLEMS: CatalogProblem[] = []
+
 function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border bg-muted px-3 py-2 text-sm">
@@ -654,27 +782,44 @@ function UnaddedBoardBanner({ name, onAdd }: { name: string; onAdd: () => void }
 
 
 // The `?newSince=<iso>` strip. Renders four states:
-//   • loading       → "Loading new benchmarks…" (while the events query is in flight)
+//   • loading       → "Loading new benchmarks…" (while the events query is in flight, or the
+//     slab they are looked up in is still loading)
 //   • error         → "Couldn't load new benchmarks — show all" (network/config problem)
-//   • ready, id resolves to zero visible → "Nothing new here anymore — show all" OR
-//     "These new benchmarks use hold sets you don't have — show all" (KTD1 empty states)
+//   • ready, nothing visible → why, per `NewViewEmpty` (KTD1 empty states)
 //   • ready, non-empty → "Showing new benchmarks — show all" (the standard active state)
+type NewViewEmpty =
+  /** The catalog is still being read or synced, so it may only be early. */
+  | 'loading'
+  /** Some of them are not on this device, or from before they became benchmarks, and the
+   *  catalog could not be synced. */
+  | 'unreachable'
+  /** There are some, all on hold sets that are not on the wall. */
+  | 'holdSets'
+  /** There are some, all hidden by the other filters. */
+  | 'filtered'
+  /** All sent (in the view Home opens), retired or no longer benchmarks. */
+  | 'none'
+
 function NewSinceStrip({
   state,
-  showAllCount,
+  empty,
+  unsentOnly,
   onShowAll,
 }: {
   state: { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; ids: Set<string> } | { kind: 'error' }
-  /** How many problems the filter + newSince intersection resolves to right now. */
-  showAllCount: number
+  /** Why the view shows nothing, or null when it shows something. */
+  empty: NewViewEmpty | null
+  /** The view leaves out sent problems. */
+  unsentOnly: boolean
   onShowAll: () => void
 }) {
   let text: string
-  if (state.kind === 'loading') text = 'Loading new benchmarks…'
-  else if (state.kind === 'error') text = "Couldn't load new benchmarks"
-  else if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
-  else if (state.kind === 'ready' && showAllCount === 0)
-    text = "These new benchmarks use hold sets you don't have"
+  if (state.kind === 'ready' && state.ids.size === 0) text = 'Nothing new here anymore'
+  else if (state.kind === 'loading' || empty === 'loading') text = 'Loading new benchmarks…'
+  else if (state.kind === 'error' || empty === 'unreachable') text = "Couldn't load new benchmarks"
+  else if (empty === 'holdSets') text = "These new benchmarks use hold sets you don't have"
+  else if (empty === 'filtered') text = 'No new benchmarks match your filters'
+  else if (empty === 'none') text = unsentOnly ? 'No new benchmarks left to send' : 'Nothing new here anymore'
   else text = 'Showing new benchmarks'
 
   return (

@@ -165,4 +165,46 @@ describe('useSlab', () => {
     await Promise.resolve()
     expect(result.current.problems).toEqual([problem('new')])
   })
+
+  it('does not read a sync overtaken by a full pull as offline', async () => {
+    readSlabMock.mockResolvedValue([])
+    syncSlabMock.mockResolvedValue({ problems: [problem('a')], synced: true })
+    const { result } = renderHook(() => useSlab(7, 40))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    syncSlabMock.mockResolvedValue({ problems: [], synced: false, superseded: true })
+    resyncSlabMock.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      const refreshed = result.current.refresh()
+      void result.current.resync()
+      expect(await refreshed).toBeNull()
+    })
+    expect(result.current.degraded).toBe(false)
+    expect(result.current.problems).toHaveLength(1)
+  })
+
+  it('stops loading when the full pull that overtook the first load cannot read the cache', async () => {
+    readSlabMock.mockResolvedValue([problem('a')])
+    let overtaken = (_: SyncResult) => {}
+    syncSlabMock.mockReturnValue(new Promise((r) => (overtaken = r)))
+    resyncSlabMock.mockRejectedValue(new Error('connection lost'))
+    const { result } = renderHook(() => useSlab(7, 40))
+    await waitFor(() => expect(result.current.problems).toHaveLength(1))
+    await act(async () => {
+      const pulled = result.current.resync().catch(() => 'threw')
+      overtaken({ problems: [], synced: false, superseded: true })
+      expect(await pulled).toBe(false)
+    })
+    expect(result.current).toMatchObject({ loading: false, degraded: true })
+    expect(result.current.problems).toHaveLength(1)
+  })
+
+  it('goes on by itself when a full pull from elsewhere overtakes the first load', async () => {
+    readSlabMock.mockResolvedValue([])
+    syncSlabMock
+      .mockResolvedValueOnce({ problems: [], synced: false, superseded: true })
+      .mockResolvedValueOnce({ problems: [problem('a')], synced: true })
+    const { result } = renderHook(() => useSlab(7, 40))
+    await waitFor(() => expect(result.current).toMatchObject({ loading: false, degraded: false }))
+    expect(result.current.problems).toHaveLength(1)
+  })
 })

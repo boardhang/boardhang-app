@@ -5,6 +5,9 @@
 // tile mark. Everything but the fetch is synchronous, cache-backed, and useSyncExternalStore-driven —
 // mirrors recentsStore.ts.
 //
+// Home's section follows its own rule, kept at the end of this file: each benchmark for 30
+// days from the first time Home could show it, whatever the watermark says.
+//
 // Design points from the plan:
 //   • Watermark defaults to now-on-first-touch so a fresh device / first-ever slab sync doesn't
 //     present pre-existing benchmarks as new (R4).
@@ -262,26 +265,35 @@ export async function fetchEventIdsSince(
   angle: number,
   since: string,
 ): Promise<NewSinceFetch> {
-  if (!supabase) return { ids: [], error: true }
+  const events = await fetchEventsSince(layoutId, angle, since)
+  return events ? { ids: events.map((e) => e.sourceCatalogId), error: false } : { ids: [], error: true }
+}
+
+/** The slab's undiscarded events after `since`, newest first, or null when the server could
+ *  not be reached or refused. */
+async function fetchEventsSince(layoutId: number, angle: number, since: string): Promise<BenchmarkEvent[] | null> {
+  if (!supabase) return null
   try {
     const { data, error } = await supabase
       .from('benchmark_events')
-      .select('source_catalog_id')
+      .select('source_catalog_id, created_at')
       .eq('layout_id', layoutId)
       .eq('angle', angle)
       .is('discarded_at', null)
       .gt('created_at', since)
       .order('created_at', { ascending: false })
       .limit(500)
-    if (error) return { ids: [], error: true }
-    const ids: string[] = []
+    if (error) return null
+    const events: BenchmarkEvent[] = []
     for (const row of data ?? []) {
-      const rec = row as { source_catalog_id?: unknown }
-      if (typeof rec.source_catalog_id === 'string') ids.push(rec.source_catalog_id)
+      const rec = row as { source_catalog_id?: unknown; created_at?: unknown }
+      if (typeof rec.source_catalog_id === 'string' && typeof rec.created_at === 'string') {
+        events.push({ sourceCatalogId: rec.source_catalog_id, createdAt: rec.created_at })
+      }
     }
-    return { ids, error: false }
+    return events
   } catch {
-    return { ids: [], error: true }
+    return null
   }
 }
 
@@ -351,11 +363,15 @@ export function syncBenchmarkNewsIdentity(userId: string | null): void {
   } catch {
     /* ignore */
   }
+  // Again, now that the new identity is on record: Home's section reads its visits by it.
+  emit()
 }
 
 // Test hook: reset all in-memory state so unit tests can start clean. Not exported from index.
 export function __resetBenchmarkNewsForTests(): void {
   cache.clear()
+  recent.clear()
+  recentRequests.clear()
   listeners.clear()
   slabGeneration.clear()
   identityGeneration = 0
@@ -363,4 +379,183 @@ export function __resetBenchmarkNewsForTests(): void {
   // starts from zero — otherwise it accumulates across tests via the module singleton and a
   // future test subscribing on `useBenchmarkNewsVersion` sees non-zero initial state.
   version = 0
+}
+
+// ─── Home's section: 30 days from the first time a benchmark shows ────────────
+//
+// A benchmark stays in Home's section for 30 days from the first visit to Home that could
+// show it. Open the app often and that is 30 days from the day it was added. Come back
+// after two months and everything added since the last visit is there, for 30 days from
+// the return. A device new to the slab starts with the last 30 days.
+//
+// The device keeps the last visit to Home of each day, per slab and account. A benchmark is
+// first shown on the first visit after it was added, so the ones still inside their 30 days
+// are those added after the newest visit that is itself 30 days old: one date answers for
+// all of them.
+
+/** Days a benchmark stays in Home's "New benchmarks" section. */
+export const NEW_BENCHMARK_DAYS = 30
+
+/** The UTC midnight `NEW_BENCHMARK_DAYS` before today. A whole day, so what the section
+ *  lists holds still through a day. */
+export function newBenchmarksCutoff(now: Date = new Date()): string {
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - NEW_BENCHMARK_DAYS),
+  ).toISOString()
+}
+
+/** What the device keeps for Home's section on one slab. */
+interface HomeVisits {
+  /** The last visit of each day, oldest first; none older than the one the section
+   *  counts from. A device new to the slab gets one more in front, 30 days before its
+   *  first visit. */
+  visits: string[]
+  /** The server's date of the newest benchmark listed when the climber cleared the
+   *  section, or null. */
+  clearedAt: string | null
+}
+
+// Kept per account and outside the watermarks' `benchmarkSeen_` prefix. Another account
+// starts as a new device, but an account's own visits and clear outlive a sign-out, and a
+// launch that reads as signed out (offline with an expired session), which wipes the
+// watermarks.
+const homeVisitor = () => readLS(LAST_USER_KEY) || 'anon'
+const homeVisitsKey = (layoutId: number, angle: number) => `benchmarkHome_${homeVisitor()}_${layoutId}_${angle}`
+
+/** Whose visits Home's section counts: the account, or 'anon'. Reactive, because two of them
+ *  can have the same `newBenchmarksSince` and still each need their own visit on record. */
+export function useHomeVisitor(): string {
+  return useSyncExternalStore((cb) => {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  }, homeVisitor)
+}
+
+function readHomeVisits(layoutId: number, angle: number): HomeVisits {
+  try {
+    const parsed = JSON.parse(readLS(homeVisitsKey(layoutId, angle)) ?? 'null') as Partial<HomeVisits> | null
+    const visits = Array.isArray(parsed?.visits)
+      ? parsed.visits.filter((v) => typeof v === 'string' && !Number.isNaN(Date.parse(v))).sort()
+      : []
+    const clearedAt =
+      typeof parsed?.clearedAt === 'string' && !Number.isNaN(Date.parse(parsed.clearedAt)) ? parsed.clearedAt : null
+    return { visits, clearedAt }
+  } catch {
+    return { visits: [], clearedAt: null }
+  }
+}
+
+/** The newest visit that is 30 days old, or null on a device new to the slab. */
+function countedFrom(visits: string[], cutoff: string): string | null {
+  return visits.findLast((v) => v <= cutoff) ?? null
+}
+
+/** Note that Home showed the slab's section now. A later visit the same day takes the
+ *  earlier one's place: a benchmark added between the two has been shown. */
+export function recordNewBenchmarksVisit(layoutId: number, angle: number, now: Date = new Date()): void {
+  const { visits, clearedAt } = readHomeVisits(layoutId, angle)
+  const cutoff = newBenchmarksCutoff(now)
+  const at = now.toISOString()
+  const today = at.slice(0, 10)
+  const earlier = visits.filter((v) => v.slice(0, 10) !== today)
+  const next = visits.length === 0 ? [cutoff, at] : [...earlier, at].sort()
+  // Visits older than the one the section counts from no longer decide anything.
+  const from = countedFrom(next, cutoff)
+  const kept = from ? next.filter((v) => v >= from) : next
+  writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits: kept, clearedAt } satisfies HomeVisits))
+  emit()
+}
+
+/** Home's section lists the slab's benchmarks added after this. */
+export function newBenchmarksSince(layoutId: number, angle: number, now: Date = new Date()): string {
+  const { visits, clearedAt } = readHomeVisits(layoutId, angle)
+  const cutoff = newBenchmarksCutoff(now)
+  const from = countedFrom(visits, cutoff) ?? cutoff
+  // Compared as dates; returned as written, so a clear keeps the server's microseconds.
+  return clearedAt !== null && Date.parse(clearedAt) >= Date.parse(from) ? clearedAt : from
+}
+
+/** Reactive `newBenchmarksSince`. */
+export function useNewBenchmarksSince(layoutId: number, angle: number): string {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => newBenchmarksSince(layoutId, angle),
+  )
+}
+
+const NO_EVENTS: BenchmarkEvent[] = []
+/** What Home's section last fetched for each slab, newest first. Public data, so an account
+ *  change leaves it alone; it outlives Home so coming back draws the section at once. */
+const recent = new Map<string, BenchmarkEvent[]>()
+
+/** The date each of those lists was fetched from. */
+const fetchedSince = new WeakMap<BenchmarkEvent[], string>()
+
+/** Whether a list reaches back to `since`. One fetched for another account may not: it stays
+ *  up until this account's own has answered, and lacks what was added before it starts. */
+export function reachesBackTo(events: BenchmarkEvent[], since: string): boolean {
+  const from = fetchedSince.get(events)
+  return from !== undefined && Date.parse(from) <= Date.parse(since)
+}
+
+/** Per slab, how many `refreshRecentBenchmarks` were sent, and the number of the newest one
+ *  whose answer was kept. */
+const recentRequests = new Map<string, { sent: number; answered: number }>()
+
+/** Fetch the slab's benchmarks that Home's section lists. Resolves to the new list, or to null
+ *  when there is none: offline or on an error the list fetched before stands. Unlike the
+ *  unseen events above, the watermark plays no part. */
+export async function refreshRecentBenchmarks(
+  layoutId: number,
+  angle: number,
+  now: Date = new Date(),
+): Promise<BenchmarkEvent[] | null> {
+  const slab = slabKey(layoutId, angle)
+  const requests = recentRequests.get(slab) ?? { sent: 0, answered: 0 }
+  recentRequests.set(slab, requests)
+  const request = ++requests.sent
+  const visitor = homeVisitor()
+  const since = newBenchmarksSince(layoutId, angle, now)
+  const events = await fetchEventsSince(layoutId, angle, since)
+  // Dropped: an answer older than the one kept, or one asked for another account, whose list
+  // may start from a later date. A later request that failed overtakes nothing.
+  if (!events || request < requests.answered || homeVisitor() !== visitor) return null
+  requests.answered = request
+  const list = events.length === 0 ? NO_EVENTS : events
+  if (events.length > 0) fetchedSince.set(events, since)
+  recent.set(slab, list)
+  emit()
+  return list
+}
+
+/** Non-reactive read of what `refreshRecentBenchmarks` last fetched; the same array between
+ *  fetches. It can hold a benchmark from before `newBenchmarksSince`, fetched on an earlier
+ *  day: the reader leaves those out. */
+export function recentBenchmarks(layoutId: number, angle: number): BenchmarkEvent[] {
+  return recent.get(slabKey(layoutId, angle)) ?? NO_EVENTS
+}
+
+/** Reactive `recentBenchmarks`. */
+export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkEvent[] {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => recentBenchmarks(layoutId, angle),
+  )
+}
+
+/** The climber cleared Home's section. `through` is the server's date of the newest benchmark
+ *  it listed: that one and everything before it are left out from now on, and only a later
+ *  one brings the section back. Clears the catalog banner and the drawer's mark for the slab
+ *  as well. */
+export function clearNewBenchmarks(layoutId: number, angle: number, through: string): void {
+  const { visits } = readHomeVisits(layoutId, angle)
+  writeLS(homeVisitsKey(layoutId, angle), JSON.stringify({ visits, clearedAt: through } satisfies HomeVisits))
+  markSeen(layoutId, angle)
+  emit()
 }
