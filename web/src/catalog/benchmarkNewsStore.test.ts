@@ -534,6 +534,15 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
       expect(filterNewsIds(3, 40, () => true)).toEqual(['new', 'older'])
     })
 
+    it('counts one that only Home fetched while the list was cleared among the unseen events', async () => {
+      const undo = await clearAll()
+      const added = { source_catalog_id: 'added', created_at: '2026-12-22T09:00:00.000Z' }
+      h.responses['3_40'] = { data: [added], error: null }
+      await refreshRecentBenchmarks(3, 40, now)
+      undo()
+      expect(filterNewsIds(3, 40, () => true)).toEqual(['added', 'new', 'older'])
+    })
+
     it('keeps a visit recorded in the meantime', async () => {
       const undo = await clearAll()
       recordNewBenchmarksVisit(3, 40, now)

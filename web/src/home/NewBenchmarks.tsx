@@ -55,6 +55,9 @@ import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 /** Problems shown before the link to the rest. */
 const NEW_BENCHMARK_ROWS = 3
 
+/** The last "marked as seen" message of each slab. */
+const seenMessages = new Map<string, string | number>()
+
 /** How long the message with Undo stays up. */
 const UNDO_MS = 5_000
 
@@ -112,10 +115,15 @@ export function NewBenchmarks({
 
   const markAsSeen = (through: string) => {
     const undo = clearNewBenchmarks(board.layoutId, angle, through)
-    toast.success(`${count} ${count === 1 ? 'benchmark' : 'benchmarks'} marked as seen`, {
+    // Only the last clear can be undone, so an earlier message still up would offer nothing.
+    const slab = `${board.layoutId}_${angle}`
+    const earlier = seenMessages.get(slab)
+    if (earlier !== undefined) toast.dismiss(earlier)
+    const message = toast.success(`${count} ${count === 1 ? 'benchmark' : 'benchmarks'} marked as seen`, {
       duration: UNDO_MS,
       action: { label: 'Undo', onClick: undo },
     })
+    seenMessages.set(slab, message)
   }
 
   const row = (p: CatalogProblem) => (

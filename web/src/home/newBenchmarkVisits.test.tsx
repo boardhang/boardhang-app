@@ -281,6 +281,29 @@ describe('Undo without a connection, on a board whose catalog was never download
   })
 })
 
+describe('marking as seen twice', () => {
+  it('takes away the first message, whose Undo no longer does anything', async () => {
+    let sent = 0
+    const message = vi.spyOn(toast, 'success').mockImplementation(() => ++sent)
+    const dismiss = vi.spyOn(toast, 'dismiss')
+    h.answer = events('t1')
+    cache('t1')
+    cache('t2')
+    render(<BenchmarksSection board={board} />)
+    const first = await screen.findByRole('button', { name: 'Mark as seen' })
+    h.answer = added('t2', new Date().toISOString())
+    act(() => first.click())
+    await screen.findByText('t2')
+    dismiss.mockClear()
+    const second = await screen.findByRole('button', { name: 'Mark as seen' })
+    act(() => second.click())
+    expect(message).toHaveBeenCalledTimes(2)
+    expect(dismiss.mock.calls).toEqual([[1]])
+    message.mockRestore()
+    dismiss.mockRestore()
+  })
+})
+
 describe('the section with a logbook that failed to load', () => {
   it('stays while the logbook is loaded again', async () => {
     h.auth = 'signedInWithProfile'
