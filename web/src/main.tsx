@@ -11,9 +11,13 @@ import './shell/themeStore'
 import { AuthProvider } from './auth/AuthProvider'
 import { router } from './router'
 import { initAnalytics } from './analytics'
+import { initAppUpdate } from './shell/appUpdate'
 
 // Before the first render, so the subscription is in place for the initial load.
 initAnalytics(router)
+
+// The dev server has no service worker.
+if (import.meta.env.PROD) void initAppUpdate()
 
 // AuthProvider sits ABOVE the router: it does async session work (Supabase
 // detectSessionInUrl on the OAuth return) that the router's guards may read.

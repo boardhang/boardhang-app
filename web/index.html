@@ -11,7 +11,9 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- No apple-mobile-web-app-status-bar-style: "black-translucent" draws the page under
+         the status bar, where iOS 26+ blurs it. iOS keeps the value from when the app was
+         added, so older installs still do that (see .app-header in App.css). -->
     <meta name="apple-mobile-web-app-title" content="Boardhang" />
     <title>Boardhang</title>
     <meta
@@ -50,6 +52,33 @@
           if (meta) meta.setAttribute('content', dark ? '#111111' : '#ffffff')
         } catch (e) {
           /* localStorage/matchMedia can throw in restricted embedders; default light. */
+        }
+      })()
+    </script>
+    <!-- A refresh switches to a downloaded version that is waiting, then reloads into it.
+         Here and not in the bundle, so it also works when the release people are on crashes
+         while loading. After 5 seconds it gives up, because a late reload would drop the
+         board's Bluetooth connection; src/shell/appUpdate.ts then shows the banner. Keep the
+         time in sync with SWITCH_TIMEOUT_MS there. -->
+    <script id="switch-on-refresh">
+      ;(function () {
+        try {
+          var entry = performance.getEntriesByType('navigation')[0]
+          if (!entry || entry.type !== 'reload' || !('serviceWorker' in navigator)) return
+          var start = Date.now()
+          navigator.serviceWorker
+            .getRegistration()
+            .then(function (registration) {
+              var worker = registration && registration.active && registration.waiting
+              if (!worker) return
+              worker.addEventListener('statechange', function () {
+                if (worker.state === 'activated' && Date.now() - start < 5000) location.reload()
+              })
+              worker.postMessage({ type: 'SKIP_WAITING' })
+            })
+            .catch(function () {})
+        } catch (e) {
+          /* The app still runs, on the version it has. */
         }
       })()
     </script>

@@ -86,8 +86,8 @@ needs a secure context — desktop Chrome/Edge, Android Chrome, or iPhone via Bl
   [web/CLAUDE.md](web/CLAUDE.md); don't rename that slug or deploys break.) **Dev**
   (`okrkgbzmdrmsfgctsari`, the "boardhang-dev" project, eu-west-1) is what local `web/.env`
   points at, so `npm run dev` never touches live data. Vercel injects its own
-  env at build time and ignores `web/.env`, so deploys always hit prod regardless of the local
-  file. To recreate/reseed a dev project: apply every `supabase/migrations/*.sql` in order, then
+  env at build time and ignores `web/.env`: the live app uses prod, and
+  the test build of `main` and pull request previews use dev ([docs/releases.md](docs/releases.md)). To recreate/reseed a dev project: apply every `supabase/migrations/*.sql` in order, then
   deploy the committed snapshots with `scripts/import_catalog.py --all --apply` (every row is an
   insert on an empty table; see [docs/catalog-data-pipeline.md](docs/catalog-data-pipeline.md)).
   The **service_role** key it needs is a full-access secret — pass it inline, never commit it,
@@ -106,6 +106,7 @@ needs a secure context — desktop Chrome/Edge, Android Chrome, or iPhone via Bl
 | SwiftData models, logging ascents, logbook & pyramid | [docs/data-model-and-logging.md](docs/data-model-and-logging.md) |
 | Tabs, navigation, Home board management, Settings | [docs/navigation-and-ui-flows.md](docs/navigation-and-ui-flows.md) |
 | Accounts, Supabase setup, Google/email auth, profiles | [docs/social-accounts-login-SETUP.md](docs/social-accounts-login-SETUP.md) |
+| Releasing the web app, versions, rollback | [docs/releases.md](docs/releases.md) |
 | The web PWA + monorepo plan | [docs/pwa-monorepo-plan.md](docs/pwa-monorepo-plan.md) |
 | The content site, SEO/noindex posture, apex→www redirects | [docs/content-site.md](docs/content-site.md) |
 | The gym directory (the `gyms` tables, the report and flag functions, the `/gyms` pages, the owner's scripts and runbook, the nightly backup) | [docs/gym-directory.md](docs/gym-directory.md) |

@@ -5,11 +5,12 @@ import { LogbookScreen } from './LogbookScreen'
 import type { CatalogProblem } from '../catalog/catalogSync'
 import { setShowPreviews } from '../catalog/previewsStore'
 import { boardByLayoutId } from '../board/boards'
+import { setAngle } from '../board/boardStore'
 
 // LogbookScreen leans on several stores/hooks. We mock them so each test can pin a
 // precise state (signed in?, boards added?, ascents present?) and assert what renders.
 const authState = { status: 'signedIn' as string, isRestoring: false }
-const boardState = { addedBoards: [] as unknown[], activeBoard: { layoutId: 7, name: 'Mini MoonBoard 2025' } }
+const boardState = { addedBoards: [] as unknown[], activeBoard: { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] } }
 const ascentsState = { status: 'loaded' as string, ascents: [] as unknown[], error: null as string | null }
 const back = vi.fn()
 const search = { problem: '' as string }
@@ -32,7 +33,8 @@ let catalogMap = new Map<string, CatalogProblem>()
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => authState,
 }))
-vi.mock('../board/boardStore', () => ({
+vi.mock('../board/boardStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../board/boardStore')>()),
   useBoardStore: () => boardState,
 }))
 vi.mock('./ascents', () => ({
@@ -90,12 +92,12 @@ vi.mock('@/components/ui/drawer', () => ({
 }))
 vi.mock('../catalog/catalogSync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../catalog/catalogSync')>()
-  return { ...actual, getCatalogProblemsByIds: vi.fn(async () => catalogMap) }
+  return { ...actual, getCatalogProblemsByIds: vi.fn(async (ids: string[]) => new Map([...catalogMap].filter(([id]) => ids.includes(id)))), }
 })
 // The benchmark progress card reads the board store and the catalog cache on its own; it has
 // its own tests, so stub it out here.
 vi.mock('./BenchmarkProgressCard', () => ({
-  BenchmarkProgressCard: () => null,
+  BenchmarkProgressCard: () => <div data-testid="benchmarks" />,
 }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
@@ -116,7 +118,7 @@ afterEach(() => {
   authState.status = 'signedIn'
   authState.isRestoring = false
   boardState.addedBoards = []
-  boardState.activeBoard = { layoutId: 7, name: 'Mini MoonBoard 2025' }
+  boardState.activeBoard = { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }
   ascentsState.status = 'loaded'
   ascentsState.ascents = []
   ascentsState.error = null
@@ -160,7 +162,7 @@ describe('LogbookScreen — no board added', () => {
   })
 
   it('shows the board name once the active board is added', () => {
-    boardState.addedBoards = [{ layoutId: 7, name: 'Mini MoonBoard 2025' }]
+    boardState.addedBoards = [{ layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }]
     render(<LogbookScreen />)
 
     expect(screen.queryByText('Add a board to start your logbook')).toBeNull()
@@ -172,7 +174,7 @@ describe('LogbookScreen — no board added', () => {
     // default (Mini 2025) while the added board is something else. The logbook must
     // gate on membership, not count — otherwise the default board leaks right back in.
     boardState.addedBoards = [{ layoutId: 1, name: 'MoonBoard Masters 2019' }]
-    boardState.activeBoard = { layoutId: 7, name: 'Mini MoonBoard 2025' }
+    boardState.activeBoard = { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }
     render(<LogbookScreen />)
 
     expect(screen.getByText('Add a board to start your logbook')).toBeInTheDocument()
@@ -191,7 +193,7 @@ describe('LogbookScreen — no board added', () => {
 })
 
 describe('LogbookScreen — import-from-MoonBoard affordance', () => {
-  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025' }
+  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }
 
   it('offers Import from MoonBoard in the empty logbook and routes to /logbook/import', () => {
     boardState.addedBoards = [addedBoard]
@@ -258,7 +260,7 @@ describe('LogbookScreen — import-from-MoonBoard affordance', () => {
 })
 
 describe('LogbookScreen — row tap-through to problem detail', () => {
-  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025' }
+  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }
   const baseAscent = {
     id: 'a1',
     date: '2026-07-01',
@@ -414,7 +416,7 @@ describe('LogbookScreen — row tap-through to problem detail', () => {
 })
 
 describe('LogbookScreen — Session flash badge wiring', () => {
-  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025' }
+  const addedBoard = { layoutId: 7, name: 'Mini MoonBoard 2025', angles: [40] }
   const baseAscent = {
     id: 'a1',
     date: '2026-07-01T10:00:00',
@@ -441,5 +443,109 @@ describe('LogbookScreen — Session flash badge wiring', () => {
     // The pyramid legend also renders a bare "Flash" label, so assert the row badge
     // by its exact Session-flash text rather than the absence of "Flash" globally.
     expect(screen.getByText('Session flash')).toBeInTheDocument()
+  })
+})
+
+describe('LogbookScreen — the board’s angle', () => {
+  const board = boardByLayoutId(5)! // Masters 2019: 40° and 25°
+  const climb = (id: string, name: string) => ({
+    id,
+    date: '2026-07-01T18:00:00.000Z',
+    boardLayoutId: board.layoutId,
+    problemName: name,
+    problemGrade: '6A',
+    votedGrade: '6A',
+    tries: 2,
+    stars: 0,
+    comment: '',
+    sent: false,
+    sourceCatalogId: `angle-${id}`,
+    userProblemId: null,
+  })
+  const entry = (id: string, angle: number) =>
+    [`angle-${id}`, { source_catalog_id: `angle-${id}`, layout_id: board.layoutId, angle, holds: [] } as unknown as CatalogProblem] as const
+
+  it('shows only the climbs at the angle the board is set to, and names it', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep', 'STEEP ONE'), climb('slab', 'SLAB ONE')]
+    catalogMap = new Map([entry('steep', 40), entry('slab', 25)])
+    setAngle(board.layoutId, 25)
+    render(<LogbookScreen />)
+    await screen.findByRole('button', { name: 'Open SLAB ONE' })
+    expect(screen.queryByText('STEEP ONE')).toBeNull()
+    expect(screen.getByText(`${board.name} · 25°`)).toBeInTheDocument()
+  })
+
+  it('says where the climbs are when there are none at this angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep2', 'STEEP TWO')]
+    catalogMap = new Map([entry('steep2', 40)])
+    setAngle(board.layoutId, 25)
+    render(<LogbookScreen />)
+    expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
+    expect(screen.getByText('You have 1 logged at 40°. Change the board’s angle to see it.')).toBeInTheDocument()
+  })
+
+  it('says when more climbs are logged at the other angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep3', 'STEEP THREE'), climb('slab3', 'SLAB THREE')]
+    catalogMap = new Map([entry('steep3', 40), entry('slab3', 25)])
+    setAngle(board.layoutId, 40)
+    render(<LogbookScreen />)
+    expect(await screen.findByRole('button', { name: 'Open STEEP THREE' })).toBeInTheDocument()
+    expect(screen.getByText('1 more logged at 25°. Change the board’s angle to see it.')).toBeInTheDocument()
+  })
+
+  it('shows no partial logbook while angles are looked up', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [{ ...climb('own', 'MY OWN'), sourceCatalogId: null }, climb('steep4', 'STEEP FOUR')]
+    catalogMap = new Map([entry('steep4', 40)])
+    setAngle(board.layoutId, 40)
+    render(<LogbookScreen />)
+    expect(screen.queryByText('MY OWN')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Open STEEP FOUR' })).toBeInTheDocument()
+    expect(screen.getByText('MY OWN')).toBeInTheDocument()
+  })
+
+  it('keeps the benchmark card when the climbs are all at the other angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep5', 'STEEP FIVE')]
+    catalogMap = new Map([entry('steep5', 40)])
+    setAngle(board.layoutId, 25)
+    render(<LogbookScreen />)
+    expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
+    expect(screen.getByTestId('benchmarks')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['nothing is logged at this angle', []],
+    ['this angle has climbs too', [climb('slab6', 'SLAB SIX')]],
+  ])('opens a ?problem address at the other angle when %s', async (_name, here) => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep6', 'STEEP SIX'), ...here]
+    catalogMap = new Map([entry('steep6', 40), entry('slab6', 25)])
+    setAngle(board.layoutId, 25)
+    search.problem = 'angle-steep6'
+    render(<LogbookScreen />)
+    expect(await screen.findByTestId('detail')).toHaveAttribute('data-ids', 'angle-steep6')
+  })
+
+  it('shows a failed reload when the climbs are all at the other angle', async () => {
+    boardState.addedBoards = [board]
+    boardState.activeBoard = board
+    ascentsState.ascents = [climb('steep7', 'STEEP SEVEN')]
+    ascentsState.status = 'error'
+    ascentsState.error = 'reload failed'
+    catalogMap = new Map([entry('steep7', 40)])
+    setAngle(board.layoutId, 25)
+    render(<LogbookScreen />)
+    expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
+    expect(screen.getByText(/reload failed/)).toBeInTheDocument()
   })
 })

@@ -5,8 +5,8 @@ name: Gym data backup
 # every change to a gym. The table is the record; the branch is never edited by hand
 # (docs/gym-directory.md).
 #
-# The branch is not `main` because Vercel builds `main` into production: a nightly commit there
-# would redeploy the app. It carries web/vercel.json, which switches Vercel deployments off for
+# The branch is not `main` because Vercel builds `main` into the test build: a nightly commit
+# there would redeploy it, and go out with every release. It carries web/vercel.json, which switches Vercel deployments off for
 # it (the app's Vercel project builds every pushed branch from web/). That file and the
 # branch's README are copied from .github/gym-backup/ on every run. The first run creates the
 # branch.

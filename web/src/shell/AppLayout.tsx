@@ -29,6 +29,7 @@ import { Navigation, type HomeTab, type NavTarget, type NavView } from './Naviga
 import { Toaster } from '@/components/ui/sonner'
 import { BleBrowserBanner } from './BleBrowserBanner'
 import { InstallBanner } from './InstallBanner'
+import { UpdateBanner } from './UpdateBanner'
 import { FullscreenTipBanner } from './FullscreenTipBanner'
 import { SessionPill } from './SessionPill'
 import { initSessions, useSessions } from '../sessions/sessionsStore'
@@ -214,10 +215,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
               scrolled && 'shadow-sm',
             )}
           >
-            {/* Top slot — the environment banners. They self-gate; when all null the
-                slot collapses (`.app-header-slot:empty`), and multiple stack with a
-                gap. Today's env banners are mutually exclusive in real environments,
-                so normally one shows. */}
+            {/* Edge to edge at the very top, so it sits outside the padded slots. */}
+            <UpdateBanner />
+            {/* Top slot — the environment banners. They self-gate; when all null the slot
+                collapses (`.app-header-slot:empty`), and multiple stack with a gap. They are
+                mutually exclusive in real environments, so normally at most one shows. */}
             <div className="app-header-slot">
               <BleBrowserBanner />
               <InstallBanner />

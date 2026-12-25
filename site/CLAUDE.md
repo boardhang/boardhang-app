@@ -22,14 +22,14 @@ Root Directory setting **unset** and is linked/deployed with `--cwd site`, which
 writes the link to `site/.vercel` (gitignored).
 
 Deploys are **manual via the Vercel CLI** — no git-integration auto-deploy, so merging
-to `main` does not ship. A change to a gym in the `gyms` table needs no deploy: the gym
+to `main` or `production` does not ship. A change to a gym in the `gyms` table needs no deploy: the gym
 pages pick it up at their daily refresh. A code change in `site/` still needs the deploy
-below. Ops steps run **post-merge from latest `main`** at the repo root, with a clean
-working tree:
+below. Deploy **from latest `production`**, as part of a release
+([`../docs/releases.md`](../docs/releases.md)), at the repo root with a clean working tree:
 
 ```bash
 git fetch origin && git status --porcelain   # working tree should be empty
-git checkout main && git pull                 # deploy latest main
+git checkout production && git pull           # deploy latest production
 ```
 
 Then, from the repo root:
@@ -39,7 +39,7 @@ Then, from the repo root:
 npx vercel login                                        # you run this — interactive
 npx vercel link --cwd site --project boardhang-site     # writes site/.vercel (gitignored)
 
-# Deploy latest main to production:
+# Deploy it:
 npx vercel deploy --cwd site --prod --yes
 ```
 
