@@ -44,6 +44,7 @@ vi.mock('../sessions/sessionsStore', () => ({
 vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems: [] }) }))
 const cachedProblems = (ids: string[]) => new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)]))
 vi.mock('../catalog/catalogSync', () => ({
+  readSlabBenchmarks: async () => [],
   getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
   pullCatalogProblems: async (ids: string[]) => {
     const answer = await h.pullProblems()
@@ -54,7 +55,7 @@ vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: {
 
 import { __resetBenchmarkNewsForTests, syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
 import { createAscent, resetAscents } from '../logbook/ascents'
-import { NewBenchmarks } from './NewBenchmarks'
+import { BenchmarksSection } from './BenchmarksSection'
 
 const board = boardByLayoutId(3)!
 const visits = () => localStorage.getItem('benchmarkHome_anon_3_40')
@@ -98,21 +99,21 @@ describe('visits to Home', () => {
   it('count once the listed benchmarks are in the catalog cache', async () => {
     h.answer = events('v1')
     cache('v1')
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await screen.findByText('v1')
     await waitFor(() => expect(visits()).not.toBeNull())
   })
 
   it('count when there is nothing to list', async () => {
     h.answer = events()
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(visits()).not.toBeNull())
   })
 
   it('do not count while a benchmark could not be fetched, and do once it has been', async () => {
     h.answer = events('v2')
     h.pullProblems.mockResolvedValueOnce(false)
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
     await settle()
     expect(visits()).toBeNull()
@@ -129,7 +130,7 @@ describe('visits to Home', () => {
     h.answer = events('v3')
     let arrive = () => {}
     h.pullProblems.mockImplementation(() => new Promise((r) => (arrive = () => r(true))))
-    const { unmount } = render(<NewBenchmarks board={board} />)
+    const { unmount } = render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
     unmount()
     cache('v3')
@@ -141,7 +142,7 @@ describe('visits to Home', () => {
   it('do not count in a hidden tab whose connection returns, so nothing added there runs out unseen', async () => {
     vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
     h.answer = events()
-    const { unmount } = render(<NewBenchmarks board={board} />)
+    const { unmount } = render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(visits()).not.toBeNull())
     cache('v4')
     h.answer = added('v4', '2026-12-31T12:00:00+00:00')
@@ -152,7 +153,7 @@ describe('visits to Home', () => {
     unmount()
     visibility('visible')
     vi.setSystemTime(new Date('2027-02-05T10:00:00Z'))
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     expect(await screen.findByText('v4')).toBeInTheDocument()
   })
 
@@ -160,7 +161,7 @@ describe('visits to Home', () => {
     h.auth = 'signedInWithProfile'
     h.answer = events('v5')
     cache('v5')
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(h.logbook).toHaveLength(1))
     await settle()
     expect(screen.queryByText('v5')).toBeNull()
@@ -173,13 +174,13 @@ describe('visits to Home', () => {
   it('do not count when the server cannot be reached, though the list fetched before shows', async () => {
     h.answer = events('v6')
     cache('v6')
-    const first = render(<NewBenchmarks board={board} />)
+    const first = render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(visits()).not.toBeNull())
     first.unmount()
     const before = visits()
     h.answer = { data: null, error: { message: 'offline' } }
     vi.setSystemTime(Date.now() + 5 * 86_400_000)
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await screen.findByText('v6')
     await settle()
     expect(visits()).toBe(before)
@@ -198,7 +199,7 @@ describe('a cache that was not brought up to date', () => {
     h.pullProblems.mockResolvedValueOnce(
       new Map([['w1', row('w1', '2026-02-01', true)], ['w3', row('w3', '2026-02-01', true)]]),
     )
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await screen.findByText('w1')
     await waitFor(() => expect(screen.queryByText('w2')).toBeNull())
     // Then the catalog synced and found that w3 has lost its status; Home's own check fails.
@@ -220,7 +221,7 @@ describe('the clear button after signing in', () => {
     // This account was last here 60 days ago, so its list starts then; signed out it is 30 days.
     const last = new Date(Date.now() - 60 * 86_400_000).toISOString()
     localStorage.setItem('benchmarkHome_u_3_40', JSON.stringify({ visits: [last], clearedAt: null }))
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await screen.findByRole('button', { name: 'Clear new benchmarks' })
     h.answer = { data: null, error: { message: 'offline' } }
     act(() => syncBenchmarkNewsIdentity('u'))
@@ -238,7 +239,7 @@ describe('the section with a logbook that failed to load', () => {
     h.auth = 'signedInWithProfile'
     h.answer = events('v7')
     cache('v7')
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     const failure = { data: null, count: null, error: { message: 'offline' } }
     await answerLogbook(failure)
     expect(await screen.findByText('v7')).toBeInTheDocument()
@@ -255,7 +256,7 @@ describe('a climb logged while the logbook first loads', () => {
     h.auth = 'signedInWithProfile'
     h.answer = events('v8')
     cache('v8')
-    render(<NewBenchmarks board={board} />)
+    render(<BenchmarksSection board={board} />)
     await waitFor(() => expect(h.logbook).toHaveLength(1))
     await act(async () => {
       void createAscent({

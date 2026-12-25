@@ -1,11 +1,12 @@
-// Home's "New benchmarks" section: the active board's new benchmarks at its angle, in the
-// catalog's own rows. It lists the ones climbable on the hold sets on the wall that the
-// climber has not sent, the ones around their top grade first.
+// The new benchmarks in Home's Benchmarks section (`BenchmarksSection`): the active board's
+// at its angle, in the catalog's own rows, under a "5 new" strip. It lists the ones
+// climbable on the hold sets on the wall that the climber has not sent, the ones around
+// their top grade first.
 //
 // A benchmark stays for 30 days from the first visit to Home that could show it, so someone
 // back after two months gets everything added while they were away (the store keeps the
 // visits and says where the list starts). It leaves earlier when the climber sends it, or
-// clears the section with the button beside the heading; opening one does not remove it.
+// clears the list with the button in the strip; opening one does not remove it.
 // A row opens its problem among those benchmarks. With more than three, "All N" opens them
 // all; that also clears the catalog banner, which would otherwise announce the same
 // benchmarks above them.
@@ -17,7 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { X } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import type { CatalogBoardDef } from '../board/boards'
@@ -30,7 +31,6 @@ import {
   recordNewBenchmarksVisit,
   refreshRecentBenchmarks,
   useHomeVisitor,
-  useNewBenchmarksSince,
   useRecentBenchmarks,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
@@ -42,12 +42,11 @@ import { useSessionQueue } from '../sessions/queueStore'
 import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
-import { sectionTitle } from './sectionTitle'
 
 /** Problems shown before the link to the rest. */
 const NEW_BENCHMARK_ROWS = 3
 
-interface Listed {
+export interface Listed {
   problems: CatalogProblem[]
   /** The date to clear the section through: the newest of `problems`. Null while the catalog
    *  still owes us one, or the list may lack older ones: a clear would take those too. */
@@ -57,16 +56,24 @@ interface Listed {
 }
 const WAITING: Listed = { problems: [], clearThrough: null, settled: false }
 
-export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
+/** The "5 new" strip and the first rows. Render only with something listed. */
+export function NewBenchmarks({
+  board,
+  since,
+  listed: { problems, clearThrough },
+}: {
+  board: CatalogBoardDef
+  /** Where the list starts, from `useNewBenchmarksSince`. */
+  since: string
+  /** From `useNewBenchmarks`. */
+  listed: Listed
+}) {
   const navigate = useNavigate()
   const angle = getAngle(board)
-  const since = useNewBenchmarksSince(board.layoutId, angle)
-  const { problems, clearThrough } = useNewBenchmarks(board, angle, since)
   // A swipe on a row queues it for the active session; the row's marker is what confirms it.
   const { activeSession } = useSessions()
   const { activeItems } = useSessionQueue(activeSession?.id ?? null)
   const queuedIds = useMemo(() => new Set(activeItems.map((i) => i.sourceCatalogId)), [activeItems])
-  if (problems.length === 0) return null
 
   const count = problems.length
   const openView = (problem: string) => {
@@ -81,11 +88,13 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
   }
 
   return (
-    <section aria-label="New benchmarks" className="space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className={sectionTitle}>New benchmarks</h2>
-        {/* The negative margins keep the heading's line as tall as the other sections'. */}
-        <div className="-my-2 -mr-2 flex items-center gap-1">
+    <section aria-label="New benchmarks">
+      <div className="flex min-h-10 items-center justify-between gap-3 border-b border-border bg-muted pr-1 pl-3">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold tabular-nums">
+          <Sparkles aria-hidden strokeWidth={2.5} className="size-3.5 text-benchmark" />
+          {count} new
+        </h3>
+        <div className="flex items-center gap-1">
           {count > NEW_BENCHMARK_ROWS && (
             <Button
               variant="link"
@@ -113,7 +122,7 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
           )}
         </div>
       </div>
-      <div className="overflow-hidden rounded-xl border *:last:border-b-0">
+      <div className="*:last:border-b-0">
         {problems.slice(0, NEW_BENCHMARK_ROWS).map((p) => (
           <CatalogRow
             key={p.source_catalog_id}
@@ -132,7 +141,7 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
 /** The slab's benchmarks added after `since` that are climbable on the wall's hold sets and
  *  not sent by the climber, in the section's order. Empty until the benchmarks, the catalog
  *  cache and, signed in, the logbook have all answered. */
-function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): Listed {
+export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): Listed {
   const { layoutId } = board
   const [visit, setVisit] = useState<Visit | null>(null)
   // Best-effort: offline, or with the fetch failing, the section shows what it last fetched.

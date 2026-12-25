@@ -94,11 +94,6 @@ vi.mock('../catalog/catalogSync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../catalog/catalogSync')>()
   return { ...actual, getCatalogProblemsByIds: vi.fn(async (ids: string[]) => new Map([...catalogMap].filter(([id]) => ids.includes(id)))), }
 })
-// The benchmark progress card reads the board store and the catalog cache on its own; it has
-// its own tests, so stub it out here.
-vi.mock('./BenchmarkProgressCard', () => ({
-  BenchmarkProgressCard: () => <div data-testid="benchmarks" />,
-}))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
   useRouter: () => ({ history: { back } }),
@@ -509,17 +504,6 @@ describe('LogbookScreen — the board’s angle', () => {
     expect(screen.queryByText('MY OWN')).toBeNull()
     expect(await screen.findByRole('button', { name: 'Open STEEP FOUR' })).toBeInTheDocument()
     expect(screen.getByText('MY OWN')).toBeInTheDocument()
-  })
-
-  it('keeps the benchmark card when the climbs are all at the other angle', async () => {
-    boardState.addedBoards = [board]
-    boardState.activeBoard = board
-    ascentsState.ascents = [climb('steep5', 'STEEP FIVE')]
-    catalogMap = new Map([entry('steep5', 40)])
-    setAngle(board.layoutId, 25)
-    render(<LogbookScreen />)
-    expect(await screen.findByText(`No ascents on ${board.name} at 25°`)).toBeInTheDocument()
-    expect(screen.getByTestId('benchmarks')).toBeInTheDocument()
   })
 
   it.each([

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boardByLayoutId } from '../board/boards'
 import { FONT_GRADES } from '../board/grades'
 import type { CatalogProblem } from '../catalog/catalogSync'
-import { BenchmarkProgressCard } from './BenchmarkProgressCard'
+import { BenchmarkProgress, useBenchmarkProgress } from './BenchmarkProgressRows'
 import { loadMode, loadRange, saveMode, saveRange } from './benchmarkProgress'
 
 const navigate = vi.fn()
@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('../catalog/catalogSync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../catalog/catalogSync')>()
-  return { ...actual, readSlab: vi.fn(async () => slab) }
+  return { ...actual, readSlabBenchmarks: vi.fn(async () => slab.filter((p) => p.is_benchmark)) }
 })
 // Every hold counts as installed, so the hold-set filter never hides a test problem.
 vi.mock('../board/holdSetMembership', async (importOriginal) => {
@@ -23,6 +23,12 @@ vi.mock('../board/holdSetMembership', async (importOriginal) => {
 })
 
 const board = boardByLayoutId(7)!
+
+/** The hook and the rows as Home puts them together. */
+function Progress({ sentIds }: { sentIds: Set<string> }) {
+  const rows = useBenchmarkProgress(board, sentIds)
+  return rows && rows.length > 0 ? <BenchmarkProgress board={board} rows={rows} /> : null
+}
 const ord = (grade: string) => FONT_GRADES.indexOf(grade)
 
 function problem(id: string, grade: string, isBenchmark = true): CatalogProblem {
@@ -60,7 +66,7 @@ const tapGrade = (name: string) => fireEvent.click(within(gradeButtons()!).getBy
 
 async function renderExpanded(sentIds: Set<string> = SENT) {
   slab = SLAB
-  render(<BenchmarkProgressCard board={board} sentIds={sentIds} />)
+  render(<Progress sentIds={sentIds} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Show grades' }))
 }
 
@@ -70,13 +76,14 @@ afterEach(() => {
   slab = []
 })
 
-describe('BenchmarkProgressCard', () => {
+describe('BenchmarkProgress', () => {
   it('counts the whole board and starts collapsed', async () => {
     slab = SLAB
-    render(<BenchmarkProgressCard board={board} sentIds={SENT} />)
+    render(<Progress sentIds={SENT} />)
 
     // Every benchmark counts, including 7B above the hardest send: 2 of 5.
     expect(await screen.findByText('2 of 5 sent')).toBeInTheDocument()
+    expect(screen.getByText(/^3 left/)).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '40% of benchmarks sent' })).toBeInTheDocument()
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
   })
@@ -142,13 +149,13 @@ describe('BenchmarkProgressCard', () => {
     saveMode('custom')
     saveRange(board.layoutId, [ord('7A'), ord('7B')])
     slab = SLAB
-    const first = render(<BenchmarkProgressCard board={board} sentIds={SENT} />)
+    const first = render(<Progress sentIds={SENT} />)
     // The custom range applies while the card is still collapsed.
     expect(await screen.findByText('1 of 2 sent · 7A to 7B')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show grades' }))
     first.unmount()
 
-    render(<BenchmarkProgressCard board={board} sentIds={SENT} />)
+    render(<Progress sentIds={SENT} />)
     expect(await screen.findByRole('button', { name: 'Hide grades' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true')
     expect(rowTexts()).toEqual(['7B0/1', '7A1/1'])
@@ -162,7 +169,7 @@ describe('BenchmarkProgressCard', () => {
   })
 
   it('renders nothing when the slab is not cached', async () => {
-    const { container } = render(<BenchmarkProgressCard board={board} sentIds={new Set()} />)
+    const { container } = render(<Progress sentIds={new Set()} />)
     // Let the (empty) cache read settle.
     await act(async () => {})
     expect(container).toBeEmptyDOMElement()
@@ -171,7 +178,7 @@ describe('BenchmarkProgressCard', () => {
   it('renders nothing for a board and angle with no benchmarks', async () => {
     // e.g. MoonBoard 2016 at 25°: problems, but none of them benchmarks.
     slab = [problem('x', '6C', false), problem('y', '7A', false)]
-    const { container } = render(<BenchmarkProgressCard board={board} sentIds={new Set(['x'])} />)
+    const { container } = render(<Progress sentIds={new Set(['x'])} />)
     await act(async () => {})
     expect(container).toBeEmptyDOMElement()
   })

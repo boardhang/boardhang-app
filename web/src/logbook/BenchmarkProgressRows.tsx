@@ -1,16 +1,16 @@
-// Benchmark progress for the Logbook: a ring with the share of the board's benchmarks
-// the user has sent. "Show grades" expands one bar per grade (sent of total), hardest
-// grade on top; collapsed by default so the Logbook's ascents stay near the top.
+// Benchmark progress, the upper half of Home's Benchmarks section: a ring with the share of
+// the board's benchmarks the user has sent. "Show grades" expands one bar per grade (sent of
+// total), hardest grade on top; collapsed by default so Home stays short.
 //
-// Expanded, the card has two modes. "All grades" (the default): the ring and count cover
+// Expanded, it has two modes. "All grades" (the default): the ring and count cover
 // every benchmark on the board, while the bars stop at the user's hardest send — the grades
-// above it are all empty and would only make the card long. "Custom": the catalog
+// above it are all empty and would only make the list long. "Custom": the catalog
 // filter's grade buttons set a range, and the ring, count and bars all follow it.
 // The mode and the expanded state are remembered per device, the custom range per board.
 //
 // Totals come from the cached catalog slab for the board's current angle — a cache read
-// only, the Logbook never starts a slab download. With no cached slab (or no benchmarks)
-// the card renders nothing.
+// only, it never starts a slab download. With no cached slab (or no benchmarks) there are
+// no rows, and the section leaves this half out.
 
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -22,14 +22,15 @@ import { GradeRangeBadges } from '../board/GradeRangeBadges'
 import { GradeRangeButtons } from '../board/GradeRangeButtons'
 import type { GradeRange } from '../board/gradeRange'
 import { FONT_GRADES } from '../board/grades'
-import { defaultAngle, type CatalogBoardDef } from '../board/boards'
+import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from '../catalog/catalogSearch'
-import { readSlab, type CatalogProblem } from '../catalog/catalogSync'
+import { readSlabBenchmarks, type CatalogProblem } from '../catalog/catalogSync'
 import { DEFAULT_FILTERS } from '../catalog/filters'
 import {
   benchmarkRows,
+  type BenchmarkGradeRow,
   clampRange,
   defaultRange,
   gradeSpan,
@@ -49,47 +50,65 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS
 /** Shortest track, in percent, so a grade with very few benchmarks is still visible. */
 const MIN_TRACK = 6
 
-interface Props {
-  board: CatalogBoardDef
-  /** The user's sent problem ids on this board. */
-  sentIds: ReadonlySet<string>
-}
-
 const MODES: { value: RangeMode; label: string }[] = [
   { value: 'all', label: 'All grades' },
   { value: 'custom', label: 'Custom' },
 ]
 
-/** Render with `key={board.layoutId}` so the custom range reloads on a board switch. */
-export function BenchmarkProgressCard({ board, sentIds }: Props) {
-  const navigate = useNavigate()
-  const gradesId = useId()
-  const angle = getAngle(board)
-  const activeHoldSetsRaw = getActiveHoldSetsRaw(board.layoutId)
+/** The benchmarks last read, so on the way back to Home the section is drawn at once. Read
+ *  again at every visit: a catalog sync can have changed them. */
+let lastRead: { key: string; benchmarks: CatalogProblem[] } | null = null
 
-  // The slab's benchmarks, tagged with the slab they belong to so a board/angle switch
-  // never counts the previous slab's rows while the new one loads.
-  const slabKey = `${board.layoutId}_${angle}`
-  const [slab, setSlab] = useState<{ key: string; benchmarks: CatalogProblem[] } | null>(null)
+/** The board's benchmarks per grade at its angle, with how many of them are in `sentIds`.
+ *  Undefined until the cache has answered; empty when it holds none. Null `sentIds` (the
+ *  climber's sends are not known) reads nothing and gives no rows. */
+export function useBenchmarkProgress(
+  board: CatalogBoardDef,
+  sentIds: ReadonlySet<string> | null,
+): BenchmarkGradeRow[] | undefined {
+  const { layoutId } = board
+  const angle = getAngle(board)
+  const activeHoldSetsRaw = getActiveHoldSetsRaw(layoutId)
+  const wanted = sentIds !== null
+
+  // Tagged with the slab they belong to so a board/angle switch never counts the previous
+  // slab's rows while the new one loads.
+  const slabKey = `${layoutId}_${angle}`
+  const [read, setRead] = useState(lastRead)
   useEffect(() => {
+    if (!wanted) return
     let cancelled = false
-    readSlab(board.layoutId, angle)
-      .then((problems) => {
-        if (!cancelled) setSlab({ key: slabKey, benchmarks: problems.filter((p) => p.is_benchmark) })
-      })
-      .catch(() => {
-        /* no cache → no card */
+    readSlabBenchmarks(layoutId, angle)
+      .catch((): CatalogProblem[] => []) // no cache → no progress
+      .then((benchmarks) => {
+        if (cancelled) return
+        lastRead = { key: slabKey, benchmarks }
+        setRead(lastRead)
       })
     return () => {
       cancelled = true
     }
-  }, [board.layoutId, angle, slabKey])
+  }, [wanted, layoutId, angle, slabKey])
 
-  const allRows = useMemo(() => {
-    if (!slab || slab.key !== slabKey) return []
+  return useMemo(() => {
+    if (!sentIds) return []
+    if (read?.key !== slabKey) return undefined
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
-    return benchmarkRows(slab.benchmarks, sentIds, (holds) => isClimbable(membership, holds, active))
-  }, [slab, slabKey, board.membershipResource, activeHoldSetsRaw, sentIds])
+    return benchmarkRows(read.benchmarks, sentIds, (holds) => isClimbable(membership, holds, active))
+  }, [read, slabKey, board.membershipResource, activeHoldSetsRaw, sentIds])
+}
+
+interface Props {
+  board: CatalogBoardDef
+  /** From `useBenchmarkProgress`. */
+  rows: BenchmarkGradeRow[]
+}
+
+/** Render with `key={board.layoutId}` so the custom range reloads on a board switch. */
+export function BenchmarkProgress({ board, rows: allRows }: Props) {
+  const navigate = useNavigate()
+  const gradesId = useId()
+  const angle = getAngle(board)
 
   const [expanded, setExpanded] = useState(loadExpanded)
   const [mode, setMode] = useState<RangeMode>(loadMode)
@@ -149,7 +168,7 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
   }
 
   return (
-    <section aria-label="Benchmark progress" className="mb-4 rounded-lg border border-border p-3">
+    <div className="p-3">
       <div className="flex items-center gap-3">
         <div
           role="img"
@@ -178,10 +197,13 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">Benchmarks</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
+          <p className="text-sm font-semibold tabular-nums">
             {summary.sent} of {summary.total} sent
             {rangeNote}
+          </p>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {summary.total - summary.sent} left
+            {hasAngleChoice(board) && ` at ${angle}°`}
           </p>
         </div>
 
@@ -275,6 +297,6 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
           </ul>
         </div>
       )}
-    </section>
+    </div>
   )
 }

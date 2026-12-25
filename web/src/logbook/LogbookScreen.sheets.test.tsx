@@ -70,7 +70,6 @@ vi.mock('@tanstack/react-router', () => {
   }
 })
 // Unrelated widgets
-vi.mock('./BenchmarkProgressCard', () => ({ BenchmarkProgressCard: () => null }))
 vi.mock('./loginImport/ImportNoticeCard', () => ({ ImportNoticeCard: () => null }))
 vi.mock('./MoonBoardImportBanner', () => ({ MoonBoardImportBanner: () => null }))
 vi.mock('../beta/BetaVideos', () => ({ BetaVideos: () => null }))

@@ -19,7 +19,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
 import { useEnsureAscentsLoaded, type Ascent } from './ascents'
 import { AscentRow } from './AscentRow'
-import { BenchmarkProgressCard } from './BenchmarkProgressCard'
 import { EmptyState, NoAscents } from './EmptyState'
 import { GradePyramid } from './GradePyramid'
 import { LogAscentSheet, type LogTarget } from './LogAscentSheet'
@@ -196,14 +195,11 @@ export function LogbookScreen() {
     // ── Empty: nothing logged anywhere, or nothing at this board and angle ──────
     content = (
       <>
-        {otherAngle.length > 0 && (
-          <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
-        )}
         <NoAscents
           board={activeBoard}
           loggedElsewhere={ascents.length > 0}
           otherAngleCount={otherAngle.length}
-          className={otherAngle.length > 0 ? undefined : 'mt-6'}
+          className="mt-6"
         />
         {error && <ErrorNote error={error} />}
       </>
@@ -213,8 +209,6 @@ export function LogbookScreen() {
     content = (
       <>
         <MoonBoardImportBanner />
-
-        <BenchmarkProgressCard key={activeBoard.layoutId} board={activeBoard} sentIds={sentIds} />
 
         {hasSends && (
           <section className="mb-4 rounded-lg border border-border p-3">

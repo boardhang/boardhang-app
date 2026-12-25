@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   noRecent: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
   /** Catalog fields of a cached problem, by id, over the bare entry every id gets. */
   problems: {} as Record<string, Record<string, unknown>>,
+  /** The benchmarks this device's catalog holds, for the progress half. */
+  slabBenchmarks: [] as unknown[],
   pullProblems: vi.fn(),
   refreshRecent: vi.fn(async (_layoutId: number, _angle: number) => {}),
   /** The section lists what was added after this. */
@@ -90,6 +92,7 @@ const cachedProblems = (ids: string[]) =>
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
+  readSlabBenchmarks: async () => h.slabBenchmarks,
   /** `pullProblems` changes what is cached, and says whether the server answered. */
   pullCatalogProblems: async (ids: string[]) => ((await h.pullProblems(ids)) ? cachedProblems(ids) : null),
 }))
@@ -193,6 +196,7 @@ beforeEach(() => {
   h.cachedHolds = undefined
   h.recent = {}
   h.problems = {}
+  h.slabBenchmarks = []
   h.pullProblems.mockReset().mockResolvedValue(true)
   h.importView = { card: null, pending: false }
   h.navigate.mockClear()
@@ -248,6 +252,64 @@ describe('HomeScreen — the board card', () => {
     const card = within(screen.getByRole('region', { name: boardByLayoutId(MB2024)!.name }))
     expect(card.getByText('Browse problems')).toBeInTheDocument()
     expect(card.queryByRole('button', { name: /new benchmark/ })).toBeNull()
+  })
+})
+
+describe('HomeScreen — the Benchmarks section', () => {
+  const benchmark = (id: string) => ({
+    source_catalog_id: id,
+    layout_id: MB2024,
+    angle: 40,
+    name: id,
+    grade: '6C',
+    is_benchmark: true,
+    holds: [],
+  })
+  const section = () => screen.findByRole('region', { name: 'Benchmarks' })
+  const sentOne = () => [ascent('a', '2026-12-17T20:00:00Z', { sourceCatalogId: 'b1' })]
+
+  it('shows the progress above the new ones, in one card', async () => {
+    h.slabBenchmarks = [benchmark('b1'), benchmark('b2'), benchmark('n1')]
+    h.ascents = sentOne()
+    newBenchmarks(40, ['n1'])
+    render(<HomeScreen />)
+    const progress = within(await section()).getByText('1 of 3 sent')
+    expect(within(await section()).getByText('2 left at 40°')).toBeInTheDocument()
+    const news = await newSection()
+    expect(within(news).getByRole('heading', { name: '1 new' })).toBeInTheDocument()
+    expect(await section()).toContainElement(news)
+    expect(progress.compareDocumentPosition(news) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows only the progress with nothing new', async () => {
+    h.slabBenchmarks = [benchmark('b1'), benchmark('b2')]
+    h.ascents = sentOne()
+    render(<HomeScreen />)
+    expect(within(await section()).getByText('1 of 2 sent')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'New benchmarks' })).toBeNull()
+  })
+
+  it.each([
+    ['signed out', () => void (h.status = 'signedOut')],
+    ['with nothing logged on this board', () => void (h.ascents = [ascent('a', '2026-12-17T20:00:00Z', { boardLayoutId: 7 })])],
+    ['without the board’s catalog on this device', () => void (h.slabBenchmarks = [])],
+  ])('shows only the new ones %s', async (_, change) => {
+    h.slabBenchmarks = [benchmark('b1')]
+    h.ascents = sentOne()
+    newBenchmarks(40, ['n1'])
+    change()
+    render(<HomeScreen />)
+    await newSection()
+    expect(screen.queryByText(/ of \d+ sent/)).toBeNull()
+  })
+
+  it('counts nothing until the logbook is known', async () => {
+    h.slabBenchmarks = [benchmark('b1')]
+    h.ascents = sentOne()
+    h.ascentsStatus = 'loading'
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.queryByRole('region', { name: 'Benchmarks' })).toBeNull()
   })
 })
 
