@@ -38,9 +38,9 @@ deliberate, reviewed commit.
 ## Deploying to Vercel
 
 The web app is the Vercel project **`boardly`** (org `skepparpaulbertil-1035s-projects`),
-serving `https://www.boardhang.app`. Vercel deploys by itself on every push: `production` is
-the live app, `main` is the test build. How to release, fix something urgently or roll back:
-[`../docs/releases.md`](../docs/releases.md).
+serving `https://www.boardhang.app`. Vercel builds every push by itself: `main` is the test
+build, and a `production` build goes live once it is promoted by hand. How to release, fix
+something urgently or roll back: [`../docs/releases.md`](../docs/releases.md).
 
 Don't run `vercel deploy --prod`: it publishes the working tree, whatever branch it is on,
 straight to users.
