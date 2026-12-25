@@ -520,6 +520,20 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
       expect(h.calls.map((q) => q.gt)).toEqual(['2026-12-01T00:00:00.000Z'])
     })
 
+    it('brings back the unseen events Home listed, also those the catalog had not fetched before the clear', async () => {
+      localStorage.setItem('benchmarkSeen_3_40', '2026-12-01T00:00:00.000Z')
+      h.responses['3_40'] = { data: [rows[1]], error: null }
+      await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
+      const seenBefore = { source_catalog_id: 'seen', created_at: '2026-11-28T10:00:00+00:00' }
+      h.responses['3_40'] = { data: [...rows, seenBefore], error: null }
+      await refreshRecentBenchmarks(3, 40, now)
+      const undo = clearNewBenchmarks(3, 40, rows[0].created_at)
+      h.calls = []
+      undo()
+      expect(h.calls).toEqual([])
+      expect(filterNewsIds(3, 40, () => true)).toEqual(['new', 'older'])
+    })
+
     it('keeps a visit recorded in the meantime', async () => {
       const undo = await clearAll()
       recordNewBenchmarksVisit(3, 40, now)

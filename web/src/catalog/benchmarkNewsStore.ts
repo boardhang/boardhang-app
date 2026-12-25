@@ -603,7 +603,11 @@ export function clearNewBenchmarks(layoutId: number, angle: number, through: str
       bumpSlabGeneration(layoutId, angle)
       writeLS(watermarkKey(layoutId, angle), watermark)
       if (unseen && unseen.ids.length > 0) {
-        const merged = mergeEvents(snapshotEvents(snapshotFor(layoutId, angle)), snapshotEvents(unseen))
+        // Home may have listed ones added after these were fetched.
+        const from = Date.parse(watermark)
+        const sinceThen = (listed ?? []).filter((e) => Date.parse(e.createdAt) > from)
+        const before = mergeEvents(sinceThen, snapshotEvents(unseen))
+        const merged = mergeEvents(snapshotEvents(snapshotFor(layoutId, angle)), before)
         cache.set(slab, {
           ids: merged.map((e) => e.sourceCatalogId),
           createdAt: merged.map((e) => e.createdAt),
