@@ -51,8 +51,8 @@ Review is **mandatory before merge** for the safety-critical tier.
 ## Branching, commits, PRs
 
 We are **PR-first**: the plan file plus the PR are the unit of work. Direct pushes to `main`
-are not allowed — everything lands through a pull request. Users get what is on `production`,
-which only takes releases and urgent fixes: see [docs/releases.md](docs/releases.md).
+are not allowed — everything lands through a pull request. Users get what is promoted from
+`production`, which only takes releases and urgent fixes: see [docs/releases.md](docs/releases.md).
 
 - **Branch:** `<type>/<short-slug>` (e.g. `feat/global-board-switcher`). `<type>` is a
   Conventional-Commit type (`feat`, `fix`, `chore`, `refactor`, `docs`, …).
