@@ -9537,6 +9537,762 @@
       "field": "grade",
       "value": "6B",
       "note": "foot less: the app's grade at this angle, setter and users agreeing; our row said 6A+ (official MoonBoard app, 2026-12-21)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "83656eab-4a04-54f0-b167-b129fd5b5f71",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Hardest problem: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "83656eab-4a04-54f0-b167-b129fd5b5f71",
+      "field": "grade",
+      "value": "8B",
+      "note": "Hardest problem: the app's grade; holds it against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "83656eab-4a04-54f0-b167-b129fd5b5f71",
+      "field": "repeats",
+      "value": 9,
+      "note": "Hardest problem: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "83656eab-4a04-54f0-b167-b129fd5b5f71",
+      "field": "stars",
+      "value": 5,
+      "note": "Hardest problem: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "30bd643f-0917-525b-a597-061b14960d51",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "#0014: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "30bd643f-0917-525b-a597-061b14960d51",
+      "field": "grade",
+      "value": "6B",
+      "note": "#0014: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "30bd643f-0917-525b-a597-061b14960d51",
+      "field": "repeats",
+      "value": 96,
+      "note": "#0014: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "30bd643f-0917-525b-a597-061b14960d51",
+      "field": "stars",
+      "value": 5,
+      "note": "#0014: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "2a837af1-de5e-5077-9363-0b968c8a02fd",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "baby koala: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "2a837af1-de5e-5077-9363-0b968c8a02fd",
+      "field": "grade",
+      "value": "6B+",
+      "note": "baby koala: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "2a837af1-de5e-5077-9363-0b968c8a02fd",
+      "field": "repeats",
+      "value": 85,
+      "note": "baby koala: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "2a837af1-de5e-5077-9363-0b968c8a02fd",
+      "field": "stars",
+      "value": 5,
+      "note": "baby koala: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7dada52a-8db9-51b0-8879-654345ae0282",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Black Flag: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7dada52a-8db9-51b0-8879-654345ae0282",
+      "field": "grade",
+      "value": "8A",
+      "note": "Black Flag: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7dada52a-8db9-51b0-8879-654345ae0282",
+      "field": "repeats",
+      "value": 11,
+      "note": "Black Flag: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7dada52a-8db9-51b0-8879-654345ae0282",
+      "field": "stars",
+      "value": 5,
+      "note": "Black Flag: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "aa2a0bb4-113d-5bb4-b3bb-29708db04f2f",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "DELTA DAWN: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "aa2a0bb4-113d-5bb4-b3bb-29708db04f2f",
+      "field": "grade",
+      "value": "7C",
+      "note": "DELTA DAWN: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "aa2a0bb4-113d-5bb4-b3bb-29708db04f2f",
+      "field": "repeats",
+      "value": 93,
+      "note": "DELTA DAWN: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "aa2a0bb4-113d-5bb4-b3bb-29708db04f2f",
+      "field": "stars",
+      "value": 5,
+      "note": "DELTA DAWN: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "6194c19c-ab35-571a-b5b5-54b7e92492c9",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "five finger fillet: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "6194c19c-ab35-571a-b5b5-54b7e92492c9",
+      "field": "grade",
+      "value": "7A",
+      "note": "five finger fillet: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "6194c19c-ab35-571a-b5b5-54b7e92492c9",
+      "field": "repeats",
+      "value": 100,
+      "note": "five finger fillet: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "6194c19c-ab35-571a-b5b5-54b7e92492c9",
+      "field": "stars",
+      "value": 5,
+      "note": "five finger fillet: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "9eb09403-1d3d-5d0b-aec2-b65464811964",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Gastown: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "9eb09403-1d3d-5d0b-aec2-b65464811964",
+      "field": "grade",
+      "value": "6B",
+      "note": "Gastown: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "9eb09403-1d3d-5d0b-aec2-b65464811964",
+      "field": "repeats",
+      "value": 86,
+      "note": "Gastown: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "9eb09403-1d3d-5d0b-aec2-b65464811964",
+      "field": "stars",
+      "value": 5,
+      "note": "Gastown: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7447c126-3cd5-5e32-a9db-7f380be9d403",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Icebox: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7447c126-3cd5-5e32-a9db-7f380be9d403",
+      "field": "grade",
+      "value": "7B",
+      "note": "Icebox: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7447c126-3cd5-5e32-a9db-7f380be9d403",
+      "field": "repeats",
+      "value": 98,
+      "note": "Icebox: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "7447c126-3cd5-5e32-a9db-7f380be9d403",
+      "field": "stars",
+      "value": 5,
+      "note": "Icebox: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "91d0e81c-4f81-5cbf-8bf4-c222eb57481a",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "KC Blues: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "91d0e81c-4f81-5cbf-8bf4-c222eb57481a",
+      "field": "grade",
+      "value": "7C",
+      "note": "KC Blues: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "91d0e81c-4f81-5cbf-8bf4-c222eb57481a",
+      "field": "repeats",
+      "value": 70,
+      "note": "KC Blues: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "91d0e81c-4f81-5cbf-8bf4-c222eb57481a",
+      "field": "stars",
+      "value": 5,
+      "note": "KC Blues: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "b534f24b-ca08-5c71-a0cc-a282eb5ea43c",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Negrita: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "b534f24b-ca08-5c71-a0cc-a282eb5ea43c",
+      "field": "grade",
+      "value": "6B+",
+      "note": "Negrita: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "b534f24b-ca08-5c71-a0cc-a282eb5ea43c",
+      "field": "repeats",
+      "value": 88,
+      "note": "Negrita: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "b534f24b-ca08-5c71-a0cc-a282eb5ea43c",
+      "field": "stars",
+      "value": 5,
+      "note": "Negrita: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "18b48741-1805-510b-9345-4cb6ef3c733b",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Pairs or pears: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "18b48741-1805-510b-9345-4cb6ef3c733b",
+      "field": "grade",
+      "value": "7B",
+      "note": "Pairs or pears: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "18b48741-1805-510b-9345-4cb6ef3c733b",
+      "field": "repeats",
+      "value": 85,
+      "note": "Pairs or pears: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "18b48741-1805-510b-9345-4cb6ef3c733b",
+      "field": "stars",
+      "value": 5,
+      "note": "Pairs or pears: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "8e5a520a-647b-5323-8806-b86eb1947ba0",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "proj1.5.: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "8e5a520a-647b-5323-8806-b86eb1947ba0",
+      "field": "grade",
+      "value": "8A",
+      "note": "proj1.5.: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "8e5a520a-647b-5323-8806-b86eb1947ba0",
+      "field": "repeats",
+      "value": 25,
+      "note": "proj1.5.: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "8e5a520a-647b-5323-8806-b86eb1947ba0",
+      "field": "stars",
+      "value": 5,
+      "note": "proj1.5.: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "ed668d95-8a05-5ec1-8a08-94484a62b8c7",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "purity: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "ed668d95-8a05-5ec1-8a08-94484a62b8c7",
+      "field": "grade",
+      "value": "7B",
+      "note": "purity: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "ed668d95-8a05-5ec1-8a08-94484a62b8c7",
+      "field": "repeats",
+      "value": 92,
+      "note": "purity: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "ed668d95-8a05-5ec1-8a08-94484a62b8c7",
+      "field": "stars",
+      "value": 5,
+      "note": "purity: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f2af345d-4c78-5d4c-9072-5410a7049cc4",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Puzzle This: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f2af345d-4c78-5d4c-9072-5410a7049cc4",
+      "field": "grade",
+      "value": "6C+",
+      "note": "Puzzle This: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f2af345d-4c78-5d4c-9072-5410a7049cc4",
+      "field": "repeats",
+      "value": 95,
+      "note": "Puzzle This: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f2af345d-4c78-5d4c-9072-5410a7049cc4",
+      "field": "stars",
+      "value": 5,
+      "note": "Puzzle This: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f37a313a-3850-54a0-a1e6-c676d19f8175",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Softservenyc: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f37a313a-3850-54a0-a1e6-c676d19f8175",
+      "field": "grade",
+      "value": "7A+",
+      "note": "Softservenyc: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f37a313a-3850-54a0-a1e6-c676d19f8175",
+      "field": "repeats",
+      "value": 88,
+      "note": "Softservenyc: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "f37a313a-3850-54a0-a1e6-c676d19f8175",
+      "field": "stars",
+      "value": 5,
+      "note": "Softservenyc: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1e27dde5-c6b1-58e4-9027-1c5fca1cb75f",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "SunBurn: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1e27dde5-c6b1-58e4-9027-1c5fca1cb75f",
+      "field": "grade",
+      "value": "7B",
+      "note": "SunBurn: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1e27dde5-c6b1-58e4-9027-1c5fca1cb75f",
+      "field": "repeats",
+      "value": 88,
+      "note": "SunBurn: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "1e27dde5-c6b1-58e4-9027-1c5fca1cb75f",
+      "field": "stars",
+      "value": 5,
+      "note": "SunBurn: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "d94ab1af-f908-5348-baa6-085f6a77a5bc",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Traum in Gelb 4.0: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "d94ab1af-f908-5348-baa6-085f6a77a5bc",
+      "field": "grade",
+      "value": "8A",
+      "note": "Traum in Gelb 4.0: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "d94ab1af-f908-5348-baa6-085f6a77a5bc",
+      "field": "repeats",
+      "value": 19,
+      "note": "Traum in Gelb 4.0: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "d94ab1af-f908-5348-baa6-085f6a77a5bc",
+      "field": "stars",
+      "value": 5,
+      "note": "Traum in Gelb 4.0: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "39c04b44-43f4-5de0-8603-44eabfd64f55",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Victory Road: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "39c04b44-43f4-5de0-8603-44eabfd64f55",
+      "field": "grade",
+      "value": "6A+",
+      "note": "Victory Road: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "39c04b44-43f4-5de0-8603-44eabfd64f55",
+      "field": "repeats",
+      "value": 90,
+      "note": "Victory Road: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 4,
+      "angle": 40,
+      "id": "39c04b44-43f4-5de0-8603-44eabfd64f55",
+      "field": "stars",
+      "value": 5,
+      "note": "Victory Road: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "37ea0118-4787-5420-9fec-2b633e4747ab",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Turkey Naps: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "37ea0118-4787-5420-9fec-2b633e4747ab",
+      "field": "grade",
+      "value": "6C",
+      "note": "Turkey Naps: the app's grade; holds it against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "37ea0118-4787-5420-9fec-2b633e4747ab",
+      "field": "repeats",
+      "value": 153,
+      "note": "Turkey Naps: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "37ea0118-4787-5420-9fec-2b633e4747ab",
+      "field": "stars",
+      "value": 5,
+      "note": "Turkey Naps: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "55631b77-cbc0-4ea4-855f-4e470d3aa6ed",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "6 white horses: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "55631b77-cbc0-4ea4-855f-4e470d3aa6ed",
+      "field": "grade",
+      "value": "6C",
+      "note": "6 white horses: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "55631b77-cbc0-4ea4-855f-4e470d3aa6ed",
+      "field": "repeats",
+      "value": 154,
+      "note": "6 white horses: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "55631b77-cbc0-4ea4-855f-4e470d3aa6ed",
+      "field": "stars",
+      "value": 4,
+      "note": "6 white horses: held with the repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8aa8ede9-0dbb-5ff8-9a18-23e4c00368a0",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "SHRIMPLY PIZZLES: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8aa8ede9-0dbb-5ff8-9a18-23e4c00368a0",
+      "field": "grade",
+      "value": "7A",
+      "note": "SHRIMPLY PIZZLES: the app's grade (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8aa8ede9-0dbb-5ff8-9a18-23e4c00368a0",
+      "field": "repeats",
+      "value": 117,
+      "note": "SHRIMPLY PIZZLES: official app's repeat count (official MoonBoard app, 2026-12-25)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "8aa8ede9-0dbb-5ff8-9a18-23e4c00368a0",
+      "field": "stars",
+      "value": 5,
+      "note": "SHRIMPLY PIZZLES: held with the repeat count (official MoonBoard app, 2026-12-25)"
     }
   ]
 }

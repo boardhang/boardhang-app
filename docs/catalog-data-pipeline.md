@@ -330,6 +330,15 @@ its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, 
 pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
 ten slabs match the official app.
 
+Entered this way on 2026-12-25, at 40°, each checked against the official app's whole benchmark
+list. MoonBoard Masters 2017 (382, which the snapshot now matches): #0014, baby koala, Black Flag,
+DELTA DAWN, five finger fillet, Gastown, Icebox, KC Blues, Negrita, Pairs or pears, proj1.5.,
+purity, Puzzle This, Softservenyc, SunBurn, Traum in Gelb 4.0 and Victory Road (existing rows,
+unflagged; SunBurn 7B+ → 7B); Hardest problem (hand id). MoonBoard 2024 (510, which the snapshot now
+matches): 6 white horses and SHRIMPLY PIZZLES (existing rows, unflagged; SHRIMPLY PIZZLES 7A+ → 7A);
+Turkey Naps (hand id). Flag, grade, repeats and stars pinned on all twenty-one (counts from the
+official app). The other eight slabs had the same benchmark totals as the app's own screen that day.
+
 ### Problems added from the official app in bulk
 
 A problem the official app has at a slab's angle that passes the curation rule and that the
