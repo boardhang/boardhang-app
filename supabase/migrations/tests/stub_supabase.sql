@@ -58,7 +58,7 @@ create table if not exists storage.buckets (
 );
 
 -- Minimal storage.objects. `owner` mirrors Supabase (set-null on user delete, NOT
--- cascade — which is exactly why delete_user() must sweep the bucket explicitly).
+-- cascade — which is why a person's files must be removed before their account is).
 create table if not exists storage.objects (
     id         uuid primary key default gen_random_uuid(),
     bucket_id  text references storage.buckets (id),
@@ -67,6 +67,28 @@ create table if not exists storage.objects (
     created_at timestamptz not null default now()
 );
 alter table storage.objects enable row level security;
+
+-- Supabase's own guard on storage.objects, copied from the hosted project (2026-12-24): SQL may
+-- not delete from the table, not even as a superuser or in a SECURITY DEFINER function. It is a
+-- STATEMENT trigger, so it refuses a delete that matches no row too. The Storage API sets
+-- storage.allow_delete_query for its own deletes; an assertion that stands in for the API (to
+-- reach the row policies) sets it as well. No migration may: it would delete the row and leave
+-- the file in the bucket.
+create or replace function storage.protect_delete() returns trigger
+    language plpgsql
+as $$
+begin
+    if coalesce(current_setting('storage.allow_delete_query', true), 'false') != 'true' then
+        raise exception 'Direct deletion from storage tables is not allowed. Use the Storage API instead.'
+            using hint = 'This prevents accidental data loss from orphaned objects.',
+                  errcode = '42501';
+    end if;
+    return null;
+end;
+$$;
+create trigger protect_objects_delete
+    before delete on storage.objects
+    for each statement execute function storage.protect_delete();
 
 -- Minimal public.profiles so 0009's `alter table ... add constraint avatar_url_...` and
 -- its owner-scoped insert/update RLS can be exercised WITHOUT pulling in 0001 (which needs

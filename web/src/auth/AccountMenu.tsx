@@ -203,7 +203,8 @@ export function AccountMenu() {
     try {
       await deleteAccount()
       closeMenu()
-    } catch {
+    } catch (error) {
+      console.error('Deleting the account failed', error)
       setMenuError("Couldn't delete your account. Please try again.")
     }
   }

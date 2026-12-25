@@ -46,8 +46,8 @@ it in the target project _before_ deploying the client build that calls its RPCs
 **first Storage bucket** (`logbook-imports`, **private**, 25 MB limit), the
 `logbook_imports` envelope table, owner-scoped RLS on **both** the table and
 `storage.objects` (folder-per-user, `WITH CHECK` on writes — the load-bearing
-folder-spoofing guard), and extends `delete_user()` to sweep the user's uploaded objects
-(GDPR erasure — storage objects don't cascade on their own). **This handles personal data
+folder-spoofing guard). Storage objects don't cascade with the account; 0026 covers their
+erasure. **This handles personal data
 behind Storage RLS: apply and verify it in the target project _before_ deploying the
 client build that uploads** (branch `feat/web-logbook-import-request`). The file's
 `insert into storage.buckets` creates the bucket; alternatively create it in **Storage →
@@ -83,6 +83,13 @@ write misbehaves afterwards, that block ends with the back-out statements that r
 old behaviour. Both files are verified locally by
 `supabase/migrations/tests/run_rls_test.sh`.
 
+**`0026_delete_user_without_storage_sql.sql`** — account deletion: replaces the `delete_user()`
+of 0009, which Supabase refuses to run (SQL may not delete from `storage.objects`). The app
+removes the person's files through the Storage API first (`web/src/auth/accountFiles.ts`), and
+`delete_user()` refuses while any are left. It also lets the foreign keys of `session_queue`
+clear a deleted account's name, which 0015's trigger undid. **Apply it _before_ deploying the web build that
+removes the files.**
+
 - **Easiest:** open **SQL Editor** in the dashboard, paste the entire contents of
   [`supabase/migrations/0001_profiles.sql`](../supabase/migrations/0001_profiles.sql)
   and **Run**, then do the same with
@@ -94,7 +101,9 @@ old behaviour. Both files are verified locally by
   and
   [`supabase/migrations/0024_logbook_import_jobs.sql`](../supabase/migrations/0024_logbook_import_jobs.sql)
   followed by
-  [`supabase/migrations/0025_logbook_import_save.sql`](../supabase/migrations/0025_logbook_import_save.sql).
+  [`supabase/migrations/0025_logbook_import_save.sql`](../supabase/migrations/0025_logbook_import_save.sql),
+  and
+  [`supabase/migrations/0026_delete_user_without_storage_sql.sql`](../supabase/migrations/0026_delete_user_without_storage_sql.sql).
 - **Or with the CLI:** `supabase link --project-ref <ref>` then `supabase db push`
   (applies every migration in `supabase/migrations/` in order).
 

@@ -153,25 +153,8 @@ begin
     raise notice 'PASS: anon sees nothing (default-deny)';
 end $$;
 
--- ── delete_user() sweeps the caller''s storage objects + cascades metadata ────
+-- Account deletion: this file's delete_user() is refused by Supabase's trigger on
+-- storage.objects. The one in force is 0026's; see 0026_delete_user_without_storage_sql_rls.sql.
+
 reset role;
-set role authenticated;
-select set_config('test.uid', :'B', false);
-select public.delete_user();
-
-reset role;  -- back to superuser to inspect ground truth
-do $$
-begin
-    assert (select count(*) from auth.users where id = '22222222-2222-2222-2222-222222222222') = 0,
-        'FAIL: B account not deleted';
-    assert (select count(*) from public.logbook_imports where user_id = '22222222-2222-2222-2222-222222222222') = 0,
-        'FAIL: B metadata rows orphaned (FK cascade broken)';
-    assert (select count(*) from storage.objects where name like '22222222-2222-2222-2222-222222222222/%') = 0,
-        'FAIL: B storage objects orphaned (delete_user did not sweep the bucket)';
-    -- A''s data is untouched (A has 2 objects: the happy-path file + the per-user-cap file).
-    assert (select count(*) from storage.objects where name like '11111111-1111-1111-1111-111111111111/%') = 2,
-        'FAIL: A objects wrongly swept';
-    raise notice 'PASS: delete_user swept B storage + cascaded metadata; A untouched';
-end $$;
-
 \echo 'ALL RLS ASSERTIONS PASSED'

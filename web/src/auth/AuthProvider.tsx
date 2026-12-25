@@ -17,6 +17,7 @@ import { syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
 import { syncLoginImportIdentity } from '../logbook/loginImport/loginImportStore'
 import { normalizeHandle } from './handle'
 import { profileFromRow, type AuthStatus, type Profile, type ProfileRow } from './types'
+import { removeAccountFiles } from './accountFiles'
 import { isAvatarPath } from './avatarStorage'
 import { isAdminUser } from './admin'
 
@@ -215,8 +216,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const deleteAccount = useCallback(async () => {
     const client = requireClient()
-    // `delete_user` is a SECURITY DEFINER RPC that deletes the calling auth user and
-    // cascades to the profiles row. Then clear the local session.
+    const { data: sessionData } = await client.auth.getSession()
+    const userId = sessionData.session?.user.id
+    if (!userId) throw new Error('You need to be signed in to do that.')
+    // Files first: they do not go with the account, only the Storage API can delete them, and
+    // `delete_user` (0026) refuses while any are left. It then deletes the calling auth user,
+    // which cascades to the profiles row. Last, clear the local session.
+    await removeAccountFiles(client, userId)
     const { error } = await client.rpc('delete_user')
     if (error) throw error
     await client.auth.signOut()

@@ -126,6 +126,8 @@ end $$;
 do $$
 declare _n int;
 begin
+    -- As the Storage API does it, so that the row policy is what answers and not the trigger.
+    perform set_config('storage.allow_delete_query', 'true', true);
     delete from storage.objects where bucket_id = 'avatars'
         and name like '22222222-2222-2222-2222-222222222222/%';
     get diagnostics _n = row_count;
@@ -170,30 +172,8 @@ begin
     end;
 end $$;
 
--- ── delete_user() sweeps the caller's avatar objects (GDPR erasure) ──────────
--- B has one avatar object + (seed) profile row. After B deletes their account, no
--- avatars/B/* objects remain and the account is gone; A is untouched.
+-- Account deletion: this file's delete_user() is refused by Supabase's trigger on
+-- storage.objects. The one in force is 0026's; see 0026_delete_user_without_storage_sql_rls.sql.
+
 reset role;
-insert into public.profiles (id, display_name, avatar_url) values (:'B', 'Bea', :'B_OBJ');
-
-set role authenticated;
-select set_config('test.uid', :'B', false);
-select public.delete_user();
-
-reset role;  -- back to superuser to inspect ground truth
-do $$
-begin
-    assert (select count(*) from auth.users where id = '22222222-2222-2222-2222-222222222222') = 0,
-        'FAIL: B account not deleted';
-    assert (select count(*) from storage.objects
-            where bucket_id = 'avatars' and name like '22222222-2222-2222-2222-222222222222/%') = 0,
-        'FAIL: B avatar objects orphaned (delete_user did not sweep avatars)';
-    assert (select count(*) from public.profiles where id = '22222222-2222-2222-2222-222222222222') = 0,
-        'FAIL: B profile row orphaned (FK cascade broken)';
-    assert (select count(*) from storage.objects
-            where bucket_id = 'avatars' and name like '11111111-1111-1111-1111-111111111111/%') = 1,
-        'FAIL: A avatar object wrongly swept';
-    raise notice 'PASS: delete_user swept B avatars + cascaded profile; A untouched';
-end $$;
-
 \echo 'ALL 0009 RLS ASSERTIONS PASSED'

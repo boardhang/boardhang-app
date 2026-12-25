@@ -439,6 +439,8 @@ begin
         update storage.objects set bucket_id = 'avatars' where bucket_id = 'gym-photos';
         get diagnostics n = row_count;
         assert n = 0, format('FAIL: %s moved %s objects out of the gym-photos bucket', r, n);
+        -- As the Storage API does it, so that the row policy answers and not Supabase's trigger.
+        perform set_config('storage.allow_delete_query', 'true', true);
         delete from storage.objects where bucket_id = 'gym-photos';
         get diagnostics n = row_count;
         assert n = 0, format('FAIL: %s deleted %s objects from the gym-photos bucket', r, n);
