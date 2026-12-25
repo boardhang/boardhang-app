@@ -14,6 +14,14 @@
   grid-template-columns: 1fr;
 }
 
+/* On a phone a message is as wide as the screen. On the catalog it leaves the right edge
+   free, where the round filter and recents buttons float (3.5rem wide, 1rem in). */
+@media (max-width: 600px) {
+  .app-shell[data-floating-buttons] [data-sonner-toast][data-y-position='bottom'] {
+    width: calc(100% - 2rem - 4.5rem);
+  }
+}
+
 /* The sticky top chrome: three stacked slots — an environment-banner slot, the
    navbar (avatar/login), and an optional bottom slot (the collab SessionPill).
    Sticks to the top of the scroll region and breaks out of the scroll padding to

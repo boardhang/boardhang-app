@@ -554,8 +554,8 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
  *  only a later one brings the section back. Clears the catalog banner and the drawer's mark for
  *  the slab as well.
  *
- *  Returns the way back: it puts all three back as they were, without the network. It does
- *  nothing once another account is in, or after a later clear. */
+ *  Returns the way back: it puts all three back as they were, without the network unless
+ *  the unseen events had not been loaded yet. It does nothing once another account is in, or after a later clear. */
 export function clearNewBenchmarks(layoutId: number, angle: number, through: string): () => void {
   const slab = slabKey(layoutId, angle)
   const visitor = homeVisitor()
@@ -584,7 +584,13 @@ export function clearNewBenchmarks(layoutId: number, angle: number, through: str
     if (watermark !== null && getWatermark(layoutId, angle) === seenAt) {
       bumpSlabGeneration(layoutId, angle)
       writeLS(watermarkKey(layoutId, angle), watermark)
-      if (unseen) cache.set(slab, unseen)
+      if (unseen && unseen.ids.length > 0) cache.set(slab, unseen)
+      else {
+        // Not loaded before the tap (Home does not load them), and what was fetched since came
+        // from the later watermark: ask again.
+        cache.delete(slab)
+        void refreshBenchmarkNews([{ layoutId, angle }])
+      }
     }
     emit()
   }

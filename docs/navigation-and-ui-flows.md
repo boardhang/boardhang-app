@@ -202,7 +202,8 @@ bottom:
   - **"Mark as seen"** in the "4 new" strip above the rows clears the list, folded ones included:
     only a benchmark added later brings it back. The progress above stays. It advances the
     watermark too. A message says how many were marked, with an **Undo** for five seconds that
-    puts the list and the watermark back, also offline. The button is not there while a listed
+    puts the list and the watermark back, also offline (unseen events that were never loaded
+    are fetched then). The button is not there while a listed
     event's problem is still being fetched, as it would clear that one unseen. Seen is kept per
     device, not in the account.
   - In a session on this board a row can be swiped to the queue, and shows its in-queue

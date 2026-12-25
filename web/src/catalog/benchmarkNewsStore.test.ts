@@ -483,6 +483,21 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
       expect(await next).toHaveLength(1)
     })
 
+    it('fetches the unseen events when they had not been loaded before the clear', async () => {
+      localStorage.setItem('benchmarkSeen_3_40', '2026-12-01T00:00:00.000Z')
+      h.responses['3_40'] = { data: rows, error: null }
+      await refreshRecentBenchmarks(3, 40, now)
+      const undo = clearNewBenchmarks(3, 40, rows[0].created_at)
+      // The catalog opens before the Undo, and asks from the later watermark.
+      h.responses['3_40'] = { data: [], error: null }
+      await refreshBenchmarkNews([{ layoutId: 3, angle: 40 }])
+      h.responses['3_40'] = { data: rows, error: null }
+      h.calls = []
+      undo()
+      await vi.waitFor(() => expect(unseenCount(3, 40)).toBe(2))
+      expect(h.calls.map((q) => q.gt)).toEqual(['2026-12-01T00:00:00.000Z'])
+    })
+
     it('keeps a visit recorded in the meantime', async () => {
       const undo = await clearAll()
       recordNewBenchmarksVisit(3, 40, now)
