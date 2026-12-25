@@ -168,8 +168,17 @@ bottom:
   banner's place; an ending not yet seen shows the Logbook's card (`ImportNoticeCard`), which
   leads to `/logbook/import`. A refused send says why, for that visit. The banner's X hides only
   the banner, for good on this device, separately from the Logbook's own import banner.
+- **Benchmarks** (`home/BenchmarksSection.tsx`): one card in two halves, hidden when both are
+  empty. On top, how many of the board's benchmarks the climber has sent, with the grades behind a
+  chevron ([data-model-and-logging.md](data-model-and-logging.md)). It needs a signed-in climber
+  with something logged on this board, a logbook that has loaded, and the board's catalog on the
+  device; the new ones wait
+  for it, so nothing moves down as it arrives. Below it, the new benchmarks:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
+  - **With grades picked** in the progress half, the ones in other grades are folded away under a
+    row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
+    counting every new one, and "All 5" opens them all.
   - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
     that cannot reach the server does not count). Opened
     often, that is 30 days from the day it became a benchmark in our catalog. After a long
@@ -184,14 +193,14 @@ bottom:
     first, then most repeats.
   - **A row** opens that problem inside the catalog's `?newSince` view of the listed ones.
     The section stays.
-  - **"All 4"** beside the heading, only with more than three, opens that view. It also
+  - **"All 4"** in the "4 new" strip above the rows, only with more than three, opens that view. It also
     advances the slab's watermark, so the catalog banner does not announce the same
     benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
     as the section does, and wait for the logbook like it; the banner's view lists them too. The view starts from the
     benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
     resets the catalog's filters, the status chips of a session on this board included.
-  - **The X** beside the heading clears the section: everything listed is gone for good, and
-    only a benchmark added later brings the section back. It advances the watermark too. It
+  - **The X** in the strip, away while some are folded, clears the list: everything listed is gone for good, and
+    only a benchmark added later brings it back. The progress above stays. It advances the watermark too. It
     is not there while a listed event's problem is still being fetched, as it would clear
     that one unseen.
   - In a session on this board a row can be swiped to the queue, and shows its in-queue
@@ -204,11 +213,11 @@ bottom:
     of the climber and the section has settled, with something to list or not. Settled means
     that the server has answered this visit, the logbook is known, and the catalog cache
     holds every listed event's problem or the server has answered for them. A hidden tab fetches and records nothing.
-  - With nothing to list the section is hidden.
+  - With nothing to list this half is hidden.
   - The rows come from the device's catalog cache. Each time the benchmarks are fetched, Home
     also fetches those problems by id (`pullCatalogProblems`, not a sync of the slab) and
     updates the cache with them, unless the slab was never synced: an unsynced slab stays
-    empty, as the Logbook's progress card and the catalog's first load rely on. That brings one the cache lacks, and leaves out one that
+    empty, as the benchmark progress and the catalog's first load rely on. That brings one the cache lacks, and leaves out one that
     was retired or is no longer a benchmark.
 - **Last session:** the newest logbook day on this board at its angle ("today", "yesterday" or the date),
   up to three climbs, in the Logbook's own rows (`AscentRow`, without the edit pencil and

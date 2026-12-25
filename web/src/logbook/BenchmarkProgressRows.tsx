@@ -1,41 +1,44 @@
-// Benchmark progress for the Logbook: a ring with the share of the board's benchmarks
-// the user has sent. "Show grades" expands one bar per grade (sent of total), hardest
-// grade on top; collapsed by default so the Logbook's ascents stay near the top.
+// Benchmark progress, the upper half of Home's Benchmarks section: a ring with the share of
+// the board's benchmarks the user has sent. "Show grades" expands one bar per grade (sent of
+// total), hardest grade on top; collapsed by default so Home stays short.
 //
-// Expanded, the card has two modes. "All grades" (the default): the ring and count cover
+// Expanded, it has two modes. "All grades" (the default): the ring and count cover
 // every benchmark on the board, while the bars stop at the user's hardest send — the grades
-// above it are all empty and would only make the card long. "Custom": the catalog
+// above it are all empty and would only make the list long. "Custom": the catalog
 // filter's grade buttons set a range, and the ring, count and bars all follow it.
 // The mode and the expanded state are remembered per device, the custom range per board.
 //
 // Totals come from the cached catalog slab for the board's current angle — a cache read
-// only, the Logbook never starts a slab download. With no cached slab (or no benchmarks)
-// the card renders nothing.
+// only, it never starts a slab download. With no cached slab (or no benchmarks) there are
+// no rows, and the section leaves this half out.
 
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import { GradeRangeBadges } from '../board/GradeRangeBadges'
 import { GradeRangeButtons } from '../board/GradeRangeButtons'
 import type { GradeRange } from '../board/gradeRange'
-import { FONT_GRADES } from '../board/grades'
-import { defaultAngle, type CatalogBoardDef } from '../board/boards'
+import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
+import type { BenchmarkEvent } from '../catalog/benchmarkNewsStore'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from '../catalog/catalogSearch'
-import { readSlab, type CatalogProblem } from '../catalog/catalogSync'
+import { readSlabBenchmarks, type CatalogProblem } from '../catalog/catalogSync'
 import { DEFAULT_FILTERS } from '../catalog/filters'
 import {
   benchmarkRows,
-  clampRange,
+  type BenchmarkGradeRow,
   defaultRange,
+  EVERY_GRADE,
   gradeSpan,
   loadExpanded,
   loadMode,
   loadRange,
+  pickedGrades,
+  rangeText,
   rowsInRange,
   saveExpanded,
   saveMode,
@@ -49,85 +52,122 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS
 /** Shortest track, in percent, so a grade with very few benchmarks is still visible. */
 const MIN_TRACK = 6
 
-interface Props {
-  board: CatalogBoardDef
-  /** The user's sent problem ids on this board. */
-  sentIds: ReadonlySet<string>
-}
-
 const MODES: { value: RangeMode; label: string }[] = [
   { value: 'all', label: 'All grades' },
   { value: 'custom', label: 'Custom' },
 ]
 
-/** Render with `key={board.layoutId}` so the custom range reloads on a board switch. */
-export function BenchmarkProgressCard({ board, sentIds }: Props) {
-  const navigate = useNavigate()
-  const gradesId = useId()
-  const angle = getAngle(board)
-  const activeHoldSetsRaw = getActiveHoldSetsRaw(board.layoutId)
+/** The benchmarks last read, so on the way back to Home the section is drawn at once. Read
+ *  again at every visit: a catalog sync can have changed them. */
+let lastRead: { key: string; benchmarks: CatalogProblem[] } | null = null
 
-  // The slab's benchmarks, tagged with the slab they belong to so a board/angle switch
-  // never counts the previous slab's rows while the new one loads.
-  const slabKey = `${board.layoutId}_${angle}`
-  const [slab, setSlab] = useState<{ key: string; benchmarks: CatalogProblem[] } | null>(null)
+/** The board's benchmarks per grade at its angle, with how many of them are in `sentIds`.
+ *  Undefined until the cache has answered; empty when it holds none. Null `sentIds` (the
+ *  climber's sends are not known) gives no rows, but signed in the cache is read all the same,
+ *  so they are there with the logbook. `confirmed`, the new
+ *  benchmarks last brought up to date from the server, has the cache read again when others
+ *  are: they are in it only from then on. */
+export function useBenchmarkProgress(
+  board: CatalogBoardDef,
+  sentIds: ReadonlySet<string> | null,
+  { signedIn = true, confirmed = null }: { signedIn?: boolean; confirmed?: BenchmarkEvent[] | null } = {},
+): BenchmarkGradeRow[] | undefined {
+  const { layoutId } = board
+  const angle = getAngle(board)
+  const activeHoldSetsRaw = getActiveHoldSetsRaw(layoutId)
+
+  // Tagged with the slab they belong to so a board/angle switch never counts the previous
+  // slab's rows while the new one loads.
+  const slabKey = `${layoutId}_${angle}`
+  const [read, setRead] = useState(lastRead)
+  // By id, and kept while the next list is on its way: a fetch that brings the same ones costs
+  // no second read.
+  const [brought, setBrought] = useState('')
+  const confirmedIds = confirmed?.map((e) => e.sourceCatalogId).join() ?? brought
+  if (confirmedIds !== brought) setBrought(confirmedIds)
   useEffect(() => {
+    if (!signedIn) return
     let cancelled = false
-    readSlab(board.layoutId, angle)
-      .then((problems) => {
-        if (!cancelled) setSlab({ key: slabKey, benchmarks: problems.filter((p) => p.is_benchmark) })
-      })
-      .catch(() => {
-        /* no cache → no card */
+    readSlabBenchmarks(layoutId, angle)
+      .catch((): CatalogProblem[] => []) // no cache → no progress
+      .then((benchmarks) => {
+        if (cancelled) return
+        const next = { key: slabKey, benchmarks }
+        // Not an empty one: the catalog may be here by the next visit, and the new benchmarks
+        // would be drawn before the progress above them.
+        lastRead = benchmarks.length > 0 ? next : null
+        setRead(next)
       })
     return () => {
       cancelled = true
     }
-  }, [board.layoutId, angle, slabKey])
+  }, [signedIn, layoutId, angle, slabKey, brought])
 
-  const allRows = useMemo(() => {
-    if (!slab || slab.key !== slabKey) return []
+  return useMemo(() => {
+    if (!sentIds) return []
+    if (read?.key !== slabKey) return undefined
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
-    return benchmarkRows(slab.benchmarks, sentIds, (holds) => isClimbable(membership, holds, active))
-  }, [slab, slabKey, board.membershipResource, activeHoldSetsRaw, sentIds])
+    return benchmarkRows(read.benchmarks, sentIds, (holds) => isClimbable(membership, holds, active))
+  }, [read, slabKey, board.membershipResource, activeHoldSetsRaw, sentIds])
+}
+
+/** The All grades / Custom choice and the custom range, as remembered on this device. */
+export interface GradeChoice {
+  mode: RangeMode
+  picked: GradeRange | null
+  changeMode: (next: RangeMode) => void
+  changeRange: (next: GradeRange) => void
+}
+
+/** Use in a component with `key={layoutId}`, so the custom range reloads on a board switch. */
+export function useGradeChoice(layoutId: number): GradeChoice {
+  const [mode, setMode] = useState<RangeMode>(loadMode)
+  const [picked, setPicked] = useState<GradeRange | null>(() => loadRange(layoutId))
+  return {
+    mode,
+    picked,
+    changeMode: (next) => {
+      saveMode(next)
+      setMode(next)
+    },
+    changeRange: (next) => {
+      setPicked(next)
+      saveRange(layoutId, next)
+    },
+  }
+}
+
+interface Props {
+  board: CatalogBoardDef
+  /** From `useBenchmarkProgress`. */
+  rows: BenchmarkGradeRow[]
+  /** From `useGradeChoice`. */
+  choice: GradeChoice
+}
+
+export function BenchmarkProgress({ board, rows: allRows, choice: { mode, picked, changeMode, changeRange } }: Props) {
+  const navigate = useNavigate()
+  const gradesId = useId()
+  const angle = getAngle(board)
 
   const [expanded, setExpanded] = useState(loadExpanded)
-  const [mode, setMode] = useState<RangeMode>(loadMode)
-  const [picked, setPicked] = useState<GradeRange | null>(() => loadRange(board.layoutId))
 
   const span = gradeSpan(allRows)
   const upToHardest = defaultRange(allRows)
   if (!span || !upToHardest) return null
 
-  // A custom range starts out as "up to my hardest send" until a grade is tapped.
-  const custom = clampRange(picked, span) ?? upToHardest
+  const narrowed = pickedGrades(allRows, mode, picked)
+  const custom = narrowed ?? span
   const isCustom = mode === 'custom'
   // The bars: the custom range, or only up to the hardest send.
   const rows = rowsInRange(allRows, isCustom ? custom : upToHardest)
   const maxTotal = summarize(rows).maxTotal
   // The ring and count: the custom range, or the whole board.
   const summary = summarize(isCustom ? rows : allRows)
-  // Say what a smaller total covers, so it isn't mistaken for the whole board.
-  const rangeNote =
-    !isCustom || (custom[0] === span[0] && custom[1] === span[1])
-      ? ''
-      : custom[0] === custom[1]
-        ? ` · ${FONT_GRADES[custom[0]]}`
-        : ` · ${FONT_GRADES[custom[0]]} to ${FONT_GRADES[custom[1]]}`
 
   function toggleExpanded() {
     saveExpanded(!expanded)
     setExpanded(!expanded)
-  }
-
-  function changeMode(next: RangeMode) {
-    saveMode(next)
-    setMode(next)
-  }
-
-  function changeRange(next: GradeRange) {
-    setPicked(next)
-    saveRange(board.layoutId, next)
   }
 
   /** Open the catalog on this grade's benchmarks the user hasn't sent yet. */
@@ -149,7 +189,7 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
   }
 
   return (
-    <section aria-label="Benchmark progress" className="mb-4 rounded-lg border border-border p-3">
+    <div className="p-3">
       <div className="flex items-center gap-3">
         <div
           role="img"
@@ -177,12 +217,33 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
           </span>
         </div>
 
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">Benchmarks</h2>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {summary.sent} of {summary.total} sent
-            {rangeNote}
-          </p>
+        {/* Wraps: on a small phone the pill goes under the count. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div className="whitespace-nowrap">
+            <p className="text-sm font-semibold tabular-nums">
+              {summary.sent} of {summary.total} sent
+            </p>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {summary.total - summary.sent} left
+              {hasAngleChoice(board) && ` at ${angle}°`}
+            </p>
+          </div>
+
+          {/* Says what a smaller total covers, so it isn't mistaken for the whole board, and that
+              the new ones are filtered too. after: a taller touch target than the pill. */}
+          {narrowed && (
+            <button
+              type="button"
+              aria-label={`Grade filter: ${rangeText(narrowed)}`}
+              aria-expanded={expanded}
+              aria-controls={gradesId}
+              onClick={toggleExpanded}
+              className="relative flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-primary/10 pr-2.5 pl-2 text-xs font-semibold whitespace-nowrap text-primary tabular-nums transition-colors outline-none after:absolute after:-inset-y-2 after:inset-x-0 hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-primary/20 dark:text-blue-200 dark:hover:bg-primary/30"
+            >
+              <SlidersHorizontal aria-hidden className="size-3.5" />
+              {rangeText(narrowed)}
+            </button>
+          )}
         </div>
 
         <Button
@@ -236,7 +297,7 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
                   <GradeRangeButtons
                     span={span}
                     value={custom}
-                    onChange={(next) => changeRange(next ?? span)}
+                    onChange={(next) => changeRange(next ?? EVERY_GRADE)}
                     className="-mx-3 px-3"
                   />
                 </div>
@@ -275,6 +336,6 @@ export function BenchmarkProgressCard({ board, sentIds }: Props) {
           </ul>
         </div>
       )}
-    </section>
+    </div>
   )
 }

@@ -7,7 +7,7 @@
 //   sessions, without avatars);
 // • the import by login (`HomeImport`): a banner for the people it is open to who have not
 //   used it, then the status of their request and how it ended;
-// • the board's new benchmarks (`NewBenchmarks`), hidden when there are none;
+// • the board's benchmarks (`BenchmarksSection`): how many are sent, and the new ones;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
 //   state (`NoAscents`). While the import above has something to show, that appears only to
@@ -47,9 +47,9 @@ import { useResumableSessions } from '../sessions/useResumableSessions'
 import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { BenchmarksSection } from './BenchmarksSection'
 import { HomeImport } from './HomeImport'
 import { lastSessionDay } from './lastSessionDay'
-import { NewBenchmarks } from './NewBenchmarks'
 import { resumeRowText } from './resumeRowText'
 import { sectionTitle } from './sectionTitle'
 import { useHomeImport } from './useHomeImport'
@@ -85,7 +85,7 @@ export function HomeScreen() {
       <BoardCard board={board} />
       <ResumeSessions />
       <HomeImport view={homeImport} />
-      <NewBenchmarks board={board} />
+      <BenchmarksSection board={board} />
       <LastSessionOrSignIn board={board} importAbove={homeImport.card !== null || homeImport.pending} />
     </div>
   )

@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, setActiveHoldSetsRaw, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { holdSetContext } from '../board/holdSetMembership'
+import { FONT_GRADES } from '../board/grades'
 import type { Ascent } from '../logbook/ascents'
+import { saveMode, saveRange } from '../logbook/benchmarkProgress'
 import type { Session, SessionMember } from '../sessions/sessionsTypes'
 
 const h = vi.hoisted(() => ({
@@ -25,6 +27,8 @@ const h = vi.hoisted(() => ({
   noRecent: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
   /** Catalog fields of a cached problem, by id, over the bare entry every id gets. */
   problems: {} as Record<string, Record<string, unknown>>,
+  /** The benchmarks this device's catalog holds, for the progress half. */
+  slabBenchmarks: [] as unknown[],
   pullProblems: vi.fn(),
   refreshRecent: vi.fn(async (_layoutId: number, _angle: number) => {}),
   /** The section lists what was added after this. */
@@ -79,7 +83,7 @@ vi.mock('../sessions/sessionNav', () => ({
 }))
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
-  useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
+  useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null, complete: h.ascentsStatus === 'loaded' }),
 }))
 const cachedProblems = (ids: string[]) =>
   new Map(
@@ -90,6 +94,7 @@ const cachedProblems = (ids: string[]) =>
 vi.mock('../catalog/catalogSync', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
+  readSlabBenchmarks: async () => h.slabBenchmarks,
   /** `pullProblems` changes what is cached, and says whether the server answered. */
   pullCatalogProblems: async (ids: string[]) => ((await h.pullProblems(ids)) ? cachedProblems(ids) : null),
 }))
@@ -193,6 +198,7 @@ beforeEach(() => {
   h.cachedHolds = undefined
   h.recent = {}
   h.problems = {}
+  h.slabBenchmarks = []
   h.pullProblems.mockReset().mockResolvedValue(true)
   h.importView = { card: null, pending: false }
   h.navigate.mockClear()
@@ -248,6 +254,125 @@ describe('HomeScreen — the board card', () => {
     const card = within(screen.getByRole('region', { name: boardByLayoutId(MB2024)!.name }))
     expect(card.getByText('Browse problems')).toBeInTheDocument()
     expect(card.queryByRole('button', { name: /new benchmark/ })).toBeNull()
+  })
+})
+
+describe('HomeScreen — the Benchmarks section', () => {
+  const benchmark = (id: string) => ({
+    source_catalog_id: id,
+    layout_id: MB2024,
+    angle: 40,
+    name: id,
+    grade: '6C',
+    is_benchmark: true,
+    holds: [],
+  })
+  const section = () => screen.findByRole('region', { name: 'Benchmarks' })
+  const sentOne = () => [ascent('a', '2026-12-17T20:00:00Z', { sourceCatalogId: 'b1' })]
+
+  it('shows the progress above the new ones, in one card', async () => {
+    h.slabBenchmarks = [benchmark('b1'), benchmark('b2'), benchmark('n1')]
+    h.ascents = sentOne()
+    newBenchmarks(40, ['n1'])
+    render(<HomeScreen />)
+    const progress = within(await section()).getByText('1 of 3 sent')
+    expect(within(await section()).getByText('2 left at 40°')).toBeInTheDocument()
+    const news = await newSection()
+    expect(within(news).getByRole('heading', { name: '1 new' })).toBeInTheDocument()
+    expect(await section()).toContainElement(news)
+    expect(progress.compareDocumentPosition(news) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  describe('with grades picked', () => {
+    const ord = (grade: string) => FONT_GRADES.indexOf(grade)
+    const fold = (name: RegExp) => screen.findByRole('button', { name })
+    /** b1 is a sent 6C, and the new ones have the given grades; b2 and b3 widen the span. */
+    function withPicked(range: [string, string], news: Record<string, string>) {
+      h.slabBenchmarks = [benchmark('b1'), { ...benchmark('b2'), grade: '6B+' }, { ...benchmark('b3'), grade: '7B' }]
+      h.ascents = sentOne()
+      newBenchmarks(40, Object.keys(news))
+      for (const [id, grade] of Object.entries(news)) h.problems[id].grade = grade
+      saveMode('custom')
+      saveRange(MB2024, [ord(range[0]), ord(range[1])])
+      render(<HomeScreen />)
+    }
+
+    it('folds away the new ones in other grades, and clears only once they are unfolded', async () => {
+      withPicked(['6C', '6C+'], { n1: '7A', n2: '6C', n3: '7B', n4: '6C+' })
+      const news = await newSection()
+      expect(within(news).getByRole('heading', { name: '4 new' })).toBeInTheDocument()
+      expect(within(news).getByRole('button', { name: 'View all 4 new benchmarks' })).toBeInTheDocument()
+      expect(listedNames(news)).toEqual(['Problem n2', 'Problem n4'])
+      expect(within(news).queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+
+      const row = await fold(/^2 more in other grades$/)
+      expect(row).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(row)
+      expect(row).toHaveAttribute('aria-expanded', 'true')
+      expect(listedNames(news).sort()).toEqual(['Problem n1', 'Problem n2', 'Problem n3', 'Problem n4'])
+      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    })
+
+    it('says so when none is in them', async () => {
+      withPicked(['6B+', '6B+'], { n1: '7A' })
+      const news = await newSection()
+      expect(within(news).getByRole('heading', { name: '1 new' })).toBeInTheDocument()
+      expect(within(news).queryByText('Problem n1')).toBeNull()
+      fireEvent.click(await fold(/^None in 6B\+\. 1 in another grade$/))
+      expect(listedNames(news)).toEqual(['Problem n1'])
+    })
+
+    it('has no fold when all of them are, and none with All grades', async () => {
+      withPicked(['6C', '6C'], { n1: '6C', n2: '6C' })
+      const news = await newSection()
+      expect(listedNames(news)).toEqual(['Problem n1', 'Problem n2'])
+      expect(screen.queryByRole('button', { name: /other grade/ })).toBeNull()
+      expect(within(news).getByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    })
+
+    it('follows a change of the choice at once, and folds again', async () => {
+      withPicked(['6B+', '6B+'], { n1: '7A', n2: '6C' })
+      const news = await newSection()
+      fireEvent.click(await fold(/^None in 6B\+/))
+      fireEvent.click(screen.getByRole('button', { name: 'Show grades' }))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Grade range' })).getByRole('button', { name: '6C' }))
+      expect(listedNames(news)).toEqual(['Problem n2'])
+      expect(await fold(/^1 more in another grade$/)).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(screen.getByRole('button', { name: 'All grades' }))
+      expect(listedNames(news)).toHaveLength(2)
+      expect(screen.queryByRole('button', { name: /another grade/ })).toBeNull()
+    })
+  })
+
+  it('shows only the progress with nothing new', async () => {
+    h.slabBenchmarks = [benchmark('b1'), benchmark('b2')]
+    h.ascents = sentOne()
+    render(<HomeScreen />)
+    expect(within(await section()).getByText('1 of 2 sent')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'New benchmarks' })).toBeNull()
+  })
+
+  it.each([
+    ['signed out', () => void (h.status = 'signedOut')],
+    ['with nothing logged on this board', () => void (h.ascents = [ascent('a', '2026-12-17T20:00:00Z', { boardLayoutId: 7 })])],
+    ['without the board’s catalog on this device', () => void (h.slabBenchmarks = [])],
+  ])('shows only the new ones %s', async (_, change) => {
+    h.slabBenchmarks = [benchmark('b1')]
+    h.ascents = sentOne()
+    newBenchmarks(40, ['n1'])
+    change()
+    render(<HomeScreen />)
+    await newSection()
+    expect(screen.queryByText(/ of \d+ sent/)).toBeNull()
+  })
+
+  it('counts nothing until the logbook is known', async () => {
+    h.slabBenchmarks = [benchmark('b1')]
+    h.ascents = sentOne()
+    h.ascentsStatus = 'loading'
+    render(<HomeScreen />)
+    await act(async () => {})
+    expect(screen.queryByRole('region', { name: 'Benchmarks' })).toBeNull()
   })
 })
 

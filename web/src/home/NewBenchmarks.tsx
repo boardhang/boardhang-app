@@ -1,11 +1,15 @@
-// Home's "New benchmarks" section: the active board's new benchmarks at its angle, in the
-// catalog's own rows. It lists the ones climbable on the hold sets on the wall that the
-// climber has not sent, the ones around their top grade first.
+// The new benchmarks in Home's Benchmarks section (`BenchmarksSection`): the active board's
+// at its angle, in the catalog's own rows, under a "5 new" strip. It lists the ones
+// climbable on the hold sets on the wall that the climber has not sent, the ones around
+// their top grade first.
 //
 // A benchmark stays for 30 days from the first visit to Home that could show it, so someone
 // back after two months gets everything added while they were away (the store keeps the
 // visits and says where the list starts). It leaves earlier when the climber sends it, or
-// clears the section with the button beside the heading; opening one does not remove it.
+// clears the list with the button in the strip; opening one does not remove it.
+// With grades picked in the progress half, the ones in other grades are folded away under a
+// row that says how many there are; the strip keeps counting them all. The clear button comes
+// once they are unfolded: it clears those too.
 // A row opens its problem among those benchmarks. With more than three, "All N" opens them
 // all; that also clears the catalog banner, which would otherwise announce the same
 // benchmarks above them.
@@ -15,12 +19,14 @@
 // are no longer benchmarks. While one is missing and the server has not answered, the clear
 // button stays away: it would also clear the ones still on their way, which nobody has seen.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { X } from 'lucide-react'
+import { ChevronDown, Sparkles, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import type { CatalogBoardDef } from '../board/boards'
+import { GRADE_FILTER_FLOOR, gradeIndex } from '../board/grades'
+import type { GradeRange } from '../board/gradeRange'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
 import {
   type BenchmarkEvent,
@@ -30,45 +36,64 @@ import {
   recordNewBenchmarksVisit,
   refreshRecentBenchmarks,
   useHomeVisitor,
-  useNewBenchmarksSince,
   useRecentBenchmarks,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
 import { getCatalogProblemsByIds, pullCatalogProblems, type CatalogProblem } from '../catalog/catalogSync'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
+import { rangeText } from '../logbook/benchmarkProgress'
 import { sendsKnown } from '../logbook/sendsKnown'
 import { useSessionQueue } from '../sessions/queueStore'
 import { clearAllMemberStatus, useSessions } from '../sessions/sessionsStore'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
-import { sectionTitle } from './sectionTitle'
 
 /** Problems shown before the link to the rest. */
 const NEW_BENCHMARK_ROWS = 3
 
-interface Listed {
+export interface Listed {
   problems: CatalogProblem[]
   /** The date to clear the section through: the newest of `problems`. Null while the catalog
    *  still owes us one, or the list may lack older ones: a clear would take those too. */
   clearThrough: string | null
   /** Everything the list depends on has answered, so it is final, empty or not. */
   settled: boolean
+  /** The benchmarks whose problems the server has answered for, now in the catalog cache too. */
+  confirmed: BenchmarkEvent[] | null
 }
-const WAITING: Listed = { problems: [], clearThrough: null, settled: false }
 
-export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
+/** The "5 new" strip and the first rows. Render only with something listed. */
+export function NewBenchmarks({
+  board,
+  since,
+  listed: { problems, clearThrough },
+  grades,
+}: {
+  board: CatalogBoardDef
+  /** Where the list starts, from `useNewBenchmarksSince`. */
+  since: string
+  /** From `useNewBenchmarks`. */
+  listed: Listed
+  /** The grades picked in the progress half; null for all of them. */
+  grades: GradeRange | null
+}) {
   const navigate = useNavigate()
   const angle = getAngle(board)
-  const since = useNewBenchmarksSince(board.layoutId, angle)
-  const { problems, clearThrough } = useNewBenchmarks(board, angle, since)
   // A swipe on a row queues it for the active session; the row's marker is what confirms it.
   const { activeSession } = useSessions()
   const { activeItems } = useSessionQueue(activeSession?.id ?? null)
   const queuedIds = useMemo(() => new Set(activeItems.map((i) => i.sourceCatalogId)), [activeItems])
-  if (problems.length === 0) return null
 
   const count = problems.length
+  const inGrades = grades ? problems.filter((p) => isInGrades(p, grades)) : problems
+  const others = grades ? problems.filter((p) => !isInGrades(p, grades)) : []
+  // Unfolded for the grades picked at the time: picking others folds the rest away again.
+  const othersId = useId()
+  const [unfoldedFor, setUnfoldedFor] = useState<string | null>(null)
+  const gradesText = grades ? rangeText(grades) : ''
+  const unfolded = unfoldedFor === gradesText
   const openView = (problem: string) => {
     const target = catalogNavTarget(board)
     // The view opens with every filter reset, and in a session on this board the status chips
@@ -80,12 +105,25 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
     })
   }
 
+  const row = (p: CatalogProblem) => (
+    <CatalogRow
+      key={p.source_catalog_id}
+      problem={p}
+      board={board}
+      isNewBenchmark
+      isQueued={queuedIds.has(p.source_catalog_id)}
+      onSelect={() => openView(p.source_catalog_id)}
+    />
+  )
+
   return (
-    <section aria-label="New benchmarks" className="space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className={sectionTitle}>New benchmarks</h2>
-        {/* The negative margins keep the heading's line as tall as the other sections'. */}
-        <div className="-my-2 -mr-2 flex items-center gap-1">
+    <section aria-label="New benchmarks">
+      <div className="flex min-h-10 items-center justify-between gap-3 border-b border-border bg-muted pr-1 pl-3">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold tabular-nums">
+          <Sparkles aria-hidden strokeWidth={2.5} className="size-3.5 text-benchmark" />
+          {count} new
+        </h3>
+        <div className="flex items-center gap-1">
           {count > NEW_BENCHMARK_ROWS && (
             <Button
               variant="link"
@@ -100,7 +138,7 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
               All {count}
             </Button>
           )}
-          {clearThrough !== null && (
+          {clearThrough !== null && (others.length === 0 || unfolded) && (
             <Button
               variant="ghost"
               size="icon"
@@ -113,26 +151,51 @@ export function NewBenchmarks({ board }: { board: CatalogBoardDef }) {
           )}
         </div>
       </div>
-      <div className="overflow-hidden rounded-xl border *:last:border-b-0">
-        {problems.slice(0, NEW_BENCHMARK_ROWS).map((p) => (
-          <CatalogRow
-            key={p.source_catalog_id}
-            problem={p}
-            board={board}
-            isNewBenchmark
-            isQueued={queuedIds.has(p.source_catalog_id)}
-            onSelect={() => openView(p.source_catalog_id)}
-          />
-        ))}
-      </div>
+      {inGrades.length > 0 && (
+        <div className="*:last:border-b-0">{inGrades.slice(0, NEW_BENCHMARK_ROWS).map(row)}</div>
+      )}
+      {others.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            aria-controls={othersId}
+            onClick={() => setUnfoldedFor(unfolded ? null : gradesText)}
+            className={cn(
+              'flex min-h-11 w-full items-center justify-between gap-3 px-3 text-left text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground',
+              inGrades.length > 0 && 'border-t border-border/50',
+            )}
+          >
+            {othersText(others.length, inGrades.length > 0 ? null : gradesText)}
+            <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform', unfolded && 'rotate-180')} />
+          </button>
+          {unfolded && (
+            <div id={othersId} className="border-t border-border/50 *:last:border-b-0">
+              {others.map(row)}
+            </div>
+          )}
+        </>
+      )}
     </section>
   )
+}
+
+/** Grades below the filter's lowest count as that one, as in the progress half. */
+function isInGrades(problem: CatalogProblem, [lo, hi]: GradeRange): boolean {
+  const grade = Math.max(gradeIndex(problem.grade), GRADE_FILTER_FLOOR)
+  return grade >= lo && grade <= hi
+}
+
+/** `emptyGrades`: the picked grades when none of the new ones is in them. */
+function othersText(count: number, emptyGrades: string | null): string {
+  const where = count === 1 ? 'in another grade' : 'in other grades'
+  return emptyGrades === null ? `${count} more ${where}` : `None in ${emptyGrades}. ${count} ${where}`
 }
 
 /** The slab's benchmarks added after `since` that are climbable on the wall's hold sets and
  *  not sent by the climber, in the section's order. Empty until the benchmarks, the catalog
  *  cache and, signed in, the logbook have all answered. */
-function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): Listed {
+export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string): Listed {
   const { layoutId } = board
   const [visit, setVisit] = useState<Visit | null>(null)
   // Best-effort: offline, or with the fetch failing, the section shows what it last fetched.
@@ -167,7 +230,7 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
   const known = sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
 
   const listed = useMemo((): Listed => {
-    if (!known) return WAITING
+    if (!known) return { problems: [], clearThrough: null, settled: false, confirmed }
     const sent = new Set(ascents.filter((a) => a.sent && a.boardLayoutId === layoutId).map((a) => a.sourceCatalogId))
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
     const from = Date.parse(since)
@@ -180,12 +243,13 @@ function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: string):
       if (!problem?.is_benchmark || sent.has(sourceCatalogId) || !isClimbable(membership, problem.holds, active)) return []
       return [{ problem, createdAt }]
     })
-    if (listed.length === 0) return { problems: [], clearThrough: null, settled }
+    if (listed.length === 0) return { problems: [], clearThrough: null, settled, confirmed }
     return {
       problems: orderNewBenchmarks(listed, topGradeIndex(ascents, layoutId)),
       // The events come newest first, so the first listed is the newest.
       clearThrough: settled && reachesBackTo(events, since) ? listed[0].createdAt : null,
       settled,
+      confirmed,
     }
   }, [known, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
 

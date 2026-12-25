@@ -386,6 +386,19 @@ export async function readSlab(layoutId: number, angle: number): Promise<Catalog
   )
 }
 
+/** A slab's cached benchmarks, in no particular order: Home reads them at every visit, and
+ *  sorting a whole slab (`readSlab`) is the slow part on a big board. */
+export async function readSlabBenchmarks(layoutId: number, angle: number): Promise<CatalogProblem[]> {
+  const db = await openDB()
+  try {
+    const index = db.transaction(STORE, 'readonly').objectStore(STORE).index('slab')
+    const problems = await requestResult<CatalogProblem[]>(index.getAll(IDBKeyRange.only([layoutId, angle])))
+    return problems.filter((p) => p.is_benchmark)
+  } finally {
+    db.close()
+  }
+}
+
 function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()

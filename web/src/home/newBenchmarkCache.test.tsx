@@ -39,19 +39,19 @@ vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: {
 import { addBoard, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
 import { countSlab, readSlab, syncSlab } from '../catalog/catalogSync'
-import { NewBenchmarks } from './NewBenchmarks'
+import { BenchmarksSection } from './BenchmarksSection'
 
 it('lists its benchmarks without leaving a catalog of only those behind', async () => {
   addBoard(3)
   setAngle(3, 40)
-  const { unmount } = render(<NewBenchmarks board={boardByLayoutId(3)!} />)
+  const { unmount } = render(<BenchmarksSection board={boardByLayoutId(3)!} />)
   expect(await screen.findByText('Alpha')).toBeInTheDocument()
   // The Logbook's progress card and the catalog's first load take any cached row as the board's.
   expect(await readSlab(3, 40)).toEqual([])
   expect(await countSlab(3, 40)).toBe(0)
   unmount()
   // Back on Home they are there at once.
-  render(<NewBenchmarks board={boardByLayoutId(3)!} />)
+  render(<BenchmarksSection board={boardByLayoutId(3)!} />)
   expect(screen.getByText('Alpha')).toBeInTheDocument()
   // And stay while the benchmarks are fetched again: the cache still has none of them.
   let gone = false
