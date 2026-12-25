@@ -1,13 +1,13 @@
 // The Home tab, at `/`: where the app opens once a board is added. Top to bottom:
 //
+// • the "Join a session" row, for a session a friend started (hidden while one is active);
 // • the active board's card — its picture, angle and hold sets; the whole card opens the
-//   catalog, and while the board has unseen new benchmarks an amber chip takes the place
-//   of its "Browse problems" line;
+//   catalog;
 // • sessions to resume, each with its members' avatars (the boards drawer lists the same
 //   sessions, without avatars);
-// • the "Join a session" row, for a session a friend started (hidden while one is active);
 // • the import by login (`HomeImport`): a banner for the people it is open to who have not
 //   used it, then the status of their request and how it ended;
+// • the board's new benchmarks (`NewBenchmarks`), hidden when there are none;
 // • the newest day of the user's logbook on this board, in the Logbook's own rows with a
 //   "View more" link under them, or, with nothing logged on it, the Logbook tab's empty
 //   state (`NoAscents`). While the import above has something to show, that appears only to
@@ -22,19 +22,13 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight, Sparkles } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { getActiveHoldSetsRaw, getAngle, getOtherAngle, useBoardStore } from '../board/boardStore'
 import { boardByLayoutId, type CatalogBoardDef } from '../board/boards'
 import { filterableSetIds, holdSetContext } from '../board/holdSetMembership'
 import { BoardPicture } from '../boards/BoardPicture'
 import { setupSummary } from '../boards/boardDisplay'
-import {
-  markSeen,
-  refreshBenchmarkNews,
-  unseenCount,
-  useBenchmarkNewsVersion,
-} from '../catalog/benchmarkNewsStore'
-import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
+import { catalogNavTarget } from '../catalog/catalogNav'
 import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
@@ -55,15 +49,15 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { HomeImport } from './HomeImport'
 import { lastSessionDay } from './lastSessionDay'
+import { NewBenchmarks } from './NewBenchmarks'
 import { resumeRowText } from './resumeRowText'
+import { sectionTitle } from './sectionTitle'
 import { useHomeImport } from './useHomeImport'
 
 const NO_SESSIONS: Session[] = []
 
 /** The board picture's height on the card, the same for every board (a Mini's is wider). */
 const CARD_PICTURE_HEIGHT = 84
-
-const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
 
 /** Climbs shown under "Last session". */
 const LAST_SESSION_ROWS = 3
@@ -87,10 +81,11 @@ export function HomeScreen() {
 
   return (
     <div className="flex flex-1 flex-col gap-5 pt-1">
+      {!activeSession && <JoinSessionRow />}
       <BoardCard board={board} />
       <ResumeSessions />
-      {!activeSession && <JoinSessionRow />}
       <HomeImport view={homeImport} />
+      <NewBenchmarks board={board} />
       <LastSessionOrSignIn board={board} importAbove={homeImport.card !== null || homeImport.pending} />
     </div>
   )
@@ -154,30 +149,10 @@ function BoardCard({ board }: { board: CatalogBoardDef }) {
     getActiveHoldSetsRaw(board.layoutId),
   )
 
-  // Best-effort fetch of this slab's benchmark news; offline it just shows no chip.
-  useEffect(() => {
-    void refreshBenchmarkNews([{ layoutId: board.layoutId, angle }])
-  }, [board.layoutId, angle])
-  const newsVersion = useBenchmarkNewsVersion()
-  const newCount = useMemo(() => {
-    void newsVersion
-    return unseenCount(board.layoutId, angle)
-  }, [newsVersion, board.layoutId, angle])
-
-  // The chip does what the catalog banner's "View" does: open the new-benchmarks view,
-  // then mark them seen (the view's search is built first, from the old watermark).
-  const openNew = () => {
-    const target = catalogNavTarget(board)
-    void navigate({ ...target, search: { ...target.search, ...newBenchmarksSearch(board.layoutId, angle) } })
-    markSeen(board.layoutId, angle)
-  }
-
   const details = setupSummary(angle, active.size, filterableSetIds(membership).length)
-  const newLabel = newCount === 1 ? '1 new benchmark' : `${newCount} new benchmarks`
   const g = board.geometry
 
-  // The whole card opens the catalog: a full-size button sits under the content, and the
-  // chip sits above it so a tap on the chip opens the new benchmarks instead.
+  // The whole card opens the catalog: a full-size button sits under the content.
   return (
     <section aria-label={board.name} className="relative flex items-center gap-3 rounded-xl border py-3 pr-3.5 pl-3">
       <button
@@ -195,21 +170,9 @@ function BoardCard({ board }: { board: CatalogBoardDef }) {
       <div className="pointer-events-none flex min-w-0 flex-1 flex-col items-start">
         <h1 className="w-full truncate text-base font-semibold">{board.name}</h1>
         <p className="text-sm text-muted-foreground">{details}</p>
-        {newCount > 0 ? (
-          <button
-            type="button"
-            onClick={openNew}
-            aria-label={`View ${newLabel}`}
-            className="pointer-events-auto relative z-10 mt-2 inline-flex items-center gap-1.5 rounded-full bg-benchmark/15 py-1 pr-2.5 pl-2 text-sm font-semibold whitespace-nowrap text-amber-800 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-amber-300"
-          >
-            <Sparkles aria-hidden className="size-3.5 text-benchmark" />
-            {newLabel}
-          </button>
-        ) : (
-          <span aria-hidden className="mt-1.5 text-sm font-semibold text-primary">
-            Browse problems
-          </span>
-        )}
+        <span aria-hidden className="mt-1.5 text-sm font-semibold text-primary">
+          Browse problems
+        </span>
       </div>
       <ChevronRight aria-hidden className="pointer-events-none size-4.5 shrink-0 text-muted-foreground" />
     </section>

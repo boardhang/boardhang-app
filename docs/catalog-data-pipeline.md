@@ -463,6 +463,9 @@ high-water mark to that page's newest `updated_at`. Consequences worth keeping:
   next sync resumes from the cursor instead of re-downloading the whole board.
 - Individual pages are retried twice with a short backoff before the pull gives up, so one blip
   in a 20-page board doesn't discard the 19 good pages.
+- A re-pull or a rebuild overtakes a sync that is still running: that one stops and returns
+  `superseded: true`. Otherwise it would write its later cursor back, and the rows before it would
+  never be fetched.
 - `syncSlab` still never throws — it returns `{ synced: false, error }`. `error` is the message, so
   a repeatable failure is diagnosable rather than showing up as a mysteriously short catalog.
 
@@ -470,7 +473,7 @@ Three levels of repair, weakest first:
 
 | Level | Entry point | What it does |
 | --- | --- | --- |
-| Delta | screen mount (`useSlab`) | pull rows newer than the cursor |
+| Delta | screen mount, or news of a benchmark the open catalog lacks (`useSlab`) | pull rows newer than the cursor |
 | Re-pull | catalog pull-to-refresh (`resyncSlab`) | reset the cursor, re-`put` every row (additive) |
 | Rebuild | Settings → Catalog cache (`rebuildSlab`) | delete one slab's rows **and** cursor, then download it again |
 

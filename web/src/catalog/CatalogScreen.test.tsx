@@ -6,6 +6,7 @@ import { dismissLastOpened } from './lastOpenedStore'
 import { addBoard } from '../board/boardStore'
 import { FONT_GRADES } from '../board/grades'
 import { renderWithRouter } from '../test/renderWithRouter'
+import { toast } from 'sonner'
 import { useSlab } from './useSlab'
 import { useAscents, useEnsureAscentsLoaded } from '../logbook/ascents'
 import type { Ascent } from '../logbook/ascents'
@@ -81,8 +82,53 @@ const SLAB = [
   problem('c', 'HiddenC', 0, [H(4, 5)]),
 ]
 
+/** The listed problems the server still has, for the view's check of the ones this device lacks. */
+const live = vi.hoisted(() => ({ pull: vi.fn(), /** Which of them the cache holds after a sync. */ held: [] as string[] }))
+vi.mock('./catalogSync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./catalogSync')>()),
+  pullCatalogProblems: (ids: string[]) => live.pull(ids),
+  getCatalogProblemsByIds: async (ids: string[]) =>
+    new Map(ids.filter((id) => live.held.includes(id)).map((id) => [id, {}])),
+}))
+
+// The gesture itself is tested with its hook; here a test pulls by calling what it would.
+const pull = vi.hoisted(() => ({ refresh: async () => {} }))
+vi.mock('./usePullToRefresh', () => ({
+  usePullToRefresh: (_anchor: unknown, onRefresh: () => Promise<void>) => {
+    pull.refresh = onRefresh
+    return { distance: 0, armed: false, refreshing: false }
+  },
+}))
+vi.mock('sonner', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('sonner')>()),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+}))
+
 // Feed CatalogScreen a controllable slab instead of the async cache/sync layer.
 vi.mock('./useSlab', () => ({ useSlab: vi.fn() }))
+
+// The ?newSince view's ids come from the server.
+const newsMock = vi.hoisted(() => ({
+  ids: [] as string[],
+  /** What the server's answer waits for, and whether it is an error. */
+  gate: null as Promise<void> | null,
+  error: false,
+  /** The slab's unseen benchmarks, for the banner. */
+  unseen: [] as string[],
+  markSeen: vi.fn(),
+  /** What Home last fetched. */
+  held: [] as Array<{ sourceCatalogId: string; createdAt: string }>,
+}))
+vi.mock('./benchmarkNewsStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./benchmarkNewsStore')>()),
+  fetchEventIdsSince: async () => {
+    await newsMock.gate
+    return newsMock.error ? { ids: [], error: true } : { ids: newsMock.ids, error: false }
+  },
+  recentBenchmarks: () => newsMock.held,
+  filterNewsIds: (_layoutId: number, _angle: number, keep: (id: string) => boolean) => newsMock.unseen.filter(keep),
+  markSeen: () => newsMock.markSeen(),
+}))
 
 // Control the logbook store the sent-check derives from. addAttemptTries is also
 // exported here (used by ProblemDetail when a problem opens), so the mock keeps it.
@@ -190,7 +236,9 @@ beforeEach(() => {
   // slab this suite uses so an open in one test doesn't leak the bar into the next.
   dismissLastOpened(LAYOUT, ANGLE)
   vi.clearAllMocks()
-  vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+  live.held = []
+  live.pull.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, {}])))
+  vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
   // clearAllMocks keeps mockReturnValue overrides, so reset the auth + ascents stubs
   // to their defaults each test (else a signed-in / ascent-heavy test leaks forward).
   vi.mocked(useAuth).mockReturnValue(authValue('signedOut'))
@@ -327,7 +375,7 @@ describe('CatalogScreen — last-opened bar', () => {
 
 describe('CatalogScreen — deep-linked problem loading', () => {
   it('shows a loading state for a deep-linked problem while its slab is still syncing', async () => {
-    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
     addBoard(LAYOUT)
     renderWithRouter(`/board/${LAYOUT}/catalog?problem=782b2b3b`)
     // The slab hasn't resolved, so the drawer opens on a spinner rather than nothing.
@@ -536,7 +584,7 @@ describe('CatalogScreen — setter filter over routing', () => {
     { ...problem('c', 'HiddenC', 0, [H(4, 5)]), setter: 'Alice' },
   ]
   const useSetterSlab = () =>
-    vi.mocked(useSlab).mockReturnValue({ problems: slab, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useSlab).mockReturnValue({ problems: slab, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
 
   it('narrows the list to the selected setter from a ?setter= deep link', async () => {
     addBoard(LAYOUT)
@@ -563,6 +611,300 @@ describe('CatalogScreen — setter filter over routing', () => {
   })
 })
 
+describe('CatalogScreen — the ?newSince view', () => {
+  const view = `/board/${LAYOUT}/catalog?newSince=2026-12-01T00:00:00.000Z`
+  beforeEach(() => {
+    newsMock.ids = ['a', 'b', 'c']
+    newsMock.gate = null
+    newsMock.error = false
+    newsMock.held = []
+    // 'c' has lost its benchmark status since.
+    const problems = SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id !== 'c' }))
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useAuth).mockReturnValue(authValue('signedInWithProfile'))
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [ascent()], error: null })
+  })
+
+  it('lists the benchmarks among them, sent ones too', async () => {
+    renderWithRouter(view)
+    expect(await screen.findByText('Showing new benchmarks')).toBeInTheDocument()
+    expect(screen.getByText('Visible')).toBeInTheDocument()
+    expect(screen.getByText('HiddenB')).toBeInTheDocument()
+    expect(screen.queryByText('HiddenC')).toBeNull()
+  })
+
+  it('from Home leaves out the sent ones, until "Show all"', async () => {
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Showing new benchmarks')).toBeInTheDocument()
+    expect(screen.getByText('HiddenB')).toBeInTheDocument()
+    expect(screen.queryByText('Visible')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(await screen.findByText('Visible')).toBeInTheDocument()
+    expect(screen.getByText('HiddenC')).toBeInTheDocument()
+  })
+
+  it('from Home keeps the open problem when its send is logged', async () => {
+    renderWithRouter(`${view}&newUnsent=1&problem=a`)
+    expect(await screen.findByRole('heading', { name: 'Visible' })).toBeInTheDocument()
+    // Still in the list it pages through, beside the unsent one.
+    await waitFor(() => expect(screen.getByRole('button', { name: /previous problem/i })).toBeEnabled())
+  })
+
+  it('from Home lists what Home held while the server is asked, and when it cannot be reached', async () => {
+    newsMock.held = [
+      { sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' },
+      { sourceCatalogId: 'd', createdAt: '2026-11-20T10:00:00+00:00' }, // from before the view starts
+    ]
+    const problems = ['a', 'b', 'd'].map((id) => ({ ...problem(id, `Problem ${id}`, 0), is_benchmark: true }))
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loaded', ascents: [], error: null })
+    newsMock.error = true
+    let answer = () => {}
+    newsMock.gate = new Promise((resolve) => (answer = resolve))
+    renderWithRouter(`${view}&newUnsent=1`)
+    const onlyHeld = () => {
+      expect(screen.getByText('Showing new benchmarks')).toBeInTheDocument()
+      expect(screen.getByText('Problem b')).toBeInTheDocument()
+      expect(screen.queryByText('Problem a')).toBeNull()
+      expect(screen.queryByText('Problem d')).toBeNull()
+    }
+    await screen.findByText('Problem b')
+    onlyHeld()
+    await act(async () => answer())
+    onlyHeld()
+  })
+
+  it('from Home says so when none are left to send', async () => {
+    newsMock.ids = ['a']
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('No new benchmarks left to send')).toBeInTheDocument()
+  })
+
+  it('from Home never says none are left when one is only out of sight', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    // Hidden by a filter.
+    const first = renderWithRouter(`${view}&newUnsent=1&stars=1`)
+    expect(await screen.findByText('No new benchmarks match your filters')).toBeInTheDocument()
+    first.unmount()
+    // Not on this device, and the catalog could not be synced.
+    const resync = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
+    const second = renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    second.unmount()
+    // Here, but from before it became a benchmark.
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
+    const third = renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    third.unmount()
+    // Not on this device yet, and being fetched.
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh: vi.fn().mockResolvedValue(false) })
+    resync.mockReturnValue(new Promise(() => {}))
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+  })
+
+  it('downloads the catalog again when it lacks even one that the server still has', async () => {
+    newsMock.ids = ['a', 'x']
+    const resync = vi.fn().mockReturnValue(new Promise(() => {}))
+    const problems = [{ ...SLAB[0], is_benchmark: true }]
+    vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    const { unmount } = renderWithRouter(`${view}&problem=x`)
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+    expect(live.pull).toHaveBeenCalledWith(['x'])
+    // The one that was opened is on its way.
+    expect(await screen.findByText('Loading problem…')).toBeInTheDocument()
+    unmount()
+    // Retired: there is nothing to fetch.
+    resync.mockClear()
+    live.pull.mockResolvedValue(new Map())
+    renderWithRouter(view)
+    await screen.findByText('Visible')
+    await act(() => new Promise<void>((r) => setTimeout(r, 50)))
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('says it could not load one the device lacks when the server cannot be asked, and asks again once online', async () => {
+    newsMock.held = [{ sourceCatalogId: 'x', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['x']
+    live.pull.mockResolvedValue(null)
+    const resync = vi.fn().mockReturnValue(new Promise(() => {}))
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    expect(resync).not.toHaveBeenCalled()
+    live.pull.mockResolvedValue(new Map([['x', {}]]))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+  })
+
+  it('fetches only the changes for one added, or made a benchmark, since the catalog was opened', async () => {
+    newsMock.ids = ['a', 'b', 'x']
+    live.held = ['a', 'b', 'x'] // what the sync brings
+    const resync = vi.fn().mockResolvedValue(true)
+    const refresh = vi.fn().mockResolvedValue(true)
+    for (const problems of [[{ ...SLAB[0], is_benchmark: true }], SLAB]) {
+      refresh.mockClear()
+      vi.mocked(useSlab).mockReturnValue({ problems, loading: false, degraded: false, resync, refresh })
+      const { unmount } = renderWithRouter(view)
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+      await act(() => new Promise<void>((r) => setTimeout(r, 30)))
+      unmount()
+    }
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('from Home also brings one that only the server’s list has', async () => {
+    newsMock.held = [{ sourceCatalogId: 'c', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['c', 'x']
+    live.held = ['c', 'x']
+    let answer = () => {}
+    newsMock.gate = new Promise((resolve) => (answer = resolve))
+    const refresh = vi.fn().mockResolvedValue(true)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh })
+    renderWithRouter(`${view}&newUnsent=1`)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await act(async () => answer())
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2))
+    await act(() => new Promise<void>((r) => setTimeout(r, 30)))
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts no download once it is closed', async () => {
+    newsMock.ids = ['x']
+    let answer = (_: Map<string, unknown>) => {}
+    live.pull.mockReturnValue(new Promise((r) => (answer = r)))
+    const resync = vi.fn().mockResolvedValue(true)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    const { unmount } = renderWithRouter(view)
+    await waitFor(() => expect(live.pull).toHaveBeenCalled())
+    unmount()
+    await act(async () => answer(new Map([['x', {}]])))
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('once online, syncs again for one it holds from before it became a benchmark', async () => {
+    newsMock.ids = ['a']
+    const refresh = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: SLAB, loading: false, degraded: true, resync: vi.fn().mockResolvedValue(false), refresh })
+    renderWithRouter(view)
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    await act(async () => {})
+    const before = refresh.mock.calls.length
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(refresh.mock.calls.length).toBe(before + 1))
+  })
+
+  it('goes on with a download that was cut short, not from the start', async () => {
+    const resync = vi.fn().mockResolvedValue(false)
+    const refresh = vi.fn().mockResolvedValue(false)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: true, resync, refresh })
+    renderWithRouter(view)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText("Couldn't load new benchmarks")).toBeInTheDocument()
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  it('from Home waits for the logbook, so a sent one never shows and then goes', async () => {
+    const logbook = (status: 'idle' | 'loading' | 'loaded' | 'error', ascents: Ascent[] = []) =>
+      vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status, ascents, error: null })
+    const open = () => renderWithRouter(`${view}&newUnsent=1`)
+    logbook('loading')
+    const loading = open()
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    expect(screen.queryByText('Visible')).toBeNull()
+    expect(screen.queryByText('HiddenB')).toBeNull()
+    expect(screen.getByTestId('catalog-loading')).toBeInTheDocument()
+    loading.unmount()
+    // Still restoring the session: signed out only for now.
+    logbook('idle')
+    vi.mocked(useAuth).mockReturnValue({ ...authValue('signedOut'), isRestoring: true })
+    const restoring = open()
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    restoring.unmount()
+    // One that failed to load holds nothing back, as on Home, and neither does being signed out.
+    vi.mocked(useAuth).mockReturnValue(authValue('signedInWithProfile'))
+    logbook('error')
+    const failed = open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+    failed.unmount()
+    // Nor does it while it is loaded again.
+    vi.mocked(useEnsureAscentsLoaded).mockReturnValue({ status: 'loading', ascents: [], error: null, failed: true })
+    const again = open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+    again.unmount()
+    logbook('idle')
+    vi.mocked(useAuth).mockReturnValue(authValue('signedOut'))
+    open()
+    expect(await screen.findByText('HiddenB')).toBeInTheDocument()
+  })
+
+  it('from Home still says loading when a pull to refresh takes over its fetch, which then says nothing', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    let overtaken = (_: null) => {}
+    const resync = vi.fn()
+      .mockReturnValueOnce(new Promise((r) => (overtaken = r)))
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce(null)
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: false, degraded: false, resync, refresh: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    await waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
+    act(() => void pull.refresh())
+    await act(async () => overtaken(null))
+    expect(screen.getByText('Loading new benchmarks…')).toBeInTheDocument()
+    await act(() => pull.refresh()) // overtaken in its turn
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('from Home says it is loading, not that none are left, until the catalog has been read', async () => {
+    newsMock.held = [{ sourceCatalogId: 'b', createdAt: '2026-12-20T10:00:00+00:00' }]
+    newsMock.ids = ['b']
+    vi.mocked(useSlab).mockReturnValue({ problems: [], loading: true, degraded: false, resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true) })
+    renderWithRouter(`${view}&newUnsent=1`)
+    expect(await screen.findByText('Loading new benchmarks…')).toBeInTheDocument()
+    expect(screen.queryByText('No new benchmarks left to send')).toBeNull()
+  })
+})
+
+describe('CatalogScreen — the new-benchmarks banner', () => {
+  const slab = (degraded: boolean) =>
+    vi.mocked(useSlab).mockReturnValue({
+      problems: SLAB.map((p) => ({ ...p, is_benchmark: p.source_catalog_id === 'a' })),
+      loading: false,
+      degraded,
+      resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true),
+    })
+  beforeEach(() => {
+    addBoard(LAYOUT)
+    return () => void (newsMock.unseen = [])
+  })
+
+  it('counts only what its view lists: not one that is no longer a benchmark', async () => {
+    slab(false)
+    newsMock.unseen = ['a', 'c']
+    renderWithRouter(`/board/${LAYOUT}/catalog`)
+    expect(await screen.findByRole('button', { name: 'View 1 new benchmark' })).toBeInTheDocument()
+    expect(newsMock.markSeen).not.toHaveBeenCalled()
+  })
+
+  it('with nothing to announce marks the news as seen, but not on a copy that could not be synced', async () => {
+    newsMock.unseen = ['c']
+    slab(true)
+    const { unmount } = renderWithRouter(`/board/${LAYOUT}/catalog`)
+    await screen.findByText('Visible')
+    expect(screen.queryByTestId('new-benchmarks-banner')).toBeNull()
+    expect(newsMock.markSeen).not.toHaveBeenCalled()
+    unmount()
+    slab(false)
+    renderWithRouter(`/board/${LAYOUT}/catalog`)
+    await screen.findByText('Visible')
+    await waitFor(() => expect(newsMock.markSeen).toHaveBeenCalled())
+  })
+})
+
 describe('CatalogScreen — quick filter taps', () => {
   it('keeps a grade tap when another filter is tapped before the screen has caught up', async () => {
     addBoard(LAYOUT)
@@ -570,7 +912,7 @@ describe('CatalogScreen — quick filter taps', () => {
       problems: [SLAB[0], { ...SLAB[1], grade: '7A' }],
       loading: false,
       degraded: false,
-      resync: vi.fn().mockResolvedValue(true),
+      resync: vi.fn().mockResolvedValue(true), refresh: vi.fn().mockResolvedValue(true),
     })
     const { router } = renderWithRouter(`/board/${LAYOUT}/catalog`)
     await screen.findByText('Visible')

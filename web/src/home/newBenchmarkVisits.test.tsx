@@ -1,0 +1,270 @@
+// Which visits to Home go on record, with the real benchmark-news store under the section: a
+// benchmark's 30 days must not start before Home could show it.
+
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { addBoard, setAngle } from '../board/boardStore'
+import { boardByLayoutId } from '../board/boards'
+
+type Answer = { data: Array<{ source_catalog_id: string; created_at: string }> | null; error: unknown }
+const h = vi.hoisted(() => ({
+  /** The server's answer to a request for the benchmarks. */
+  answer: null as unknown,
+  cached: new Map<string, unknown>(),
+  pullProblems: vi.fn(),
+  auth: 'signedOut',
+  /** The logbook read: one gate per request. */
+  logbook: [] as Array<(v: unknown) => void>,
+}))
+vi.mock('../supabase/client', () => {
+  const from = (table: string) => {
+    const b: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'is', 'gt', 'gte', 'lt', 'lte', 'or', 'order', 'range']) b[m] = () => b
+    b.limit = () => (table === 'ascents' ? b : Promise.resolve(h.answer))
+    // A save the server never answers: the climb stays in the list as logged on this device.
+    b.upsert = () => b
+    b.single = () => new Promise(() => {})
+    b.then = (ok: (v: unknown) => void) => void h.logbook.push(ok)
+    return b
+  }
+  return {
+    supabase: { from, auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } }, error: null }) } },
+    isConfigured: true,
+  }
+})
+vi.mock('@tanstack/react-router', async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  useNavigate: () => vi.fn(),
+}))
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: h.auth, isRestoring: false }) }))
+vi.mock('../sessions/sessionsStore', () => ({
+  useSessions: () => ({ activeSession: null }),
+  clearAllMemberStatus: vi.fn(),
+}))
+vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems: [] }) }))
+const cachedProblems = (ids: string[]) => new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)]))
+vi.mock('../catalog/catalogSync', () => ({
+  getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
+  pullCatalogProblems: async (ids: string[]) => {
+    const answer = await h.pullProblems()
+    return answer === true ? cachedProblems(ids) : answer || null
+  },
+}))
+vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
+
+import { __resetBenchmarkNewsForTests, syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
+import { createAscent, resetAscents } from '../logbook/ascents'
+import { NewBenchmarks } from './NewBenchmarks'
+
+const board = boardByLayoutId(3)!
+const visits = () => localStorage.getItem('benchmarkHome_anon_3_40')
+const events = (...ids: string[]): Answer => ({
+  data: ids.map((id) => ({ source_catalog_id: id, created_at: new Date(Date.now() - 86_400_000).toISOString() })),
+  error: null,
+})
+const cache = (id: string) =>
+  h.cached.set(id, { source_catalog_id: id, name: id, grade: '6B', repeats: 0, is_benchmark: true, holds: [] })
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+
+beforeEach(() => {
+  __resetBenchmarkNewsForTests()
+  localStorage.clear()
+  window.dispatchEvent(new StorageEvent('storage'))
+  addBoard(3)
+  setAngle(3, 40)
+  h.cached.clear()
+  h.pullProblems.mockReset().mockResolvedValue(true)
+})
+
+const visibility = (v: string) => Object.defineProperty(document, 'visibilityState', { configurable: true, value: v })
+const added = (id: string, iso: string): Answer => ({ data: [{ source_catalog_id: id, created_at: iso }], error: null })
+/** Answer the logbook read that is waiting, or the next one. */
+const answerLogbook = async (answer: unknown) => {
+  await waitFor(() => expect(h.logbook.length).toBeGreaterThan(0))
+  await act(async () => h.logbook.splice(0).forEach((ok) => ok(answer)))
+  await settle()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  resetAscents()
+  h.auth = 'signedOut'
+  h.logbook = []
+  visibility('visible')
+})
+afterEach(() => vi.useRealTimers())
+
+describe('visits to Home', () => {
+  it('count once the listed benchmarks are in the catalog cache', async () => {
+    h.answer = events('v1')
+    cache('v1')
+    render(<NewBenchmarks board={board} />)
+    await screen.findByText('v1')
+    await waitFor(() => expect(visits()).not.toBeNull())
+  })
+
+  it('count when there is nothing to list', async () => {
+    h.answer = events()
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(visits()).not.toBeNull())
+  })
+
+  it('do not count while a benchmark could not be fetched, and do once it has been', async () => {
+    h.answer = events('v2')
+    h.pullProblems.mockResolvedValueOnce(false)
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(visits()).toBeNull()
+    h.pullProblems.mockImplementationOnce(async () => {
+      cache('v2')
+      return true
+    })
+    act(() => void window.dispatchEvent(new Event('online')))
+    await screen.findByText('v2')
+    await waitFor(() => expect(visits()).not.toBeNull())
+  })
+
+  it('do not count when Home is left before the benchmark arrives', async () => {
+    h.answer = events('v3')
+    let arrive = () => {}
+    h.pullProblems.mockImplementation(() => new Promise((r) => (arrive = () => r(true))))
+    const { unmount } = render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.pullProblems).toHaveBeenCalled())
+    unmount()
+    cache('v3')
+    await act(async () => arrive())
+    await settle()
+    expect(visits()).toBeNull()
+  })
+
+  it('do not count in a hidden tab whose connection returns, so nothing added there runs out unseen', async () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    h.answer = events()
+    const { unmount } = render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(visits()).not.toBeNull())
+    cache('v4')
+    h.answer = added('v4', '2026-12-31T12:00:00+00:00')
+    visibility('hidden')
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await settle()
+    unmount()
+    visibility('visible')
+    vi.setSystemTime(new Date('2027-02-05T10:00:00Z'))
+    render(<NewBenchmarks board={board} />)
+    expect(await screen.findByText('v4')).toBeInTheDocument()
+  })
+
+  it('count signed in only once the logbook has answered and the section shows', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v5')
+    cache('v5')
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    await settle()
+    expect(screen.queryByText('v5')).toBeNull()
+    expect(visits()).toBeNull()
+    await answerLogbook({ data: [], count: 0, error: null })
+    expect(await screen.findByText('v5')).toBeInTheDocument()
+    await waitFor(() => expect(visits()).not.toBeNull())
+  })
+
+  it('do not count when the server cannot be reached, though the list fetched before shows', async () => {
+    h.answer = events('v6')
+    cache('v6')
+    const first = render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(visits()).not.toBeNull())
+    first.unmount()
+    const before = visits()
+    h.answer = { data: null, error: { message: 'offline' } }
+    vi.setSystemTime(Date.now() + 5 * 86_400_000)
+    render(<NewBenchmarks board={board} />)
+    await screen.findByText('v6')
+    await settle()
+    expect(visits()).toBe(before)
+  })
+})
+
+describe('a cache that was not brought up to date', () => {
+  it('does not undo what the server said when the benchmarks are fetched again', async () => {
+    const row = (id: string, at: string, is_benchmark: boolean) => ({
+      source_catalog_id: id, name: id, grade: '6B', repeats: 0, is_benchmark, holds: [], updated_at: at,
+    })
+    h.answer = events('w1', 'w2', 'w3')
+    h.cached.set('w1', row('w1', '2026-01-01', false)) // from before it became a benchmark
+    h.cached.set('w2', row('w2', '2026-01-01', true)) // retired since
+    h.cached.set('w3', row('w3', '2026-01-01', true))
+    h.pullProblems.mockResolvedValueOnce(
+      new Map([['w1', row('w1', '2026-02-01', true)], ['w3', row('w3', '2026-02-01', true)]]),
+    )
+    render(<NewBenchmarks board={board} />)
+    await screen.findByText('w1')
+    await waitFor(() => expect(screen.queryByText('w2')).toBeNull())
+    // Then the catalog synced and found that w3 has lost its status; Home's own check fails.
+    h.cached.set('w3', row('w3', '2026-03-01', false))
+    h.pullProblems.mockResolvedValue(false)
+    h.answer = events('w1', 'w2', 'w3')
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(screen.queryByText('w3')).toBeNull())
+    await settle()
+    expect(screen.getByText('w1')).toBeInTheDocument()
+    expect(screen.queryByText('w2')).toBeNull()
+  })
+})
+
+describe('the clear button after signing in', () => {
+  it('waits for a list that reaches back as far as this account’s does', async () => {
+    h.answer = events('v9')
+    cache('v9')
+    // This account was last here 60 days ago, so its list starts then; signed out it is 30 days.
+    const last = new Date(Date.now() - 60 * 86_400_000).toISOString()
+    localStorage.setItem('benchmarkHome_u_3_40', JSON.stringify({ visits: [last], clearedAt: null }))
+    render(<NewBenchmarks board={board} />)
+    await screen.findByRole('button', { name: 'Clear new benchmarks' })
+    h.answer = { data: null, error: { message: 'offline' } }
+    act(() => syncBenchmarkNewsIdentity('u'))
+    await settle()
+    expect(screen.getByText('v9')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    h.answer = events('v9')
+    act(() => void window.dispatchEvent(new Event('online')))
+    expect(await screen.findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+  })
+})
+
+describe('the section with a logbook that failed to load', () => {
+  it('stays while the logbook is loaded again', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v7')
+    cache('v7')
+    render(<NewBenchmarks board={board} />)
+    const failure = { data: null, count: null, error: { message: 'offline' } }
+    await answerLogbook(failure)
+    expect(await screen.findByText('v7')).toBeInTheDocument()
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    expect(screen.getByText('v7')).toBeInTheDocument()
+    await answerLogbook(failure)
+    expect(screen.getByText('v7')).toBeInTheDocument()
+  })
+})
+
+describe('a climb logged while the logbook first loads', () => {
+  it('does not stand for the whole logbook: sent benchmarks stay out, and no visit counts', async () => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events('v8')
+    cache('v8')
+    render(<NewBenchmarks board={board} />)
+    await waitFor(() => expect(h.logbook).toHaveLength(1))
+    await act(async () => {
+      void createAscent({
+        id: 'new', date: new Date().toISOString(), sourceCatalogId: 'other', problemName: 'Other', problemGrade: '6B',
+        votedGrade: '6B', tries: 1, stars: 0, comment: '', sent: true, boardLayoutId: 3,
+      })
+    })
+    await settle()
+    expect(screen.queryByText('v8')).toBeNull()
+    expect(localStorage.getItem('benchmarkHome_anon_3_40')).toBeNull()
+  })
+})

@@ -5,8 +5,11 @@ import {
   clearSlab,
   countSlab,
   fetchCatalogDeltas,
+  getCatalogProblemsByIds,
+  pullCatalogProblems,
   readSlab,
   rebuildSlab,
+  resyncSlab,
   syncSlab,
 } from './catalogSync'
 
@@ -18,15 +21,29 @@ const h = vi.hoisted(() => ({
   pages: [] as Record<string, unknown>[][],
   failFrom: [] as number[],
   rangeCalls: [] as number[],
+  /** The server's rows by id, for `in()`; null = it cannot be reached. */
+  byId: {} as Record<string, Record<string, unknown>> | null,
+  inCalls: [] as string[][],
 }))
 
 vi.mock('../supabase/client', () => {
+  let cursor = ''
   const builder: Record<string, unknown> = {
     from: () => builder,
     select: () => builder,
     eq: () => builder,
-    gte: () => builder,
+    gte: (_col: string, value: string) => {
+      cursor = value
+      return builder
+    },
     order: () => builder,
+    in: (_col: string, ids: string[]) => {
+      h.inCalls.push(ids)
+      const { byId } = h
+      return Promise.resolve(
+        byId ? { data: ids.flatMap((id) => byId[id] ?? []), error: null } : { data: null, error: { message: 'offline' } },
+      )
+    },
     range: (from: number) => {
       h.rangeCalls.push(from)
       if (h.failFrom.includes(from)) {
@@ -34,7 +51,8 @@ vi.mock('../supabase/client', () => {
       }
       // Pages are indexed by cumulative offset, matching the caller's `from += page.length`.
       let offset = 0
-      for (const page of h.pages) {
+      const pages = h.pages.map((page) => page.filter((row) => String(row.updated_at) >= cursor))
+      for (const page of pages.filter((p) => p.length > 0)) {
         if (offset === from) return Promise.resolve({ data: page, error: null })
         offset += page.length
       }
@@ -246,5 +264,94 @@ describe('syncSlab cache maintenance', () => {
     const recovered = await syncSlab(7, 40)
     expect(recovered.synced).toBe(true)
     expect(recovered.problems).toHaveLength(1)
+  })
+
+  it('a rebuild started while a sync writes a page still gets every row', async () => {
+    h.pages = ['a', 'b', 'c'].map((id, i) => [catalogRow(id, `2026-01-0${i + 1}T00:00:00+00:00`)])
+    const put = IDBObjectStore.prototype.put
+    let rebuild: Promise<unknown> | null = null
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, row) {
+      if ((row as { source_catalog_id: string }).source_catalog_id === 'b') rebuild ??= rebuildSlab(7, 40)
+      return put.call(this, row)
+    })
+    await syncSlab(7, 40)
+    await rebuild
+    spy.mockRestore()
+    expect(rebuild).not.toBeNull()
+    expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('resyncSlab over a running sync', () => {
+  it('keeps its place when it fails partway, so the next sync goes on from there', async () => {
+    const row = (id: string, i: number) => catalogRow(id, `2026-01-0${i}T00:00:00+00:00`)
+    await clearSlab(7, 40)
+    // A cache that lacks the older rows, with its cursor past them.
+    h.pages = [[row('c', 3)]]
+    await syncSlab(7, 40)
+    h.pages = [[row('a', 1)], [row('b', 2)], [row('c', 3)]]
+    h.failFrom = [1]
+    const put = IDBObjectStore.prototype.put
+    let resync: ReturnType<typeof resyncSlab> | null = null
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value) {
+      resync ??= resyncSlab(7, 40)
+      return put.call(this, value)
+    })
+    const overtaken = await syncSlab(7, 40)
+    expect((await resync!).synced).toBe(false)
+    spy.mockRestore()
+    expect(overtaken).toMatchObject({ synced: false, superseded: true })
+    h.failFrom = []
+    await syncSlab(7, 40)
+    expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('pullCatalogProblems', () => {
+  const ids = async (...wanted: string[]) => [...(await getCatalogProblemsByIds(wanted)).keys()]
+  beforeEach(() => {
+    h.inCalls = []
+    h.byId = {}
+  })
+
+  it('brings missing rows, updates held ones and drops retired ones, and leaves the cursor', async () => {
+    h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00', { is_benchmark: true }), catalogRow('b', '2026-01-01T00:00:00+00:00')]]
+    await syncSlab(7, 40)
+    const cursor = localStorage.getItem(CURSOR_KEY)
+    h.byId = {
+      a: catalogRow('a', '2026-02-01T00:00:00+00:00', { is_benchmark: false }),
+      b: catalogRow('b', '2026-02-01T00:00:00+00:00', { deleted: true }),
+      c: catalogRow('c', '2026-02-01T00:00:00+00:00'),
+    }
+    expect([...(await pullCatalogProblems(['a', 'b', 'c']))!.keys()]).toEqual(['a', 'c'])
+    expect(await ids('a', 'b', 'c')).toEqual(['a', 'c'])
+    expect((await getCatalogProblemsByIds(['a'])).get('a')?.is_benchmark).toBe(false)
+    expect(localStorage.getItem(CURSOR_KEY)).toBe(cursor)
+  })
+
+  it('keeps a held row that is newer than the answer', async () => {
+    h.pages = [[catalogRow('a', '2026-03-01T00:00:00+00:00', { deleted: false, name: 'new' })]]
+    await syncSlab(7, 40)
+    h.byId = { a: catalogRow('a', '2026-02-01T00:00:00+00:00', { name: 'old' }) }
+    await pullCatalogProblems(['a'])
+    expect((await getCatalogProblemsByIds(['a'])).get('a')?.name).toBe('new')
+  })
+
+  it('does not bring back one that a sync has removed meanwhile', async () => {
+    h.pages = [[catalogRow('a', '2026-01-01T00:00:00+00:00')]]
+    await syncSlab(7, 40)
+    // Retired after the server read it for this answer, and the catalog has synced past that.
+    h.pages = [[catalogRow('a', '2026-03-01T00:00:00+00:00', { deleted: true }), catalogRow('z', '2026-03-02T00:00:00+00:00')]]
+    await syncSlab(7, 40)
+    h.byId = { a: catalogRow('a', '2026-01-01T00:00:00+00:00') }
+    await pullCatalogProblems(['a'])
+    expect(await ids('a', 'z')).toEqual(['z'])
+  })
+
+  it('asks in short requests, and says when the server cannot be reached', async () => {
+    await pullCatalogProblems(Array.from({ length: 250 }, (_, i) => `p${i}`))
+    expect(h.inCalls.map((c) => c.length)).toEqual([100, 100, 50])
+    h.byId = null
+    expect(await pullCatalogProblems(['a'])).toBeNull()
   })
 })
