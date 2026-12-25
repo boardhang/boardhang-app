@@ -171,7 +171,8 @@ bottom:
 - **Benchmarks** (`home/BenchmarksSection.tsx`): one card in two halves, hidden when both are
   empty. On top, how many of the board's benchmarks the climber has sent, with the grades behind a
   chevron ([data-model-and-logging.md](data-model-and-logging.md)). It needs a signed-in climber
-  with something logged on this board, and the board's catalog on the device; the new ones wait
+  with something logged on this board, a logbook that has loaded, and the board's catalog on the
+  device; the new ones wait
   for it, so nothing moves down as it arrives. Below it, the new benchmarks:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.

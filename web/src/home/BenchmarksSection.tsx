@@ -18,7 +18,6 @@ import { cn } from '@/lib/utils'
 import { useEnsureAscentsLoaded } from '../logbook/ascents'
 import { pickedGrades } from '../logbook/benchmarkProgress'
 import { BenchmarkProgress, useBenchmarkProgress, useGradeChoice } from '../logbook/BenchmarkProgressRows'
-import { sendsKnown } from '../logbook/sendsKnown'
 import { NewBenchmarks, useNewBenchmarks } from './NewBenchmarks'
 import { sectionTitle } from './sectionTitle'
 
@@ -32,7 +31,10 @@ function Section({ board }: { board: CatalogBoardDef }) {
   const angle = getAngle(board)
   const since = useNewBenchmarksSince(layoutId, angle)
   const listed = useNewBenchmarks(board, angle, since)
-  const progress = useBenchmarkProgress(board, useSentIds(layoutId))
+  const progress = useBenchmarkProgress(board, useSentIds(layoutId), {
+    signedIn: useAuth().status !== 'signedOut',
+    confirmed: listed.confirmed,
+  })
   const choice = useGradeChoice(layoutId)
 
   if (progress === undefined) return null
@@ -61,11 +63,12 @@ function Section({ board }: { board: CatalogBoardDef }) {
 }
 
 /** The problems the climber has sent on this board. Null when there is no progress to show:
- *  signed out, the logbook not known yet, or nothing logged on the board. */
+ *  signed out, nothing logged on the board, or the logbook not loaded yet. A load that failed
+ *  is not enough, as it is for the new ones: a climb logged since would count as the only one. */
 function useSentIds(layoutId: number): ReadonlySet<string> | null {
   const { status, isRestoring } = useAuth()
-  const { status: logbookStatus, ascents, failed } = useEnsureAscentsLoaded()
-  const known = status !== 'signedOut' && sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
+  const { ascents, complete } = useEnsureAscentsLoaded()
+  const known = status !== 'signedOut' && !isRestoring && complete === true
   return useMemo(() => {
     if (!known) return null
     const onBoard = ascents.filter((a) => a.boardLayoutId === layoutId)

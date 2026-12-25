@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boardByLayoutId } from '../board/boards'
 import { FONT_GRADES } from '../board/grades'
@@ -134,6 +134,20 @@ describe('BenchmarkProgress', () => {
     tapGrade('7B')
     tapGrade('7B')
     expect(screen.getByText('2 of 5 sent')).toBeInTheDocument()
+  })
+
+  it('keeps every grade picked when the board later has harder benchmarks', async () => {
+    await renderExpanded()
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    tapGrade('7A')
+    tapGrade('7A')
+    expect(filterPill()).toBeNull()
+    cleanup()
+
+    slab = [...SLAB, problem('h', '7C')]
+    render(<Progress sentIds={SENT} />)
+    expect(await screen.findByText('2 of 6 sent')).toBeInTheDocument()
+    expect(filterPill()).toBeNull()
   })
 
   it('has a filter pill only while some grades are left out, and it opens the grades', async () => {

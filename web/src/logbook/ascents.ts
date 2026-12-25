@@ -111,6 +111,9 @@ export interface AscentsState {
   error: string | null
   /** The last load that ended failed. Still true while the logbook is loaded again. */
   failed?: boolean
+  /** `ascents` is this user's whole logbook, kept up to date by later loads. Still true when one
+   *  of those fails; false while all there is are climbs logged since the first load failed. */
+  complete?: boolean
 }
 
 let state: AscentsState = { status: 'idle', ascents: [], error: null }
@@ -365,7 +368,7 @@ export async function loadAscents(): Promise<void> {
   if (!user.userId) {
     retireLoad()
     shownUserId = null
-    setState({ status: 'loaded', ascents: [], error: null })
+    setState({ status: 'loaded', ascents: [], error: null, complete: false })
     return
   }
   if (loadInFlight && loadInFlight.userId !== user.userId) resetAscents()
@@ -473,7 +476,7 @@ async function readAndPublish(
   for (const write of load.writes) write.readByLoad = { row: readById.get(write.id) }
   loadInFlight = null
   shownUserId = load.userId
-  setState({ status: 'loaded', ascents: withLocalWrites(rows, load.writes), error: null })
+  setState({ status: 'loaded', ascents: withLocalWrites(rows, load.writes), error: null, complete: true })
   load.end()
 }
 
@@ -484,7 +487,7 @@ export function resetAscents(): void {
   retireLoad()
   shownUserId = null
   openWrites.clear()
-  setState({ status: 'idle', ascents: [], error: null })
+  setState({ status: 'idle', ascents: [], error: null, complete: false })
 }
 
 /** The freshest rows known right now, WITHOUT waiting for a React re-render — event

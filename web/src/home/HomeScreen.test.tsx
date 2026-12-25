@@ -83,7 +83,7 @@ vi.mock('../sessions/sessionNav', () => ({
 }))
 vi.mock('../sessions/sessionRosters', () => ({ useSessionRosters: () => h.rosters }))
 vi.mock('../logbook/ascents', () => ({
-  useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null }),
+  useEnsureAscentsLoaded: () => ({ status: h.ascentsStatus, ascents: h.ascents, error: null, complete: h.ascentsStatus === 'loaded' }),
 }))
 const cachedProblems = (ids: string[]) =>
   new Map(

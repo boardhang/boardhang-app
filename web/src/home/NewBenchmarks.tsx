@@ -60,8 +60,9 @@ export interface Listed {
   clearThrough: string | null
   /** Everything the list depends on has answered, so it is final, empty or not. */
   settled: boolean
+  /** The benchmarks whose problems the server has answered for, now in the catalog cache too. */
+  confirmed: BenchmarkEvent[] | null
 }
-const WAITING: Listed = { problems: [], clearThrough: null, settled: false }
 
 /** The "5 new" strip and the first rows. Render only with something listed. */
 export function NewBenchmarks({
@@ -229,7 +230,7 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
   const known = sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
 
   const listed = useMemo((): Listed => {
-    if (!known) return WAITING
+    if (!known) return { problems: [], clearThrough: null, settled: false, confirmed }
     const sent = new Set(ascents.filter((a) => a.sent && a.boardLayoutId === layoutId).map((a) => a.sourceCatalogId))
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
     const from = Date.parse(since)
@@ -242,12 +243,13 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
       if (!problem?.is_benchmark || sent.has(sourceCatalogId) || !isClimbable(membership, problem.holds, active)) return []
       return [{ problem, createdAt }]
     })
-    if (listed.length === 0) return { problems: [], clearThrough: null, settled }
+    if (listed.length === 0) return { problems: [], clearThrough: null, settled, confirmed }
     return {
       problems: orderNewBenchmarks(listed, topGradeIndex(ascents, layoutId)),
       // The events come newest first, so the first listed is the newest.
       clearThrough: settled && reachesBackTo(events, since) ? listed[0].createdAt : null,
       settled,
+      confirmed,
     }
   }, [known, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
 

@@ -24,6 +24,7 @@ import type { GradeRange } from '../board/gradeRange'
 import { defaultAngle, hasAngleChoice, type CatalogBoardDef } from '../board/boards'
 import { getActiveHoldSetsRaw, getAngle } from '../board/boardStore'
 import { holdSetContext, isClimbable } from '../board/holdSetMembership'
+import type { BenchmarkEvent } from '../catalog/benchmarkNewsStore'
 import { CATALOG_SEARCH_DEFAULTS, filtersToSearch } from '../catalog/catalogSearch'
 import { readSlabBenchmarks, type CatalogProblem } from '../catalog/catalogSync'
 import { DEFAULT_FILTERS } from '../catalog/filters'
@@ -31,6 +32,7 @@ import {
   benchmarkRows,
   type BenchmarkGradeRow,
   defaultRange,
+  EVERY_GRADE,
   gradeSpan,
   loadExpanded,
   loadMode,
@@ -61,34 +63,45 @@ let lastRead: { key: string; benchmarks: CatalogProblem[] } | null = null
 
 /** The board's benchmarks per grade at its angle, with how many of them are in `sentIds`.
  *  Undefined until the cache has answered; empty when it holds none. Null `sentIds` (the
- *  climber's sends are not known) reads nothing and gives no rows. */
+ *  climber's sends are not known) gives no rows, but signed in the cache is read all the same,
+ *  so they are there with the logbook. `confirmed`, the new
+ *  benchmarks last brought up to date from the server, has the cache read again when others
+ *  are: they are in it only from then on. */
 export function useBenchmarkProgress(
   board: CatalogBoardDef,
   sentIds: ReadonlySet<string> | null,
+  { signedIn = true, confirmed = null }: { signedIn?: boolean; confirmed?: BenchmarkEvent[] | null } = {},
 ): BenchmarkGradeRow[] | undefined {
   const { layoutId } = board
   const angle = getAngle(board)
   const activeHoldSetsRaw = getActiveHoldSetsRaw(layoutId)
-  const wanted = sentIds !== null
 
   // Tagged with the slab they belong to so a board/angle switch never counts the previous
   // slab's rows while the new one loads.
   const slabKey = `${layoutId}_${angle}`
   const [read, setRead] = useState(lastRead)
+  // By id, and kept while the next list is on its way: a fetch that brings the same ones costs
+  // no second read.
+  const [brought, setBrought] = useState('')
+  const confirmedIds = confirmed?.map((e) => e.sourceCatalogId).join() ?? brought
+  if (confirmedIds !== brought) setBrought(confirmedIds)
   useEffect(() => {
-    if (!wanted) return
+    if (!signedIn) return
     let cancelled = false
     readSlabBenchmarks(layoutId, angle)
       .catch((): CatalogProblem[] => []) // no cache → no progress
       .then((benchmarks) => {
         if (cancelled) return
-        lastRead = { key: slabKey, benchmarks }
-        setRead(lastRead)
+        const next = { key: slabKey, benchmarks }
+        // Not an empty one: the catalog may be here by the next visit, and the new benchmarks
+        // would be drawn before the progress above them.
+        lastRead = benchmarks.length > 0 ? next : null
+        setRead(next)
       })
     return () => {
       cancelled = true
     }
-  }, [wanted, layoutId, angle, slabKey])
+  }, [signedIn, layoutId, angle, slabKey, brought])
 
   return useMemo(() => {
     if (!sentIds) return []
@@ -284,7 +297,7 @@ export function BenchmarkProgress({ board, rows: allRows, choice: { mode, picked
                   <GradeRangeButtons
                     span={span}
                     value={custom}
-                    onChange={(next) => changeRange(next ?? span)}
+                    onChange={(next) => changeRange(next ?? EVERY_GRADE)}
                     className="-mx-3 px-3"
                   />
                 </div>

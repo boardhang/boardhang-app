@@ -12,6 +12,10 @@ const h = vi.hoisted(() => ({
   answer: null as unknown,
   cached: new Map<string, unknown>(),
   pullProblems: vi.fn(),
+  /** The benchmarks of the slab in this device's catalog cache. */
+  slab: [] as unknown[],
+  /** Set to replace the read of `slab`. */
+  readSlab: null as (() => Promise<unknown[]>) | null,
   auth: 'signedOut',
   /** The logbook read: one gate per request. */
   logbook: [] as Array<(v: unknown) => void>,
@@ -44,7 +48,7 @@ vi.mock('../sessions/sessionsStore', () => ({
 vi.mock('../sessions/queueStore', () => ({ useSessionQueue: () => ({ activeItems: [] }) }))
 const cachedProblems = (ids: string[]) => new Map(ids.filter((id) => h.cached.has(id)).map((id) => [id, h.cached.get(id)]))
 vi.mock('../catalog/catalogSync', () => ({
-  readSlabBenchmarks: async () => [],
+  readSlabBenchmarks: async () => (h.readSlab ? h.readSlab() : h.slab),
   getCatalogProblemsByIds: async (ids: string[]) => cachedProblems(ids),
   pullCatalogProblems: async (ids: string[]) => {
     const answer = await h.pullProblems()
@@ -54,7 +58,7 @@ vi.mock('../catalog/catalogSync', () => ({
 vi.mock('../catalog/CatalogRow', () => ({ CatalogRow: ({ problem }: { problem: { name: string } }) => <p>{problem.name}</p> }))
 
 import { __resetBenchmarkNewsForTests, syncBenchmarkNewsIdentity } from '../catalog/benchmarkNewsStore'
-import { createAscent, resetAscents } from '../logbook/ascents'
+import { createAscent, getAscentsState, loadAscents, resetAscents } from '../logbook/ascents'
 import { BenchmarksSection } from './BenchmarksSection'
 
 const board = boardByLayoutId(3)!
@@ -74,6 +78,8 @@ beforeEach(() => {
   addBoard(3)
   setAngle(3, 40)
   h.cached.clear()
+  h.slab = []
+  h.readSlab = null
   h.pullProblems.mockReset().mockResolvedValue(true)
 })
 
@@ -248,6 +254,94 @@ describe('the section with a logbook that failed to load', () => {
     expect(screen.getByText('v7')).toBeInTheDocument()
     await answerLogbook(failure)
     expect(screen.getByText('v7')).toBeInTheDocument()
+  })
+})
+
+const logClimb = (sourceCatalogId: string) =>
+  act(async () => {
+    void createAscent({
+      id: 'new', date: new Date().toISOString(), sourceCatalogId, problemName: 'Logged', problemGrade: '6B',
+      votedGrade: '6B', tries: 1, stars: 0, comment: '', sent: true, boardLayoutId: 3,
+    })
+  })
+const benchmark = (id: string, grade = '6B') => ({ source_catalog_id: id, name: id, grade, is_benchmark: true, holds: [] })
+const ascentRow = (id: string) => ({
+  id: `row-${id}`, date: '2026-12-01T10:00:00+00:00', source_catalog_id: id, user_problem_id: null, problem_name: id,
+  problem_grade: '6B', voted_grade: '6B', tries: 1, stars: 0, comment: '', sent: true, board_layout_id: 3,
+})
+
+describe('the progress', () => {
+  beforeEach(() => {
+    h.auth = 'signedInWithProfile'
+    h.answer = events()
+    h.slab = [benchmark('s1'), benchmark('s2'), benchmark('s3')]
+  })
+
+  it('does not take a climb logged after the logbook failed to load for all of it', async () => {
+    render(<BenchmarksSection board={board} />)
+    await answerLogbook({ data: null, count: null, error: { message: 'offline' } })
+    await logClimb('s1')
+    await settle()
+    expect(screen.queryByText(/ of 3 sent/)).toBeNull()
+    act(() => void window.dispatchEvent(new Event('online')))
+    await answerLogbook({ data: [ascentRow('s2')], count: 1, error: null })
+    expect(await screen.findByText('2 of 3 sent')).toBeInTheDocument()
+  })
+
+  it('stays when a later load of the logbook fails', async () => {
+    render(<BenchmarksSection board={board} />)
+    await answerLogbook({ data: [ascentRow('s1')], count: 1, error: null })
+    expect(await screen.findByText('1 of 3 sent')).toBeInTheDocument()
+    act(() => void loadAscents())
+    await answerLogbook({ data: null, count: null, error: { message: 'offline' } })
+    expect(getAscentsState().status).toBe('error')
+    expect(screen.getByText('1 of 3 sent')).toBeInTheDocument()
+  })
+
+  it('is waited for after the catalog arrives, though Home was seen without it', async () => {
+    const slab = h.slab
+    h.slab = []
+    h.answer = events('s5')
+    cache('s5')
+    const first = render(<BenchmarksSection board={board} />)
+    await answerLogbook({ data: [ascentRow('s1')], count: 1, error: null })
+    expect(await screen.findByText('s5')).toBeInTheDocument()
+    first.unmount()
+    h.slab = slab
+    render(<BenchmarksSection board={board} />)
+    // Drawn now, the new ones would be pushed down by the progress.
+    expect(screen.queryByText('s5')).toBeNull()
+    expect(await screen.findByText('1 of 3 sent')).toBeInTheDocument()
+    expect(screen.getByText('s5')).toBeInTheDocument()
+  })
+
+  it('does not take the new ones away while it arrives after a logbook retry', async () => {
+    setAngle(3, 25) // a slab no test before this one has read
+    h.answer = events('s6')
+    cache('s6')
+    render(<BenchmarksSection board={board} />)
+    await answerLogbook({ data: null, count: null, error: { message: 'offline' } })
+    expect(await screen.findByText('s6')).toBeInTheDocument()
+    // A read of the catalog cache that starts only now does not answer.
+    h.readSlab = () => new Promise(() => {})
+    act(() => void window.dispatchEvent(new Event('online')))
+    await answerLogbook({ data: [ascentRow('s1')], count: 1, error: null })
+    expect(screen.getByText('s6')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3 sent')).toBeInTheDocument()
+  })
+
+  it('counts the new benchmarks this visit brought to the device', async () => {
+    h.answer = events('s4')
+    let arrive = () => {}
+    h.pullProblems.mockImplementation(() => new Promise((r) => (arrive = () => r(true))))
+    render(<BenchmarksSection board={board} />)
+    await answerLogbook({ data: [ascentRow('s1')], count: 1, error: null })
+    expect(await screen.findByText('1 of 3 sent')).toBeInTheDocument()
+    cache('s4')
+    h.slab = [...h.slab, benchmark('s4')]
+    await act(async () => arrive())
+    expect(await screen.findByText('s4')).toBeInTheDocument()
+    expect(await screen.findByText('1 of 4 sent')).toBeInTheDocument()
   })
 })
 

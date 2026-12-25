@@ -191,7 +191,10 @@ in the flash bucket.
   board (`logbookBenchmarkGrades_<layoutId>`), all in localStorage. Totals come from the cached
   catalog slab (no download is started; no cache → no progress) and count only benchmarks climbable
   with the installed hold sets. Tapping a grade opens the catalog on that grade's benchmarks not
-  yet sent.
+  yet sent. The count waits for a logbook load that succeeded: after a failed one, a climb logged
+  since would pass for the whole logbook. The slab is read again when Home has fetched new
+  benchmarks into it. Every grade picked in Custom is remembered as the whole scale, so a harder
+  benchmark added later is not left out.
 
 ## Settings live in `@AppStorage`, not SwiftData
 
