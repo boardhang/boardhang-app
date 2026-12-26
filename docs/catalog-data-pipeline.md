@@ -339,6 +339,14 @@ matches): 6 white horses and SHRIMPLY PIZZLES (existing rows, unflagged; SHRIMPL
 Turkey Naps (hand id). Flag, grade, repeats and stars pinned on all twenty-one (counts from the
 official app). The other eight slabs had the same benchmark totals as the app's own screen that day.
 
+Entered this way on 2026-12-26, Mini MoonBoard 2025 at 40°, checked against the official app's whole
+benchmark list (361, which the snapshot now matches): 3:8 The Road to Isengard, HRSB, La Panda, Ramp
+up, Save Room and Ship of fools (existing rows, unflagged; 3:8 The Road to Isengard 6B → 6B+, HRSB
+and La Panda 6A+ → 6B, Save Room 7A → 6C+); Champagne & Condom, D.R.E.A.M., desde el sofá 🛋️,
+Impossible Soul and White guys can dunk (hand ids). Flag, grade, repeats and stars pinned on all
+eleven (counts from the official app). Mini MoonBoard 2020 at 40° was checked the same day and
+already matched (457).
+
 ### Problems added from the official app in bulk
 
 A problem the official app has at a slab's angle that passes the curation rule and that the
