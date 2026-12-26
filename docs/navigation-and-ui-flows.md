@@ -176,8 +176,9 @@ bottom:
   device; the new ones wait
   for it, so nothing moves down as it arrives. While the logbook first loads, a skeleton
   (`home/HomeSkeletons.tsx`) holds the place, with room for as many new ones as the section last
-  showed on this device for the board and angle (`home/newBenchmarksShown.ts`); it goes away if there turns out to be nothing to
-  show, or if the load fails. Below it, the new benchmarks:
+  showed on this device for the board and angle (`home/newBenchmarksShown.ts`). The room for the new ones stays, under the progress once that
+  is there, until they have first answered or failed. The skeleton goes away if there turns out to be
+  nothing to show, or if the loads fail. Below it, the new benchmarks:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
   - **With grades picked** in the progress half, the ones in other grades are folded away under a

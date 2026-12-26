@@ -371,6 +371,7 @@ export function syncBenchmarkNewsIdentity(userId: string | null): void {
 export function __resetBenchmarkNewsForTests(): void {
   cache.clear()
   recent.clear()
+  recentFailed.clear()
   recentRequests.clear()
   listeners.clear()
   slabGeneration.clear()
@@ -491,6 +492,9 @@ const NO_EVENTS: BenchmarkEvent[] = []
  *  change leaves it alone; it outlives Home so coming back draws the section at once. */
 const recent = new Map<string, BenchmarkEvent[]>()
 
+/** The slabs with nothing in `recent` whose last fetch failed. */
+const recentFailed = new Set<string>()
+
 /** The date each of those lists was fetched from. */
 const fetchedSince = new WeakMap<BenchmarkEvent[], string>()
 
@@ -520,6 +524,11 @@ export async function refreshRecentBenchmarks(
   const visitor = homeVisitor()
   const since = newBenchmarksSince(layoutId, angle, now)
   const events = await fetchEventsSince(layoutId, angle, since)
+  // Not while a later request is still out: that one decides.
+  if (!events && request === requests.sent && homeVisitor() === visitor && !recent.has(slab)) {
+    recentFailed.add(slab)
+    emit()
+  }
   // Dropped: an answer older than the one kept, or one asked for another account, whose list
   // may start from a later date. A later request that failed overtakes nothing.
   if (!events || request < requests.answered || homeVisitor() !== visitor) return null
@@ -527,6 +536,7 @@ export async function refreshRecentBenchmarks(
   const list = events.length === 0 ? NO_EVENTS : events
   if (events.length > 0) fetchedSince.set(events, since)
   recent.set(slab, list)
+  recentFailed.delete(slab)
   emit()
   return list
 }
@@ -546,6 +556,25 @@ export function useRecentBenchmarks(layoutId: number, angle: number): BenchmarkE
       return () => listeners.delete(cb)
     },
     () => recentBenchmarks(layoutId, angle),
+  )
+}
+
+/** Whether `useRecentBenchmarks` has a list to go by: an empty one can also mean that none was
+ *  ever fetched. `failed` stands until a fetch succeeds, also while it is tried again. */
+export type RecentBenchmarksStatus = 'pending' | 'failed' | 'fetched'
+
+/** Reactive. */
+export function useRecentBenchmarksStatus(layoutId: number, angle: number): RecentBenchmarksStatus {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => {
+      const slab = slabKey(layoutId, angle)
+      if (recent.has(slab)) return 'fetched'
+      return recentFailed.has(slab) ? 'failed' : 'pending'
+    },
   )
 }
 

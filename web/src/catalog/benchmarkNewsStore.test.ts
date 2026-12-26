@@ -18,6 +18,7 @@ import {
   unseenCount,
   useHomeVisitor,
   useNewBenchmarksSince,
+  useRecentBenchmarksStatus,
 } from './benchmarkNewsStore'
 
 // Configurable Supabase whose select→eq→eq→is→gt→order→limit chain resolves to a queued
@@ -618,6 +619,37 @@ describe('the last 30 days of benchmarks (Home’s section)', () => {
     early.resolve({ data: rows, error: null })
     expect(await first).toHaveLength(2)
     expect(recentBenchmarks(3, 40)).toHaveLength(2)
+  })
+
+  it('tells a list that was never fetched from an empty one, and a failure from both', async () => {
+    const { result } = renderHook(() => useRecentBenchmarksStatus(3, 40))
+    expect(result.current).toBe('pending')
+    h.errorOnce = true
+    await act(async () => void (await refreshRecentBenchmarks(3, 40)))
+    expect(result.current).toBe('failed')
+    await act(async () => void (await refreshRecentBenchmarks(3, 40)))
+    expect(result.current).toBe('fetched')
+    h.errorOnce = true
+    await act(async () => void (await refreshRecentBenchmarks(3, 40)))
+    expect(result.current).toBe('fetched')
+  })
+
+  it('a failure decides nothing while a later request is out', async () => {
+    const { result } = renderHook(() => useRecentBenchmarksStatus(3, 40))
+    h.hold = true
+    const first = refreshRecentBenchmarks(3, 40)
+    const second = refreshRecentBenchmarks(3, 40)
+    const [early, late] = h.pending.splice(0)
+    await act(async () => {
+      early.resolve({ data: null, error: { message: 'boom' } })
+      await first
+    })
+    expect(result.current).toBe('pending')
+    await act(async () => {
+      late.resolve({ data: rows, error: null })
+      await second
+    })
+    expect(result.current).toBe('fetched')
   })
 
   it('an answer that lands after the account changed leaves no visit and no list', async () => {

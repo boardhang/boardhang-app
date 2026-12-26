@@ -86,20 +86,39 @@ export function BenchmarksSkeleton({ newCount }: { newCount: number }) {
         </span>
       </div>
       {newCount > 0 && (
-        <>
-          <div className="flex h-10 items-center justify-between border-y bg-muted px-3">
-            <Skeleton className={cn('h-2.5 w-14 rounded-full', SWEEP)} />
-            <Skeleton className={cn('h-2.5 w-20 rounded-full', SWEEP)} />
-          </div>
-          <SkeletonRows count={Math.min(newCount, NEW_BENCHMARK_ROWS)} />
-          {newCount > NEW_BENCHMARK_ROWS && (
-            <div className="flex h-11 items-center justify-center border-t">
-              <Skeleton className={cn('h-2.5 w-16 rounded-full', SWEEP)} />
-            </div>
-          )}
-        </>
+        <div className="border-t">
+          <NewBenchmarksShapes count={newCount} />
+        </div>
       )}
     </LoadingSection>
+  )
+}
+
+function NewBenchmarksShapes({ count }: { count: number }) {
+  return (
+    <>
+      <div className="flex h-10 items-center justify-between border-b bg-muted px-3">
+        <Skeleton className={cn('h-2.5 w-14 rounded-full', SWEEP)} />
+        <Skeleton className={cn('h-2.5 w-20 rounded-full', SWEEP)} />
+      </div>
+      <SkeletonRows count={Math.min(count, NEW_BENCHMARK_ROWS)} />
+      {count > NEW_BENCHMARK_ROWS && (
+        <div className="flex h-11 items-center justify-center border-t">
+          <Skeleton className={cn('h-2.5 w-16 rounded-full', SWEEP)} />
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The new ones' half of the card alone, for when the rest of it is known already. */
+export function NewBenchmarksSkeleton({ count }: { count: number }) {
+  return (
+    <div role="status" aria-label="Loading new benchmarks">
+      <div aria-hidden>
+        <NewBenchmarksShapes count={count} />
+      </div>
+    </div>
   )
 }
 
