@@ -250,6 +250,8 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
         // because the next pull re-fetches the boundary with `>=` (idempotent `put`).
         if (newest > (localStorage.getItem(key) ?? EPOCH)) localStorage.setItem(key, newest)
       })
+      // The last, empty page never reaches the callback, so a restart during it shows only here.
+      stopIfSuperseded()
     }
   } catch (err) {
     // Offline / transient — fall through to the cached slab; whatever pages landed stay
@@ -271,6 +273,47 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
 export async function resyncSlab(layoutId: number, angle: number): Promise<SyncResult> {
   forgetCursor(cursorKey(layoutId, angle))
   return syncSlab(layoutId, angle)
+}
+
+/** How many live problems the server has for a slab. Throws when it cannot be reached. */
+async function countServerSlab(
+  client: NonNullable<typeof supabase>,
+  layoutId: number,
+  angle: number,
+): Promise<number> {
+  const { count, error } = await client
+    .from('catalog_problems')
+    .select('source_catalog_id', { count: 'exact', head: true })
+    .eq('layout_id', layoutId)
+    .eq('angle', angle)
+    .eq('deleted', false)
+  if (error) throw error
+  if (count === null) throw new Error('The server sent no problem count')
+  return count
+}
+
+/**
+ * Sync one slab and check it against the server's count, for a caller that must have all of
+ * it. `syncSlab` alone cannot promise that: it pulls only from the cursor on, so rows the
+ * browser evicted below it stay missing while `synced` is true. A short slab is pulled again
+ * in full once; if it is short even then, or cannot be checked, `synced` is false.
+ *
+ * Fewer than the server has is short; more is not, since a row removed without a tombstone
+ * stays cached until a rebuild.
+ */
+export async function syncWholeSlab(layoutId: number, angle: number): Promise<SyncResult> {
+  let result = await syncSlab(layoutId, angle)
+  if (!supabase || !result.synced) return result
+  try {
+    if (result.problems.length >= (await countServerSlab(supabase, layoutId, angle))) return result
+    result = await resyncSlab(layoutId, angle)
+    if (!result.synced) return result
+    const expected = await countServerSlab(supabase, layoutId, angle)
+    if (result.problems.length >= expected) return result
+    return { ...result, synced: false, error: `Only ${result.problems.length} of ${expected} problems are cached` }
+  } catch (err) {
+    return { ...result, synced: false, error: errorMessage(err) }
+  }
 }
 
 /**

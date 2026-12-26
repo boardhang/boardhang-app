@@ -130,7 +130,8 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 /logbook                 → LogbookScreen
 /settings                → SettingsScreen (global; appearance/theme, climb previews,
-                           catalog cache, logbook export/import, site links; plus the
+                           catalog cache, catalog CSV export (added boards, every
+                           angle), logbook export/import, site links; plus the
                            admin-only BLE lab card)
 /board/$layoutId/catalog → CatalogScreen  (search params below)
 ```

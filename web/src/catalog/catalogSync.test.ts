@@ -11,6 +11,7 @@ import {
   rebuildSlab,
   resyncSlab,
   syncSlab,
+  syncWholeSlab,
 } from './catalogSync'
 
 // The module-level supabase client `syncSlab` uses. One fake, reconfigured per test via
@@ -24,13 +25,25 @@ const h = vi.hoisted(() => ({
   /** The server's rows by id, for `in()`; null = it cannot be reached. */
   byId: {} as Record<string, Record<string, unknown>> | null,
   inCalls: [] as string[][],
+  /** The server's answer to a `count` request; null = it cannot be reached. */
+  serverCount: 0 as number | null,
+  /** Runs while the request for this offset is under way. */
+  during: {} as Record<number, () => Promise<unknown>>,
 }))
 
 vi.mock('../supabase/client', () => {
   let cursor = ''
   const builder: Record<string, unknown> = {
     from: () => builder,
-    select: () => builder,
+    select: (_cols: string, opts?: { head?: boolean }) => {
+      if (!opts?.head) return builder
+      const { serverCount } = h
+      const answer = Promise.resolve(
+        serverCount === null ? { count: null, error: { message: 'no count' } } : { count: serverCount, error: null },
+      )
+      const counting = Object.assign(answer, { eq: () => counting })
+      return counting
+    },
     eq: () => builder,
     gte: (_col: string, value: string) => {
       cursor = value
@@ -44,8 +57,11 @@ vi.mock('../supabase/client', () => {
         byId ? { data: ids.flatMap((id) => byId[id] ?? []), error: null } : { data: null, error: { message: 'offline' } },
       )
     },
-    range: (from: number) => {
+    range: async (from: number) => {
       h.rangeCalls.push(from)
+      const meanwhile = h.during[from]
+      delete h.during[from]
+      await meanwhile?.()
       if (h.failFrom.includes(from)) {
         return Promise.resolve({ data: null, error: { message: `page ${from} boom` } })
       }
@@ -304,6 +320,48 @@ describe('resyncSlab over a running sync', () => {
     h.failFrom = []
     await syncSlab(7, 40)
     expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('syncWholeSlab', () => {
+  const ids = (problems: { source_catalog_id: string }[]) => problems.map((p) => p.source_catalog_id)
+  beforeEach(() => {
+    globalThis.indexedDB = new IDBFactory()
+    localStorage.clear()
+    h.pages = ['a', 'b', 'c'].map((id, i) => [catalogRow(id, `2026-01-0${i + 1}T00:00:00+00:00`)])
+    h.failFrom = []
+    h.rangeCalls = []
+    h.serverCount = 3
+    h.during = {}
+  })
+
+  it('refills a cache whose rows were evicted below a cursor that survived', async () => {
+    await syncSlab(7, 40)
+    globalThis.indexedDB = new IDBFactory()
+    // The plain sync calls this a success with one row of three.
+    expect(await syncSlab(7, 40)).toMatchObject({ synced: true, problems: [{ source_catalog_id: 'c' }] })
+
+    const whole = await syncWholeSlab(7, 40)
+    expect(whole.synced).toBe(true)
+    expect(ids(whole.problems)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('does not pull a whole slab again', async () => {
+    h.serverCount = 2 // a row removed without a tombstone stays cached: more is fine
+    expect((await syncWholeSlab(7, 40)).synced).toBe(true)
+    expect(h.rangeCalls).toEqual([0, 1, 2, 3])
+  })
+
+  it('is not synced when still short after a full pull, or when the count fails', async () => {
+    h.serverCount = 4
+    expect(await syncWholeSlab(7, 40)).toMatchObject({ synced: false, error: expect.stringContaining('3 of 4') })
+    h.serverCount = null
+    expect(await syncWholeSlab(7, 40)).toMatchObject({ synced: false, error: 'no count' })
+  })
+
+  it('a slab emptied during the last, empty page is not passed off as synced', async () => {
+    h.during = { 3: () => clearSlab(7, 40) }
+    expect(await syncSlab(7, 40)).toMatchObject({ synced: false, superseded: true })
   })
 })
 

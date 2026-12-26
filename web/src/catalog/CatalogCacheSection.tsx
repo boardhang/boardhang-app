@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog'
 import { useBoardStore } from '../board/boardStore'
 import type { CatalogBoardDef } from '../board/boards'
+import { beginCatalogDownload, endCatalogDownload, useCatalogDownload } from './catalogDownload'
 import { countSlab, rebuildSlab } from './catalogSync'
 
 interface Slab {
@@ -42,9 +43,10 @@ export function CatalogCacheSection() {
   const { addedBoards } = useBoardStore()
   const slabs = slabsFor(addedBoards)
   const [state, setState] = useState<Record<string, SlabState>>({})
-  // Rebuilds are per board+angle and one at a time: each slab is a multi-megabyte paged
-  // download, and the failure this section exists for looks like resource exhaustion.
-  const [rebuilding, setRebuilding] = useState<string | null>(null)
+  // Rebuilds are per board+angle and one at a time, and not during an export: each slab is a
+  // multi-megabyte paged download, and the failure this section exists for looks like
+  // resource exhaustion.
+  const { busy: downloading } = useCatalogDownload()
   const [confirming, setConfirming] = useState<Slab | null>(null)
   // Guards the async count/rebuild writes against leaving Settings mid-flight.
   const mounted = useRef(true)
@@ -59,8 +61,8 @@ export function CatalogCacheSection() {
     if (mounted.current) setState((prev) => ({ ...prev, [key]: { ...prev[key], ...next } }))
   }, [])
 
-  // Counts are read once per visit — the cache only changes under a rebuild here or a
-  // catalog visit, both of which re-enter this screen. `addedBoards` is boardStore's
+  // Counts are read once per visit: a rebuild here reports its own, and a catalog visit
+  // re-enters this screen. An export below can add rows that show on the next visit. `addedBoards` is boardStore's
   // cached snapshot (stable between writes), so this doesn't loop.
   useEffect(() => {
     for (const slab of slabsFor(addedBoards)) {
@@ -73,7 +75,7 @@ export function CatalogCacheSection() {
   async function handleRebuild(slab: Slab) {
     const label = `${slab.board.name} ${slab.angle}°`
     setConfirming(null)
-    setRebuilding(slab.key)
+    if (beginCatalogDownload() === null) return
     patch(slab.key, { busy: true, error: undefined, count: undefined })
     try {
       const { problems, synced, superseded, error } = await rebuildSlab(slab.board.layoutId, slab.angle)
@@ -93,7 +95,7 @@ export function CatalogCacheSection() {
       patch(slab.key, { busy: false, error: err instanceof Error ? err.message : String(err) })
       toast(`${label} didn't finish downloading — try again`)
     } finally {
-      if (mounted.current) setRebuilding(null)
+      endCatalogDownload()
     }
   }
 
@@ -141,7 +143,7 @@ export function CatalogCacheSection() {
                   className="shrink-0"
                   // One rebuild at a time — a second concurrent slab download is the surest
                   // way to re-create the resource exhaustion this is here to undo.
-                  disabled={rebuilding !== null}
+                  disabled={downloading}
                   aria-label={`Rebuild ${board.name} ${angle}°`}
                   onClick={() => setConfirming(slab)}
                 >
