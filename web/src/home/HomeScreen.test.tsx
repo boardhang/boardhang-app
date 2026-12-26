@@ -46,8 +46,14 @@ const h = vi.hoisted(() => ({
   resumeSession: vi.fn(),
   navigateToSessionBoard: vi.fn(),
   importView: { card: null as string | null, pending: false },
+  importOpen: false,
+  startImport: vi.fn(),
 }))
 vi.mock('./HomeImport', () => ({ HomeImport: () => null }))
+vi.mock('../logbook/loginImport/importTeaser', () => ({
+  useImportOpen: () => h.importOpen,
+  useSignInToImport: () => ({ start: h.startImport, dialog: null }),
+}))
 vi.mock('./useHomeImport', () => ({ useHomeImport: () => h.importView }))
 vi.mock('@tanstack/react-router', async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -1069,6 +1075,18 @@ describe('HomeScreen — signed out', () => {
     expect(screen.getByRole('heading', { name: 'Last session' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open Problem a' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('dialog', { name: 'Sign in to start a logbook' })).toBeInTheDocument()
+  })
+
+  it('while the import is open to all, one card offers it first and a new logbook second', () => {
+    h.status = 'signedOut'
+    h.importOpen = true
+    render(<HomeScreen />)
+    h.importOpen = false
+    expect(screen.queryByRole('heading', { name: 'Last session' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to import' }))
+    expect(h.startImport).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new logbook' }))
     expect(screen.getByRole('dialog', { name: 'Sign in to start a logbook' })).toBeInTheDocument()
   })
 

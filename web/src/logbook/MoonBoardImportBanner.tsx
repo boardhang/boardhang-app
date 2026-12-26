@@ -1,5 +1,6 @@
 // A dismissable nudge at the top of the logbook pointing returning MoonBoard-app users to
-// the GDPR import flow (/logbook/import). Once dismissed it stays gone (localStorage), and
+// the import screen (/logbook/import): the import by login where it is open to them, else the
+// data request. Once dismissed it stays gone (localStorage), and
 // the same destination is always reachable from Settings — so dismissing loses nothing.
 // Someone who has imported their climbs already doesn't get it.
 
@@ -16,7 +17,7 @@ const DISMISSED_KEY = 'moonboard.importBannerDismissed'
 
 export function MoonBoardImportBanner() {
   const [dismissed, setDismissed] = useState(() => safeGetItem(DISMISSED_KEY) === '1')
-  const { overview } = useLoginImport()
+  const { overview, configured } = useLoginImport()
   if (dismissed || (overview && hasImported(overview))) return null
 
   const dismiss = () => {
@@ -41,7 +42,9 @@ export function MoonBoardImportBanner() {
         </div>
         <div className="flex items-center gap-3">
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-            Bring your existing logbook across with a quick data request.
+            {overview?.available && configured
+              ? 'Sign in once and your logbook comes across, usually in a few minutes.'
+              : 'Bring your existing logbook across with a quick data request.'}
           </p>
           <Link
             to="/logbook/import"

@@ -10,9 +10,20 @@ const h = vi.hoisted(() => ({
     seal: async (jobId: string) => ({ ok: true, sealed: `sealed-${jobId}`, keyId: 'key-1' }),
   },
   configured: true,
+  status: 'signedInWithProfile',
   navigate: vi.fn(),
 }))
 vi.mock('../supabase/client', async () => (await import('../logbook/loginImport/testDatabase')).fakeClientModule)
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: h.status }) }))
+vi.mock('../auth/SignInDialog', () => ({
+  SignInDialog: (p: { open: boolean; title: string; intro?: string; onOpenChange: (o: boolean) => void }) =>
+    p.open ? (
+      <div role="dialog" aria-label={p.title}>
+        {p.intro}
+        <button onClick={() => p.onOpenChange(false)}>Close sign-in</button>
+      </div>
+    ) : null,
+}))
 vi.mock('../logbook/loginImport/seal', () => ({
   SEAL_USERNAME_MAX: 254,
   SEAL_PASSWORD_MAX: 128,
@@ -29,6 +40,7 @@ vi.mock('../logbook/loginImport/useLoginImport', async (orig) => {
 
 import { refreshLoginImport, syncLoginImportIdentity, type ImportOverview } from '../logbook/loginImport/loginImportStore'
 import { callsTo, db, job, overview, resetDatabase, succeeded } from '../logbook/loginImport/testDatabase'
+import { ImportTeaserRow } from '../logbook/loginImport/importTeaser'
 import { HomeImport as View } from './HomeImport'
 import { useHomeImport } from './useHomeImport'
 
@@ -66,6 +78,7 @@ beforeEach(() => {
   resetDatabase()
   localStorage.clear()
   h.configured = true
+  h.status = 'signedInWithProfile'
   h.navigate.mockClear()
 })
 afterEach(() => {
@@ -168,6 +181,120 @@ describe('importing from Home', () => {
     expect(banner()).toBeNull()
     expect(screen.getByText(title)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: action }))
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook/import' })
+  })
+})
+
+describe('when the day is full', () => {
+  it('the banner says so and sends nobody to the form', async () => {
+    await show(overview({ full: true }))
+    expect(banner()).toHaveTextContent('Today’s imports are all taken. Check back tomorrow.')
+    expect(within(banner()!).getByRole('button', { name: 'Full today' })).toBeDisabled()
+  })
+
+  it('says so when the last place went while they typed', async () => {
+    db.handlers.request_logbook_import = () => {
+      db.overview = overview({ full: true })
+      return { data: { result: 'full' }, error: null }
+    }
+    await show(overview())
+    await send()
+    await sheetGone()
+    expect(screen.getByText('Someone just took today’s last import')).toBeInTheDocument()
+    await waitFor(() => expect(within(banner()!).getByRole('button', { name: 'Full today' })).toBeDisabled())
+  })
+})
+
+describe('signing in to import', () => {
+  const FORM = 'Import with your MoonBoard login'
+  const teaser = () => screen.queryByRole('button', { name: /Import your MoonBoard logbook/ })
+  function Page() {
+    return (
+      <>
+        {h.status === 'signedOut' && <ImportTeaserRow />}
+        <HomeImport />
+      </>
+    )
+  }
+  async function signedOut(answer: unknown) {
+    h.status = 'signedOut'
+    db.handlers.logbook_import_is_open = () => answer
+    const utils = render(<Page />)
+    await act(async () => {})
+    return utils
+  }
+  const signIn = async ({ rerender }: { rerender: (ui: React.ReactNode) => void }, status: string, next: ImportOverview) => {
+    h.status = status
+    act(() => syncLoginImportIdentity('user-1'))
+    rerender(<Page />)
+    await serve(next)
+  }
+
+  it.each([
+    ['closed', { data: false, error: null }],
+    ['not known to the database', { data: null, error: { message: 'no such function' } }],
+  ])('there is no teaser while the import is %s', async (_name, answer) => {
+    await signedOut(answer)
+    expect(teaser()).toBeNull()
+  })
+
+  it('keeps the last answer when the next one does not come', async () => {
+    const { unmount } = await signedOut({ data: true, error: null })
+    expect(teaser()).not.toBeNull()
+    unmount()
+    await signedOut({ data: null, error: { message: 'offline' } })
+    expect(teaser()).not.toBeNull()
+  })
+
+  it('there is no teaser in a build that cannot lock a login', async () => {
+    h.configured = false
+    await signedOut({ data: true, error: null })
+    expect(teaser()).toBeNull()
+    expect(callsTo('logbook_import_is_open')).toHaveLength(0)
+  })
+
+  it('names both logins, then opens the form once there is a profile', async () => {
+    const page = await signedOut({ data: true, error: null })
+    fireEvent.click(teaser()!)
+    expect(screen.getByRole('dialog', { name: 'First, your Boardhang account' })).toHaveTextContent('MoonBoard login')
+    await signIn(page, 'signedInNoProfile', overview())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    h.status = 'signedInWithProfile'
+    page.rerender(<Page />)
+    expect(await screen.findByRole('dialog', { name: FORM })).toBeInTheDocument()
+  })
+
+  it('opens no form after the sign-in was closed, or for a sign-in from elsewhere', async () => {
+    const page = await signedOut({ data: true, error: null })
+    fireEvent.click(teaser()!)
+    fireEvent.click(screen.getByRole('button', { name: 'Close sign-in' }))
+    await signIn(page, 'signedInWithProfile', overview())
+    expect(banner()).not.toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('forgets the tap when the page is left', async () => {
+    const page = await signedOut({ data: true, error: null })
+    fireEvent.click(teaser()!)
+    page.unmount()
+    h.status = 'signedInWithProfile'
+    await show(overview())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('on a full day shows the banner that says so, and no form', async () => {
+    const page = await signedOut({ data: true, error: null })
+    fireEvent.click(teaser()!)
+    await signIn(page, 'signedInWithProfile', overview({ full: true }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(banner()).toHaveTextContent('all taken')
+    expect(h.navigate).not.toHaveBeenCalled()
+  })
+
+  it('goes to the import screen when nothing here says why there is no form', async () => {
+    const page = await signedOut({ data: true, error: null })
+    fireEvent.click(teaser()!)
+    await signIn(page, 'signedInWithProfile', overview({ paused_until: '2027-01-01T10:00:00Z' }))
     expect(h.navigate).toHaveBeenCalledWith({ to: '/logbook/import' })
   })
 })

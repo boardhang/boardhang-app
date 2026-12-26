@@ -168,7 +168,9 @@ bottom:
   the import screen's status (`ImportStatusRow`: spinner, stage, cancel while it waits) takes the
   banner's place; an ending not yet seen shows the Logbook's card (`ImportNoticeCard`), which
   leads to `/logbook/import`. A refused send says why, for that visit. The banner's X hides only
-  the banner, for good on this device, separately from the Logbook's own import banner.
+  the banner, for good on this device, separately from the Logbook's own import banner. While the
+  limit for all people together is reached (`full` in the overview) the banner says so and its
+  button is off. The first-run page shows the same place under "Join a session".
 - **Benchmarks** (`home/BenchmarksSection.tsx`): one card in two halves, hidden when both are
   empty. On top, how many of the board's benchmarks the climber has sent, with the grades behind a
   chevron ([data-model-and-logging.md](data-model-and-logging.md)). It needs a signed-in climber
@@ -244,6 +246,13 @@ bottom:
 Signed out, a **skeleton Last session** takes its place: three static skeleton rows shaped like
 Last session's, under "Your climbs show up here. Sign in to start a logbook." and a Sign in
 button that opens the sign-in dialog.
+
+While the import by login is open to every account (`logbook_import_is_open()`, asked signed out;
+the last answer is kept on the device), a **"Your logbook" card** takes that place instead: "Sign
+in to import", and "Start a new logbook" under it. The first-run page has a row for it. Both live
+on `logbook/loginImport/importTeaser.tsx`: the tap is remembered through the sign-in and the
+profile, then the login form opens by itself. Closing the sign-in or leaving the page forgets it.
+Where nothing can be sent and Home does not say why, it leads to `/logbook/import`.
 
 **Boards (`web/src/boards/`).** The active board's full name sits at the left of the header on
 every screen (`BoardsDrawer`, mounted in `AppLayout`), and is the one place to switch, add and
