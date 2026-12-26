@@ -58,6 +58,14 @@ scripts/import_board_images.py ────────► MoonBoardLED/Assets.x
     HoldSetMembership.swift (membership lookup by "col-row")
 ```
 
+**The web sync survives writes while it reads.** `catalogSync.ts` asks for each page by the last row
+of the page before (`updated_at`, then id), not by an offset: a row that is written during a download
+moves to the end of the order, and with offsets as many others would be skipped. A new cursor is also
+read again from five minutes before it, until it is older than that when a sync starts, because
+`updated_at` is the time a write began and two writers can finish in the other order. So one write to
+`catalog_problems` must not take longer than five minutes. The iOS sync does neither yet: it makes one
+request without pages and asks for `updated_at > cursor`.
+
 Three directories, three roles:
 - **`catalog-data/`** — the canonical snapshots, one per (board, angle) slab, plus `overrides.json`.
   Committed. The input to `import_catalog.py`.
