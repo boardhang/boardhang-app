@@ -177,6 +177,22 @@ describe('the form', () => {
     expect(importButton()).toBeEnabled()
   })
 
+  it('does not send a password shorter than MoonBoard takes, and says why', async () => {
+    open(overview())
+    await openForm()
+    const hint = () => screen.queryByText('MoonBoard passwords have at least 5 characters.')
+    fireEvent.change(fields().username, { target: { value: 'climber' } })
+    expect(hint()).toBeNull()
+    fireEvent.change(fields().password, { target: { value: 'hunt' } })
+    expect(hint()).toBeInTheDocument()
+    expect(importButton()).toBeDisabled()
+    fireEvent.submit(importButton().closest('form')!)
+    expect(callsTo('request_logbook_import')).toHaveLength(0)
+    fireEvent.change(fields().password, { target: { value: 'hunte' } })
+    expect(hint()).toBeNull()
+    expect(importButton()).toBeEnabled()
+  })
+
   it('does not invite the browser to fill in or show the password', async () => {
     open(overview())
     await openForm()
