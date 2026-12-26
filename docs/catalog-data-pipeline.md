@@ -585,6 +585,15 @@ saved cursor with `syncWholeSlab`.
   of 3,806 returned rows equal, all but 36 within three), but nothing in it says which rows are
   the wrong ones.
   Four Masters rows whose A1 the app marks as a hold of another kind were paired as usual.
+- **The import service's daily check keeps those two fields fresh, once it is installed and 0029
+  is applied.** Once a day it reads the official
+  app, opens a pull request that changes nothing but `repeats` and `stars` (and the pins that hold
+  them) and merges it itself, then sends the same numbers to the database through
+  `catalog_set_app_counts` (migration 0029). That function takes calls from the import service's
+  account only, writes those two columns of live rows, and leaves a row alone that has the numbers
+  already, so clients download only what changed. It is the one write to `catalog_problems` that is
+  not `import_catalog.py`. New problems and benchmark flags still wait in a pull request for review
+  and an import by hand.
 - **Seventy-seven rows are retired and stay tombstoned.** KRUSE (2024 @ 40°), "Ply Pinches" and "Everthing is
   5+" (2024 @ 25°) each have a live row with identical holds in prod (Kruse, "Ply Pinches 25",
   "Everything is 6b+"), so un-deleting them would show duplicates. So do the second Tess and second
