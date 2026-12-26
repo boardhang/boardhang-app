@@ -391,6 +391,15 @@ describe('a catalog that is written to while it is read', () => {
     expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'missed'])
   })
 
+  it('goes on from the cursor when an older version of the app has set that back', async () => {
+    h.pages = ['a', 'b', 'c'].map((id, i) => [catalogRow(id, `2026-01-0${i + 1}T00:00:00+00:00`)])
+    await syncSlab(7, 40)
+    // The older version's rebuild, broken off after its first page: it knows only the cursor.
+    globalThis.indexedDB = new IDBFactory()
+    localStorage.setItem(CURSOR_KEY, '2026-01-01T00:00:00+00:00')
+    expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'b', 'c'])
+  })
+
   it('keeps its place in the look-back when that breaks off', async () => {
     localStorage.setItem(CURSOR_KEY, '2026-01-02T00:00:00+00:00')
     const times = ['2026-01-01T23:57:00+00:00', '2026-01-01T23:58:00+00:00', '2026-01-02T00:01:00+00:00']

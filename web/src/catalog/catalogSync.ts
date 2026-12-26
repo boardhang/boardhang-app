@@ -79,7 +79,8 @@ function lookBackFrom(ms: number): string {
 function pullStart(layoutId: number, angle: number, cursor: string): string {
   if (cursor === EPOCH) return EPOCH
   const complete = localStorage.getItem(completeKey(layoutId, angle))
-  if (complete !== null) return complete
+  // Past the cursor only when an older version of the app, which knows just that, set it back.
+  if (complete !== null) return complete < cursor ? complete : cursor
   const at = Date.parse(cursor)
   return Number.isNaN(at) ? EPOCH : lookBackFrom(at)
 }
