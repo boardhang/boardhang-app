@@ -104,7 +104,12 @@ begin
     if old.status <> 'canceled' and old.created_at > now() - interval '24 hours' then
         insert into public.logbook_import_day_gone (created_at) values (old.created_at);
     end if;
-    delete from public.logbook_import_day_gone g where g.created_at <= now() - interval '24 hours';
+    with due as (
+        select g.ctid from public.logbook_import_day_gone g
+        where g.created_at <= now() - interval '24 hours'
+        for update skip locked
+    )
+    delete from public.logbook_import_day_gone g using due where g.ctid = due.ctid;
     return null;
 end;
 $$;

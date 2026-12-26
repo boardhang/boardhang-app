@@ -112,6 +112,13 @@ begin
        and (select array_agg(attname::text) from pg_attribute
             where attrelid = 'public.logbook_import_day_gone'::regclass and attnum > 0) = array['created_at'],
         'FAIL: (S) logbook_import_day_gone is open to a client, or holds more than a moment';
+    -- The order that keeps two requests from waiting for each other
+    assert (select position('logbook_import:day' in p.prosrc) between 1 and position('logbook_import_tidy()' in p.prosrc)
+            from pg_proc p where p.oid = 'public.request_logbook_import(uuid,text,text)'::regprocedure),
+        'FAIL: (S) the request does not take the lock of the day before the tidy';
+    -- And it waits for the config row: a word to the owner that skips a taken row is lost
+    assert (select p.prosrc !~* 'skip locked' from pg_proc p where p.oid = 'public.request_logbook_import(uuid,text,text)'::regprocedure),
+        'FAIL: (S) the request skips a config row somebody holds, and then nobody hears of the full day';
     raise notice 'PASS: (S) applied twice, the import is still for the invited only with a limit of 30; privileges as meant';
 end $$;
 
@@ -292,6 +299,23 @@ begin
     assert (select count(*) from public.logbook_import_day_gone) = 0,
         'FAIL: (D) a canceled or an old request of a deleted account is counted, or a moment older than a day is kept';
 
+    -- whatever had become of the request, its moment counts for 24 hours from when it was made
+    declare v_status text; v_x uuid;
+    begin
+        foreach v_status in array array['queued', 'running', 'succeeded', 'failed', 'expired'] loop
+            perform public._t_start(true, 1);
+            v_x := public._t_person();
+            insert into public.logbook_import_jobs (id, user_id, status, created_at)
+            values (gen_random_uuid(), v_x, v_status, now() - interval '23 hours');
+            delete from auth.users where id = v_x;
+            assert (select array_agg(created_at) from public.logbook_import_day_gone) = array[now() - interval '23 hours']
+               and public.logbook_import_day_is_full(),
+                'FAIL: (D) the place of a deleted account is not kept for 24 hours from its request: ' || v_status;
+        end loop;
+        update public.logbook_import_day_gone set created_at = now() - interval '24 hours';
+        assert not public.logbook_import_day_is_full(), 'FAIL: (D) a moment older than a day still counts';
+    end;
+
     -- no word to the owner where the limit means nothing
     perform public._t_start(false, 1);
     assert public._t_ask(public._t_person(true)) = 'ok' and public._t_pings('daily_full') = 0,
@@ -396,16 +420,24 @@ begin
         assert (select count(*) from net._test_calls) = 1 and public._t_pings(v_code) = 1,
             'FAIL: (E) the owner was not told once: ' || v_code;
 
+        -- the row belongs to the last failure: its code and its person
+        perform public._t_as(v_service, 'select to_jsonb(public.logbook_import_resume_line()::text)');
+        perform public._t_ends(a, v_code), public._t_ends(b, v_other), public._t_ends(a, v_other);
+        assert (select line_stopped and stop_reason = v_other from public.logbook_import_config),
+            'FAIL: (E) the row was not taken over by the next person and code: ' || v_other;
+
         -- opening the line starts over
         perform public._t_as(v_service, 'select to_jsonb(public.logbook_import_resume_line()::text)');
         perform public._t_ends(a, v_code);
         assert (select not line_stopped from public.logbook_import_config),
             'FAIL: (E) after the restart one failure stopped the line again: ' || v_code;
         -- a canceled or expired request in between says nothing
-        insert into public.logbook_import_jobs (id, user_id, status, created_at) values
-            ('ec000000-0000-4000-8000-000000000001', b, 'queued', now());
-        update public.logbook_import_jobs set status = 'canceled', finished_at = clock_timestamp() where id = 'ec000000-0000-4000-8000-000000000001';
-        delete from public.logbook_import_jobs where id = 'ec000000-0000-4000-8000-000000000001';
+        foreach v_between in array array['canceled', 'expired'] loop
+            insert into public.logbook_import_jobs (id, user_id, status, created_at) values
+                ('ec000000-0000-4000-8000-000000000001', b, 'queued', now());
+            update public.logbook_import_jobs set status = v_between, finished_at = clock_timestamp() where id = 'ec000000-0000-4000-8000-000000000001';
+            delete from public.logbook_import_jobs where id = 'ec000000-0000-4000-8000-000000000001';
+        end loop;
         perform public._t_ends(b, v_code);
         assert (select line_stopped from public.logbook_import_config),
             'FAIL: (E) a canceled request between two people ended the row: ' || v_code;
