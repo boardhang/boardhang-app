@@ -58,6 +58,16 @@ scripts/import_board_images.py ────────► MoonBoardLED/Assets.x
     HoldSetMembership.swift (membership lookup by "col-row")
 ```
 
+**The web sync survives writes while it reads.** `catalogSync.ts` asks for each page by the last row
+of the page before (`updated_at`, then id), not by an offset: a row that is written during a download
+moves to the end of the order, and with offsets as many others would be skipped. And `updated_at` is
+the time a write began, so two writers can finish in the other order. A sync therefore starts at the
+time up to which the slab is known to be complete (`catalogComplete.<layout>_<angle>`), which never
+passes five minutes before the start of the pull that set it. So one write to `catalog_problems` must
+not take longer than five minutes. Known limit: this goes by the device's clock, and one that runs
+minutes fast shortens the look back; a pull-to-refresh brings what it missed. The iOS sync does
+neither yet: it makes one request without pages and asks for `updated_at > cursor`.
+
 Three directories, three roles:
 - **`catalog-data/`** — the canonical snapshots, one per (board, angle) slab, plus `overrides.json`.
   Committed. The input to `import_catalog.py`.
@@ -482,7 +492,8 @@ high-water mark to that page's newest `updated_at`. Consequences worth keeping:
 
 - A pull that dies partway (flaky radio, 5xx, timeout, storage quota) leaves a **shorter** slab,
   never a gappy one: pages arrive oldest-first, so everything below the cursor is committed. The
-  next sync resumes from the cursor instead of re-downloading the whole board.
+  next sync resumes from there (at most a little earlier, see `catalogComplete` above) instead of
+  re-downloading the whole board.
 - Individual pages are retried twice with a short backoff before the pull gives up, so one blip
   in a 20-page board doesn't discard the 19 good pages.
 - A re-pull or a rebuild overtakes a sync that is still running: that one stops and returns
@@ -491,7 +502,7 @@ high-water mark to that page's newest `updated_at`. Consequences worth keeping:
 - `syncSlab` still never throws — it returns `{ synced: false, error }`. `error` is the message, so
   a repeatable failure is diagnosable rather than showing up as a mysteriously short catalog.
 
-`synced: true` means the pull from the cursor on worked, not that the slab is whole: rows evicted
+`synced: true` means the pull from its starting point on worked, not that the slab is whole: rows evicted
 below the cursor stay missing. A caller that must have every row (the CSV export in Settings) uses
 `syncWholeSlab`, which compares the slab with the server's count and re-pulls it once when short.
 Rebuild and export also exclude each other (`catalogDownload.ts`).

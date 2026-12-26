@@ -10,19 +10,18 @@ const row = {
 }
 vi.mock('../supabase/client', () => {
   const from = (table: string) => {
-    let served = false
+    let nextPage = false
     const b: Record<string, unknown> = {}
     for (const m of ['select', 'eq', 'is', 'gt', 'gte', 'order']) b[m] = () => b
+    b.or = () => {
+      nextPage = true
+      return b
+    }
     b.limit = async () =>
       table === 'benchmark_events'
         ? { data: [{ source_catalog_id: 'a', created_at: new Date(Date.now() - 86_400_000).toISOString() }], error: null }
-        : { data: [], error: null }
+        : { data: nextPage ? [] : [row, { ...row, source_catalog_id: 'b', name: 'Beta', is_benchmark: false }], error: null }
     b.in = async () => ({ data: [row], error: null })
-    b.range = async (start: number) => {
-      const data = start === 0 && !served ? [row, { ...row, source_catalog_id: 'b', name: 'Beta', is_benchmark: false }] : []
-      served = true
-      return { data, error: null }
-    }
     return b
   }
   return { supabase: { from }, isConfigured: true }
