@@ -13,7 +13,8 @@
 //   state (`NoAscents`). While the import above has something to show, that appears only to
 //   say that there are climbs at the board's other angle.
 //
-// Signed out, a skeleton "Last session" takes that place and asks them to sign in.
+// Signed out, a skeleton "Last session" takes that place and asks them to sign in. While the
+// import by login is open to everyone, that is a "Your logbook" card with the import first.
 //
 // Resume session hides when there is nothing to resume, and while a session is active
 // (except while a tap on one of its rows is being checked). With no board added the
@@ -32,6 +33,7 @@ import { catalogNavTarget } from '../catalog/catalogNav'
 import { getCatalogProblemsByIds, type CatalogProblem } from '../catalog/catalogSync'
 import { SignInDialog } from '../auth/SignInDialog'
 import { useAuth } from '../auth/AuthProvider'
+import { useImportOpen, useSignInToImport } from '../logbook/loginImport/importTeaser'
 import { AscentRow } from '../logbook/AscentRow'
 import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
@@ -384,6 +386,43 @@ function SkeletonRow({ name, meta, sent }: (typeof SKELETON_ROWS)[number]) {
 
 function LogbookSignInPrompt() {
   const [open, setOpen] = useState(false)
+  const importOpen = useImportOpen()
+  const toImport = useSignInToImport()
+  const signIn = <SignInDialog open={open} onOpenChange={setOpen} title="Sign in to start a logbook" />
+
+  if (importOpen) {
+    return (
+      <section className="space-y-2">
+        <h2 className={sectionTitle}>Your logbook</h2>
+        <div className="overflow-hidden rounded-xl border">
+          <ul aria-hidden className="divide-y opacity-60">
+            {SKELETON_ROWS.slice(0, 2).map((r, i) => (
+              <SkeletonRow key={i} {...r} />
+            ))}
+          </ul>
+          <div className="flex flex-col items-center border-t bg-card px-6 pt-4.5 pb-3.5 text-center">
+            <h3 className="text-base font-semibold">Climbed on the MoonBoard app before?</h3>
+            <p className="mt-1.5 text-sm text-balance text-muted-foreground">
+              Sign in to Boardhang and bring your logbook across, or start a new one.
+            </p>
+            <Button size="lg" className="mt-3.5 w-full" onClick={toImport.start}>
+              Sign in to import
+            </Button>
+            <Button
+              variant="link"
+              className="mt-1.5 text-muted-foreground underline"
+              onClick={() => setOpen(true)}
+            >
+              Start a new logbook
+            </Button>
+          </div>
+        </div>
+        {signIn}
+        {toImport.dialog}
+      </section>
+    )
+  }
+
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
@@ -400,7 +439,7 @@ function LogbookSignInPrompt() {
           </Button>
         </div>
       </div>
-      <SignInDialog open={open} onOpenChange={setOpen} title="Sign in to start a logbook" />
+      {signIn}
     </section>
   )
 }

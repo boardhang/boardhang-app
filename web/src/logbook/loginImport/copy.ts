@@ -43,6 +43,13 @@ export const POINTS: { lead: string; text: string }[] = [
   },
 ]
 
+/** The sign-in someone passes on the way to the form. Two logins follow each other there. */
+export const SIGN_IN_TITLE = 'First, your Boardhang account'
+export const SIGN_IN_INTRO =
+  'Your climbs are saved to it. Next, you enter your MoonBoard login to bring them across.'
+
+export const FULL_NOTE = 'Today’s imports are all taken. Check back tomorrow.'
+
 export const RESULT_TITLE = 'Your MoonBoard climbs are in'
 export const RESULT_NOTE =
   'Already there: you’d logged them in Boardhang too, or imported them before, so we kept what you had. Waiting: on problems Boardhang doesn’t have yet; they show up on their own. Left out: boards Boardhang doesn’t have, such as Moon Spray.'
@@ -79,6 +86,11 @@ function refusalNote(reason: SendRefusal): Note | null {
       return {
         title: 'Reload Boardhang and try again',
         body: 'This version is out of date. Nothing was sent, and we didn’t keep your login.',
+      }
+    case 'full':
+      return {
+        title: 'Someone just took today’s last import',
+        body: 'Yours wasn’t sent, and we didn’t keep your login. Check back tomorrow.',
       }
     case 'too_long':
       return {
@@ -119,6 +131,18 @@ export function endingNote(job: ImportJob): Note | null {
           body: 'Nothing was imported, and your login is deleted. Before you send again, check that your login works in the MoonBoard app.',
         }
       }
+      if (job.code === 'logbook_empty') {
+        return {
+          title: 'We found no climbs in that logbook',
+          body: 'Nothing was imported, and your login is deleted. Do you see your climbs in the MoonBoard app with this login? If not, they may be on another account.',
+        }
+      }
+      if (job.code === 'login_not_entered') {
+        return {
+          title: 'We couldn’t enter your login',
+          body: 'It has a character our import service can’t enter, so no sign-in was tried. Your login is deleted. If it’s in your username, use your MoonBoard email instead. If it’s in your password, change that with MoonBoard first.',
+        }
+      }
       return {
         title: 'Something went wrong on our side',
         body: 'Nothing was imported, and your login is deleted. We’ve been told about it. Send again when you like; it may wait until we’ve fixed the cause.',
@@ -142,7 +166,10 @@ export function endingNote(job: ImportJob): Note | null {
 export function noticeFor(job: ImportJob): Note & { action: string } {
   if (job.status !== 'succeeded') {
     return {
-      title: 'Your MoonBoard import didn’t run',
+      title:
+        job.code === 'logbook_empty'
+          ? 'Your MoonBoard import found no climbs'
+          : 'Your MoonBoard import didn’t run',
       body: 'Nothing was imported, and your login is deleted.',
       action: 'See why',
     }
@@ -174,7 +201,7 @@ export function notesFor(state: LoginImportState, ended: ImportJob | null): Note
   const refusal = refused && refusalNote(refused.reason)
   if (refusal) notes.push(refusal)
   // The pause says what happened to the sign-in, so the sign-in's own note would repeat it.
-  else if (ended && !(paused && ended.code?.startsWith('login_'))) notes.push(endingNote(ended))
+  else if (ended && !(paused && (ended.code === 'login_rejected' || ended.code === 'login_unclear'))) notes.push(endingNote(ended))
   if (paused) notes.push(pausedNote(paused))
   else if (tooMany) notes.push(tooManyNote(tooMany))
   return notes.filter((n) => n !== null)
