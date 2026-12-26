@@ -14,7 +14,9 @@
 -- The benchmark trigger (0018) fires on is_benchmark alone and does not fire here.
 --
 -- p_rows: [{"id": text, "repeats": int, "stars": int}, …], 500 at most: every row of one call
--- gets one updated_at, and clients page through changes 1000 rows at a time.
+-- gets one updated_at, and the web client pages through changes 1000 rows at a time. The iOS
+-- client does not page: it can miss rows when more than 1000 have changed, and must be fixed
+-- before it is used again.
 -- Answer: {"changed": rows written, "known": ids that are live rows of this board and angle}.
 --
 -- Needs 0006 and 0024. Safe to run twice.
