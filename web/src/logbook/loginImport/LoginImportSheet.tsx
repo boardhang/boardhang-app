@@ -17,6 +17,9 @@ import {
 import { SEAL_PASSWORD_MAX, SEAL_USERNAME_MAX } from './seal'
 import { useLoginImport } from './useLoginImport'
 
+/** MoonBoard's own sign-in form takes no shorter password, so a shorter one is a slip. */
+const PASSWORD_MIN = 5
+
 export function LoginImportSheet({
   open,
   onOpenChange,
@@ -33,7 +36,8 @@ export function LoginImportSheet({
   const [details, setDetails] = useState(false)
 
   const sending = send.phase === 'sending'
-  const ready = username.trim() !== '' && password !== '' && !sending
+  const tooShort = password !== '' && password.length < PASSWORD_MIN
+  const ready = username.trim() !== '' && password !== '' && !tooShort && !sending
 
   function clear() {
     setUsername('')
@@ -106,9 +110,15 @@ export function LoginImportSheet({
                 autoComplete="off"
                 maxLength={SEAL_PASSWORD_MAX}
                 readOnly={sending}
+                aria-describedby={tooShort ? 'login-import-password-hint' : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              {tooShort && (
+                <p id="login-import-password-hint" className="text-xs text-muted-foreground">
+                  MoonBoard passwords have at least {PASSWORD_MIN} characters.
+                </p>
+              )}
             </div>
             {send.phase === 'retry' && (
               <div role="alert" className="flex items-center justify-between gap-3">
