@@ -43,8 +43,10 @@ import { cn } from '@/lib/utils'
 const Q_DEBOUNCE_MS = 250
 
 /** Messages sit above the bottom bar, whose tabs are about 60 px high, and above whatever a
- *  screen has docked on top of it (`slotHeight`). */
-const toastOffset = (slotHeight: number) => ({
+ *  screen has docked on top of it (`slotHeight`). Those shown at the top stay `topGap` clear of
+ *  the status bar, which older Home Screen installs draw the page under (see .app-header). */
+const toastOffset = (slotHeight: number, topGap: string) => ({
+  top: `calc(${topGap} + env(safe-area-inset-top))`,
   bottom: `calc(4.5rem + ${slotHeight}px + env(safe-area-inset-bottom))`,
 })
 
@@ -122,7 +124,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
     observer.observe(bottomSlot)
     return () => observer.disconnect()
   }, [bottomSlot])
-  const messageOffset = toastOffset(bottomSlotHeight)
   const [headerFilterSlot, setHeaderFilterSlot] = useState<HTMLDivElement | null>(null)
   const [headerSessionSlot, setHeaderSessionSlot] = useState<HTMLDivElement | null>(null)
 
@@ -281,7 +282,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
           onClear={onClear}
           onNavigate={go}
         />
-        <Toaster position="bottom-center" offset={messageOffset} mobileOffset={messageOffset} />
+        <Toaster
+          position="bottom-center"
+          offset={toastOffset(bottomSlotHeight, '1.5rem')}
+          mobileOffset={toastOffset(bottomSlotHeight, '1rem')}
+        />
       </div>
       </HeaderSessionSlotContext.Provider>
       </HeaderFilterSlotContext.Provider>
