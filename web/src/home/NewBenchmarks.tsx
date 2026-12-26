@@ -54,7 +54,7 @@ import { cn } from '@/lib/utils'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 
 /** Problems shown before the link to the rest. */
-const NEW_BENCHMARK_ROWS = 3
+export const NEW_BENCHMARK_ROWS = 3
 
 /** The last "marked as seen" message of each slab. */
 const seenMessages = new Map<string, string | number>()

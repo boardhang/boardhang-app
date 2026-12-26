@@ -392,6 +392,66 @@ describe('HomeScreen — the Benchmarks section', () => {
     await act(async () => {})
     expect(screen.queryByRole('region', { name: 'Benchmarks' })).toBeNull()
   })
+
+  const skeleton = () => screen.queryByRole('status', { name: 'Loading benchmarks' })
+
+  it('shows a skeleton until the logbook and the catalog cache have answered', async () => {
+    h.slabBenchmarks = [benchmark('b1'), benchmark('b2')]
+    h.ascents = sentOne()
+    h.ascentsStatus = 'loading'
+    const { rerender } = render(<HomeScreen />)
+    expect(skeleton()).toBeInTheDocument()
+    h.ascentsStatus = 'loaded'
+    rerender(<HomeScreen />)
+    expect(within(await section()).getByText('1 of 2 sent')).toBeInTheDocument()
+    expect(skeleton()).toBeNull()
+  })
+
+  it('makes room in the skeleton for the new ones it showed last time, at the same angle', async () => {
+    newBenchmarks(40, ['n1', 'n2'])
+    const first = render(<HomeScreen />)
+    await newSection()
+    first.unmount()
+
+    h.ascentsStatus = 'loading'
+    const rows = () => skeleton()!.querySelectorAll('li')
+    const second = render(<HomeScreen />)
+    expect(rows()).toHaveLength(2)
+    second.unmount()
+    setAngle(MB2024, 25)
+    render(<HomeScreen />)
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('makes no room for them once they are gone', async () => {
+    newBenchmarks(40, ['n1'])
+    const first = render(<HomeScreen />)
+    await newSection()
+    h.recent = {}
+    first.rerender(<HomeScreen />)
+    await act(async () => {})
+    first.unmount()
+    h.ascentsStatus = 'loading'
+    render(<HomeScreen />)
+    expect(skeleton()!.querySelectorAll('li')).toHaveLength(0)
+  })
+
+  it('takes the skeleton away when there turns out to be nothing to show', async () => {
+    h.ascentsStatus = 'loading'
+    const { rerender } = render(<HomeScreen />)
+    expect(skeleton()).toBeInTheDocument()
+    h.ascentsStatus = 'loaded'
+    rerender(<HomeScreen />)
+    await act(async () => {})
+    expect(skeleton()).toBeNull()
+  })
+
+  it.each(['signedOut', 'signedInWithProfile'])('has no skeleton with nothing to wait for (%s)', async (status) => {
+    h.status = status
+    render(<HomeScreen />)
+    expect(skeleton()).toBeNull()
+    await act(async () => {})
+  })
 })
 
 describe('HomeScreen — new benchmarks', () => {
@@ -1040,11 +1100,17 @@ describe('HomeScreen — last session', () => {
     expect(screen.queryByRole('button', { name: /^Open Problem / })).toBeNull()
   })
 
-  it('shows nothing while the logbook first loads', () => {
+  it('shows a skeleton while the logbook first loads, then the climbs', () => {
     h.ascentsStatus = 'loading'
-    render(<HomeScreen />)
+    const { rerender } = render(<HomeScreen />)
+    expect(screen.getByRole('status', { name: 'Loading last session' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /^Last session/ })).toBeNull()
     expect(screen.queryByText('No logged ascents yet')).toBeNull()
+    h.ascentsStatus = 'loaded'
+    h.ascents = [ascent('a', '2026-12-17T20:00:00Z', { sourceCatalogId: null })]
+    rerender(<HomeScreen />)
+    expect(screen.getByRole('heading', { name: /^Last session/ })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Loading last session' })).toBeNull()
   })
 
   it('keeps the empty state while the logbook reloads (every visit to Home reloads it)', () => {
@@ -1058,6 +1124,7 @@ describe('HomeScreen — last session', () => {
     h.ascentsStatus = 'error'
     render(<HomeScreen />)
     expect(screen.queryByText('No logged ascents yet')).toBeNull()
+    expect(screen.queryByRole('status', { name: /^Loading/ })).toBeNull()
   })
 })
 
