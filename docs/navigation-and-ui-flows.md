@@ -409,7 +409,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   across an `await`) with the link as `url` and "Name Grade" as `title` only — no `text`, which
   chat apps would post as a second bubble beside the link card; cancel is silent, any other rejection or a
   missing share API copies the link and toasts "Link copied", and with no clipboard either an
-  error toast carries the link. The button dims while a share is in flight. Because
+  error toast carries the link. These, and a failed Light up from the drawer, show at the top of
+  the screen: on a phone the bottom edge is where the drawer's buttons are. The button dims
+  while a share is in flight. Because
   `ProblemDetail` is shared, the button exists on the catalog, logbook and list-detail drawers.
   The recipient lands on the ordinary deep-link path (spinner until the slab syncs, "Add this
   board" banner if needed, angle mirrored into `boardStore`). Chat apps unfurl these URLs with a

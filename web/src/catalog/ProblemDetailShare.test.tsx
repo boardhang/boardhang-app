@@ -124,7 +124,7 @@ describe('ProblemDetail — Share button', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Share problem' }))
     await flush()
     expect(writeText).toHaveBeenCalledWith(expectedLink)
-    expect(toast).toHaveBeenCalledWith('Link copied')
+    expect(toast).toHaveBeenCalledWith('Link copied', { position: 'top-center' })
   })
 
   it('shows an error toast carrying the link when nothing is available (AE5)', async () => {
@@ -132,8 +132,12 @@ describe('ProblemDetail — Share button', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Share problem' }))
     await flush()
     expect(toast.error).toHaveBeenCalledTimes(1)
-    const [, opts] = vi.mocked(toast.error).mock.calls[0] as [string, { description?: string }]
+    const [, opts] = vi.mocked(toast.error).mock.calls[0] as [
+      string,
+      { description?: string; position?: string },
+    ]
     expect(opts.description).toContain(expectedLink)
+    expect(opts.position).toBe('top-center')
   })
 
   it('ignores a second tap while a share is in flight and disables the button meanwhile', async () => {

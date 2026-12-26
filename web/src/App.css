@@ -31,7 +31,8 @@ body:not(:has([data-slot='drawer-viewport'][data-modal='true']))
 }
 
 /* An open drawer covers the bottom bar and what is docked on it, so there is nothing to stay
-   above: messages go back to the bottom edge, below a problem's row of buttons. `!important`
+   above: messages go back to the bottom edge. (A problem shows its own at the top: on a phone its
+   row of buttons reaches down to where these sit.) `!important`
    because the toaster sets its offsets inline. */
 body:has([data-slot='drawer-viewport'][data-modal='true']) [data-sonner-toaster] {
   --offset-bottom: 24px !important;

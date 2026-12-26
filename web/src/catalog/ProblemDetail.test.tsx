@@ -395,7 +395,7 @@ describe('ProblemDetail', () => {
     })
   })
 
-  it('surfaces a send error as a toast', async () => {
+  it('surfaces a send error as a toast at the top, clear of the button row', async () => {
     vi.mocked(ble.useBle).mockReturnValue({ state: 'connected', deviceName: 'MB', error: null })
     vi.mocked(ble.isConnected).mockReturnValue(true)
     vi.mocked(ble.bleClient.send).mockRejectedValueOnce(new Error('write failed'))
@@ -403,6 +403,6 @@ describe('ProblemDetail', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /light up/i }))
     })
-    expect(toast.error).toHaveBeenCalledWith('write failed')
+    expect(toast.error).toHaveBeenCalledWith('write failed', { position: 'top-center' })
   })
 })
