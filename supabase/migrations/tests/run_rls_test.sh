@@ -1063,6 +1063,21 @@ run_case "$HERE/0024_logbook_import_waiting_older_shape.sql" \
   "$HERE/../0024_logbook_import_jobs.sql" \
   "$HERE/../0025_logbook_import_save.sql"
 
+# 0029: the daily check's repeat counts and stars. 0024 for the service's account; twice, because
+# it says it is safe to run again.
+run_case "$HERE/0029_catalog_app_counts_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0029_catalog_app_counts.sql" \
+  "$HERE/../0029_catalog_app_counts.sql"
+
 # 0025's guard. 0025 needs 0024: its pin trigger reads ascents.imported, and on a database
 # without that column every logbook write would fail from the moment the trigger is there. So
 # the file runs a guard straight after the extension. Here 0024 has NOT been applied, and 0025
