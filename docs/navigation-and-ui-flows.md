@@ -174,7 +174,11 @@ bottom:
   chevron ([data-model-and-logging.md](data-model-and-logging.md)). It needs a signed-in climber
   with something logged on this board, a logbook that has loaded, and the board's catalog on the
   device; the new ones wait
-  for it, so nothing moves down as it arrives. Below it, the new benchmarks:
+  for it, so nothing moves down as it arrives. While the logbook first loads, a skeleton
+  (`home/HomeSkeletons.tsx`) holds the place, with room for as many new ones as the section last
+  showed on this device for the board and angle (`home/newBenchmarksShown.ts`). The room for the new ones stays, under the progress once that
+  is there, until they have first answered or failed. The skeleton goes away if there turns out to be
+  nothing to show, or if the loads fail. Below it, the new benchmarks:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
   - **With grades picked** in the progress half, the ones in other grades are folded away under a
@@ -235,7 +239,7 @@ bottom:
   `web/src/logbook/EmptyState.tsx`, "No logged ascents yet", or "No ascents on <board> at <angle>" when
   there are climbs at the other angle or on other boards) and its Import from MoonBoard button. That appears
   only once the logbook has loaded, and stays up while Home reloads it; while it first
-  loads, or if it fails to, the section shows nothing (unless climbs from an earlier load are at the
+  loads, or the climbs' angles are looked up, the section is a skeleton; if the load fails, it shows nothing (unless climbs from an earlier load are at the
   other angle: then it says so). The empty state also stays away while the
   MoonBoard import above shows a banner, a status or an ending (or its first read is on its way),
   so that Home never offers the import twice; with climbs at the other angle it stays, to say so,
