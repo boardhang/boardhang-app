@@ -15,8 +15,9 @@ import {
 } from './catalogSync'
 
 // The module-level supabase client `syncSlab` uses. One fake, reconfigured per test via
-// `h`: `pages` is served window-by-window keyed on the `range()` offset, and any offset in
-// `failFrom` errors instead. (`fetchCatalogDeltas` takes its client explicitly, so the
+// `h`: `pages` holds the server's rows in order. A request gets the rest of the page that
+// follows the row it names. `failFrom`, `during` and `rangeCalls` count the rows before it,
+// and a request at a number in `failFrom` errors instead. (`fetchCatalogDeltas` takes its client explicitly, so the
 // pagination tests below ignore this.)
 const h = vi.hoisted(() => ({
   pages: [] as Record<string, unknown>[][],
@@ -29,10 +30,14 @@ const h = vi.hoisted(() => ({
   serverCount: 0 as number | null,
   /** Runs while the request for this offset is under way. */
   during: {} as Record<number, () => Promise<unknown>>,
+  /** The `updated_at` each request starts from. */
+  gteCalls: [] as string[],
 }))
 
 vi.mock('../supabase/client', () => {
+  let start = ''
   let cursor = ''
+  let after: [string, string] | null = null
   const builder: Record<string, unknown> = {
     from: () => builder,
     select: (_cols: string, opts?: { head?: boolean }) => {
@@ -46,7 +51,15 @@ vi.mock('../supabase/client', () => {
     },
     eq: () => builder,
     gte: (_col: string, value: string) => {
+      h.gteCalls.push(value)
       cursor = value
+      after = null
+      return builder
+    },
+    or: (filter: string) => {
+      const m = /^updated_at\.gt\."(.*)",source_catalog_id\.gt\."(.*)"$/.exec(filter)
+      if (!m) throw new Error(`the fake cannot read ${filter}`)
+      after = [m[1], m[2]]
       return builder
     },
     order: () => builder,
@@ -57,7 +70,15 @@ vi.mock('../supabase/client', () => {
         byId ? { data: ids.flatMap((id) => byId[id] ?? []), error: null } : { data: null, error: { message: 'offline' } },
       )
     },
-    range: async (from: number) => {
+    limit: async () => {
+      const key = after
+      if (!key) start = cursor
+      const passed = (row: Record<string, unknown>) =>
+        key !== null &&
+        (String(row.updated_at) < key[0] ||
+          (row.updated_at === key[0] && String(row.source_catalog_id) <= key[1]))
+      const inPull = () => h.pages.map((page) => page.filter((row) => String(row.updated_at) >= start))
+      const from = inPull().flat().filter(passed).length
       h.rangeCalls.push(from)
       const meanwhile = h.during[from]
       delete h.during[from]
@@ -65,24 +86,19 @@ vi.mock('../supabase/client', () => {
       if (h.failFrom.includes(from)) {
         return Promise.resolve({ data: null, error: { message: `page ${from} boom` } })
       }
-      // Pages are indexed by cumulative offset, matching the caller's `from += page.length`.
-      let offset = 0
-      const pages = h.pages.map((page) => page.filter((row) => String(row.updated_at) >= cursor))
-      for (const page of pages.filter((p) => p.length > 0)) {
-        if (offset === from) return Promise.resolve({ data: page, error: null })
-        offset += page.length
-      }
-      return Promise.resolve({ data: [], error: null })
+      const rest = inPull().map((page) => page.filter((row) => !passed(row)))
+      return Promise.resolve({ data: rest.find((page) => page.length > 0) ?? [], error: null })
     },
   }
   return { supabase: builder, isConfigured: true }
 })
 
 // A minimal chainable stand-in for the supabase query builder: every filter/order
-// method returns the builder; range() resolves the next queued page. We only assert on
+// method returns the builder; limit() resolves the next queued page. We only assert on
 // pagination behaviour, so page rows can be opaque.
 function makeClient(pages: unknown[][], opts: { error?: unknown } = {}) {
-  const rangeCalls: Array<[number, number]> = []
+  const limitCalls: number[] = []
+  const orArgs: string[] = []
   const gteArgs: string[] = []
   let i = 0
   const builder: Record<string, unknown> = {
@@ -93,30 +109,42 @@ function makeClient(pages: unknown[][], opts: { error?: unknown } = {}) {
       gteArgs.push(val)
       return builder
     }),
+    or: vi.fn((filter: string) => {
+      orArgs.push(filter)
+      return builder
+    }),
     order: vi.fn(() => builder),
-    range: vi.fn((from: number, to: number) => {
-      rangeCalls.push([from, to])
+    limit: vi.fn((size: number) => {
+      limitCalls.push(size)
       if (opts.error) return Promise.resolve({ data: null, error: opts.error })
       return Promise.resolve({ data: pages[i++] ?? [], error: null })
     }),
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { client: builder as any, rangeCalls, gteArgs }
+  return { client: builder as any, limitCalls, orArgs, gteArgs }
 }
 
-const row = (id: string) => ({ source_catalog_id: id })
+const row = (id: string) => ({ source_catalog_id: id, updated_at: '2026-01-05T00:00:00.123456+00:00' })
 
 describe('fetchCatalogDeltas', () => {
   it('accumulates every page and stops on the first empty page', async () => {
-    const { client, rangeCalls } = makeClient([
+    const { client, orArgs, gteArgs } = makeClient([
       [row('a'), row('b')],
       [row('c')],
       [], // empty -> terminate
     ])
     const rows = await fetchCatalogDeltas(client, 7, 40, '1970-01-01T00:00:00+00:00')
     expect(rows.map((r) => (r as { source_catalog_id: string }).source_catalog_id)).toEqual(['a', 'b', 'c'])
-    // Advances by the rows actually returned, not a fixed stride: 0 -> 2 -> 3.
-    expect(rangeCalls.map(([from]) => from)).toEqual([0, 2, 3])
+    // Each page starts after the last row actually returned, by its exact time and its id.
+    const at = '2026-01-05T00:00:00.123456+00:00'
+    expect(orArgs).toEqual(['b', 'c'].map((id) => `updated_at.gt."${at}",source_catalog_id.gt."${id}"`))
+    expect(gteArgs.slice(1)).toEqual([at, at])
+  })
+
+  it('quotes an id that holds a quote or a backslash', async () => {
+    const { client, orArgs } = makeClient([[row('a"\\,b')], []])
+    await fetchCatalogDeltas(client, 7, 40, '1970-01-01T00:00:00+00:00')
+    expect(orArgs[0]).toContain('source_catalog_id.gt."a\\"\\\\,b"')
   })
 
   it('keeps paging when the server caps pages BELOW the requested size (the truncation bug)', async () => {
@@ -134,10 +162,10 @@ describe('fetchCatalogDeltas', () => {
   })
 
   it('propagates a query error instead of returning a partial slab', async () => {
-    const { client, rangeCalls } = makeClient([], { error: { message: 'boom' } })
+    const { client, limitCalls } = makeClient([], { error: { message: 'boom' } })
     await expect(fetchCatalogDeltas(client, 7, 40, '1970-01-01T00:00:00+00:00')).rejects.toBeDefined()
     // Retried before giving up: one flaky page must not discard the pages already fetched.
-    expect(rangeCalls).toHaveLength(3)
+    expect(limitCalls).toHaveLength(3)
   })
 
   it('retries a transient page failure and completes the pull', async () => {
@@ -149,8 +177,9 @@ describe('fetchCatalogDeltas', () => {
       select: () => builder,
       eq: () => builder,
       gte: () => builder,
+      or: () => builder,
       order: () => builder,
-      range: () => {
+      limit: () => {
         if (i === 1 && !failedOnce) {
           failedOnce = true
           return Promise.resolve({ data: null, error: { message: 'flaky' } })
@@ -295,6 +324,70 @@ describe('syncSlab cache maintenance', () => {
     spy.mockRestore()
     expect(rebuild).not.toBeNull()
     expect((await readSlab(7, 40)).map((p) => p.source_catalog_id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('a catalog that is written to while it is read', () => {
+  const ids = (problems: { source_catalog_id: string }[]) => problems.map((p) => p.source_catalog_id)
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().replace('Z', '+00:00')
+  beforeEach(() => {
+    globalThis.indexedDB = new IDBFactory()
+    localStorage.clear()
+    Object.assign(h, { pages: [], failFrom: [], rangeCalls: [], gteCalls: [], during: {} })
+  })
+
+  it('skips nothing when rows already fetched move to the end during the pull', async () => {
+    const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => catalogRow(id, '2026-01-01T00:00:00+00:00'))
+    h.pages = [[a, b], [c, d], [e]]
+    // While the second page is asked for, the daily counts write a and b.
+    h.during[2] = async () => {
+      const now = ago(0)
+      h.pages = [[c, d], [e], [{ ...a, repeats: 11, updated_at: now }, { ...b, repeats: 12, updated_at: now }]]
+    }
+    const result = await syncSlab(7, 40)
+    expect(ids(result.problems)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(result.problems.map((p) => p.repeats)).toEqual([11, 12, 10, 10, 10])
+  })
+
+  it('finds a row that turns up late with a time before the cursor', async () => {
+    h.pages = [[catalogRow('a', ago(1))]]
+    await syncSlab(7, 40)
+    h.pages = [[catalogRow('late', ago(1.5))], ...h.pages]
+    expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'late'])
+  })
+
+  it('looks back until the cursor is old enough, and then no more', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const at = ago(1)
+      h.pages = [[catalogRow('a', at)]]
+      await syncSlab(7, 40)
+      vi.setSystemTime(Date.now() + 10 * 60_000)
+      h.gteCalls = []
+      await syncSlab(7, 40) // the last look back
+      await syncSlab(7, 40)
+      const starts = h.gteCalls.filter((_, i) => i % 2 === 0) // each sync: one page, then the empty one
+      expect(starts).toEqual([new Date(Date.parse(at) - 5 * 60_000).toISOString(), at])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('goes on from where a broken-off download of an old import stopped, not from its start', async () => {
+    const at = '2026-01-01T00:00:0'
+    h.pages = [[catalogRow('a', `${at}1+00:00`)], [catalogRow('b', `${at}2+00:00`)]]
+    h.failFrom = [1]
+    await syncSlab(7, 40)
+    h.failFrom = []
+    h.gteCalls = []
+    expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'b'])
+    expect(h.gteCalls[0]).toBe(`${at}1+00:00`)
+  })
+
+  it('looks back once for a cursor an older version of the app left', async () => {
+    localStorage.setItem(CURSOR_KEY, '2026-01-02T00:00:00+00:00')
+    h.pages = [[catalogRow('missed', '2026-01-01T23:58:00+00:00')], [catalogRow('a', '2026-01-02T00:00:00+00:00')]]
+    expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'missed'])
   })
 })
 

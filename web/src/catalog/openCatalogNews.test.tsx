@@ -15,19 +15,28 @@ const server = vi.hoisted(() => ({
 vi.mock('../supabase/client', () => {
   const from = (table: string) => {
     const tests: Array<(r: Row) => boolean> = []
-    let win: [number, number] | null = null
+    let size: number | null = null
     const q: Record<string, unknown> = {
-      select: () => q, order: () => q, limit: () => q, in: () => q, or: () => q,
+      select: () => q, order: () => q, in: () => q,
+      limit: (n: number) => ((size = n), q),
+      // The catalog sync's next page: the rows after the one it names, at one time by id.
+      or: (filter: string) => {
+        const m = /^updated_at\.gt\."(.*)",source_catalog_id\.gt\."(.*)"$/.exec(filter)
+        if (m) tests.push((r) => Date.parse(String(r.updated_at)) > Date.parse(m[1]) || String(r.source_catalog_id) > m[2])
+        return q
+      },
       eq: (k: string, v: unknown) => (tests.push((r) => r[k] === v), q),
       is: (k: string, v: unknown) => (tests.push((r) => (r[k] ?? null) === v), q),
       gt: (k: string, v: unknown) => (tests.push((r) => Date.parse(String(r[k])) > Date.parse(String(v))), q),
       gte: (k: string, v: unknown) => (tests.push((r) => Date.parse(String(r[k])) >= Date.parse(String(v))), q),
-      range: (a: number, b: number) => ((win = [a, b]), q),
       then: (ok: (v: unknown) => unknown, no: (e: unknown) => unknown) => {
         server.reads.push(table)
         if (server.failing === table) return Promise.resolve({ data: null, error: new Error('down') }).then(ok, no)
         let rows = (server.tables[table] ?? []).filter((r) => tests.every((t) => t(r)))
-        if (win) rows = rows.slice(win[0], win[1] + 1)
+        // The sync's order: oldest change first.
+        const time = (r: Row) => Date.parse(String(r.updated_at))
+        if (table === 'catalog_problems') rows.sort((x, y) => time(x) - time(y))
+        if (size !== null) rows = rows.slice(0, size)
         return Promise.resolve({ data: structuredClone(rows), error: null }).then(ok, no)
       },
     }

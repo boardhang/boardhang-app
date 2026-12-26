@@ -1,6 +1,6 @@
 // Download-and-cache the MoonBoard catalog for the PWA, one board+angle "slab" at a
 // time. Mirrors the iOS CatalogSyncManager: lazy per board (call syncSlab when a board is
-// selected), high-water-mark deltas (pull updated_at > cursor, apply `deleted` tombstones),
+// selected), high-water-mark deltas (pull updated_at >= cursor, apply `deleted` tombstones),
 // cached locally so browsing is fast and offline after the first sync. Cache = IndexedDB
 // (the ~thousands of problems per slab are too big for localStorage); the per-slab cursor
 // = localStorage.
@@ -54,9 +54,25 @@ const PAGE_SIZE = 1000
 // without this, one blip discards every page fetched so far and the user starts over.
 const PAGE_RETRIES = 2
 const RETRY_BASE_MS = 250
+// A row's `updated_at` is when its write began, and it shows only once that write is done. With
+// two writers at once, rows can turn up with a time before one we have already seen. No write
+// to the catalog takes this long, so what is older than this is complete.
+const LOOK_BACK_MS = 5 * 60 * 1000
 
 function cursorKey(layoutId: number, angle: number): string {
   return `catalogCursor.${layoutId}_${angle}`
+}
+
+/** Holds the cursor's own value once every row up to it is known to be there: see LOOK_BACK_MS. */
+function settledKey(layoutId: number, angle: number): string {
+  return `catalogSettled.${layoutId}_${angle}`
+}
+
+/** Where a pull starts: at the cursor when it is settled, else a little before it. */
+function pullStart(layoutId: number, angle: number, cursor: string): string {
+  if (cursor === EPOCH || localStorage.getItem(settledKey(layoutId, angle)) === cursor) return cursor
+  const at = Date.parse(cursor)
+  return Number.isNaN(at) ? EPOCH : new Date(at - LOOK_BACK_MS).toISOString()
 }
 
 function delay(ms: number): Promise<void> {
@@ -106,15 +122,16 @@ export interface SyncResult {
  * Supabase. Exported so the pagination can be unit-tested without IndexedDB.
  *
  * Two correctness properties the naive single-`.select()` lacked:
- * - Terminates on an EMPTY page and advances by the rows actually returned, so a
+ * - Terminates on an EMPTY page and goes on after the last row actually returned, so a
  *   `max-rows` cap below PAGE_SIZE can't be misread as the last page (silent truncation).
  * - Uses `>= cursor`, not `>`: a strict `>` permanently skips a row whose `updated_at`
  *   exactly equals the stored cursor — realistic because a batch upsert stamps every row
  *   in the transaction with the same `updated_at`, so a client that syncs mid-import and
  *   parks its cursor on that value would never see the rest of that batch. Re-pulling the
  *   boundary rows is a no-op on apply (`store.put` is keyed by PK, idempotent).
- * Ordered by (updated_at, source_catalog_id) so `range()` windows are deterministic even
- * across equal `updated_at` values.
+ * Ordered by (updated_at, source_catalog_id), and each page starts after the last row of the
+ * page before, not at an offset. A row that is written during the pull moves to the end of
+ * that order; with offsets the rows behind it would move up, and as many would be skipped.
  */
 export async function fetchCatalogDeltas(
   client: NonNullable<typeof supabase>,
@@ -147,34 +164,45 @@ export async function eachCatalogDeltaPage(
   cursor: string,
   onPage: (page: CatalogRow[]) => void | Promise<void>,
 ): Promise<void> {
-  for (let from = 0; ; ) {
-    const page = await fetchPage(client, layoutId, angle, cursor, from)
+  let after: CatalogRow | null = null
+  for (;;) {
+    const page: CatalogRow[] = await fetchPage(client, layoutId, angle, cursor, after)
     if (page.length === 0) break
     await onPage(page)
-    from += page.length
+    after = page[page.length - 1]
   }
 }
 
-/** One `range()` window, retried past transient failures. Throws the last error. */
+/** A value inside an `or()` filter, where a bare comma, bracket or quote has a meaning. */
+function quoted(value: string): string {
+  return `"${value.replace(/[\\"]/g, '\\$&')}"`
+}
+
+/** The page that follows the row `after` (null = the first one), retried past transient failures. Throws the last error. */
 async function fetchPage(
   client: NonNullable<typeof supabase>,
   layoutId: number,
   angle: number,
   cursor: string,
-  from: number,
+  after: CatalogRow | null,
 ): Promise<CatalogRow[]> {
   let lastError: unknown
   for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
     if (attempt > 0) await delay(RETRY_BASE_MS * attempt)
-    const { data, error } = await client
+    let query = client
       .from('catalog_problems')
       .select('*')
       .eq('layout_id', layoutId)
       .eq('angle', angle)
-      .gte('updated_at', cursor)
+      .gte('updated_at', after?.updated_at ?? cursor)
+    if (after) {
+      const at = quoted(after.updated_at)
+      query = query.or(`updated_at.gt.${at},source_catalog_id.gt.${quoted(after.source_catalog_id)}`)
+    }
+    const { data, error } = await query
       .order('updated_at', { ascending: true })
       .order('source_catalog_id', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1)
+      .limit(PAGE_SIZE)
     if (!error) return (data ?? []) as CatalogRow[]
     lastError = error
   }
@@ -212,9 +240,11 @@ async function applyPage(rows: CatalogRow[], mayBeOld = false): Promise<string> 
  *  that if it fails partway, would go on from there and never fetch the rows before it. */
 const restarts = new Map<string, number>()
 
-function forgetCursor(key: string): void {
+function forgetCursor(layoutId: number, angle: number): void {
+  const key = cursorKey(layoutId, angle)
   restarts.set(key, (restarts.get(key) ?? 0) + 1)
   localStorage.removeItem(key)
+  localStorage.removeItem(settledKey(layoutId, angle))
 }
 
 /**
@@ -232,6 +262,7 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
   const stopIfSuperseded = () => {
     if (isSuperseded()) throw new Error('The catalog was started over during the sync')
   }
+  const startedAt = Date.now()
   let synced = true
   let superseded = false
   let error: string | undefined
@@ -240,7 +271,7 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
     // cursor advances monotonically. When Supabase is unconfigured we degrade to "no
     // data" (the app still runs) rather than failing — same as the old anon REST path.
     if (supabase) {
-      await eachCatalogDeltaPage(supabase, layoutId, angle, cursor, async (page) => {
+      await eachCatalogDeltaPage(supabase, layoutId, angle, pullStart(layoutId, angle, cursor), async (page) => {
         stopIfSuperseded()
         const newest = await applyPage(page)
         stopIfSuperseded()
@@ -249,6 +280,11 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
         // leaves a shorter — never a gappy — slab. Safe against equal `updated_at` values
         // because the next pull re-fetches the boundary with `>=` (idempotent `put`).
         if (newest > (localStorage.getItem(key) ?? EPOCH)) localStorage.setItem(key, newest)
+        // Also per page, or a first download that breaks off would fetch a big import again
+        // from its first row each time.
+        if (newest === localStorage.getItem(key) && startedAt - Date.parse(newest) > LOOK_BACK_MS) {
+          localStorage.setItem(settledKey(layoutId, angle), newest)
+        }
       })
       // The last, empty page never reaches the callback, so a restart during it shows only here.
       stopIfSuperseded()
@@ -271,7 +307,7 @@ export async function syncSlab(layoutId: number, angle: number): Promise<SyncRes
  * are still pruned by the usual `deleted`-tombstone delta. Backs the catalog pull-to-refresh.
  */
 export async function resyncSlab(layoutId: number, angle: number): Promise<SyncResult> {
-  forgetCursor(cursorKey(layoutId, angle))
+  forgetCursor(layoutId, angle)
   return syncSlab(layoutId, angle)
 }
 
@@ -336,7 +372,7 @@ export async function rebuildSlab(layoutId: number, angle: number): Promise<Sync
 
 /** Delete one slab's cached rows and forget its cursor (leaves other boards alone). */
 export async function clearSlab(layoutId: number, angle: number): Promise<void> {
-  forgetCursor(cursorKey(layoutId, angle))
+  forgetCursor(layoutId, angle)
   const db = await openDB()
   try {
     const tx = db.transaction(STORE, 'readwrite')
