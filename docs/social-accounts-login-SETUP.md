@@ -83,6 +83,17 @@ write misbehaves afterwards, that block ends with the back-out statements that r
 old behaviour. Both files are verified locally by
 `supabase/migrations/tests/run_rls_test.sh`.
 
+**`0028_logbook_import_open.sql`** — MoonBoard logbook import, for every signed-in account:
+adds the switch `open_to_all` (**created off**: until it is turned on the import stays with the
+invited accounts), a limit on the requests of all people together (`daily_limit`, 30 in 24
+hours; invited accounts are never refused for it), two failures that are one person's own
+matter and stop the line only when two different people in a row have the same one, and
+`logbook_import_is_open()`, which a signed-out visitor may call and which says only whether the
+import is open. Refuses to run unless 0024 and 0025 have been applied. **Running 0024 again
+puts the older functions back: run 0028 again straight after it.** Release the app that knows
+the new answers before turning `open_to_all` on. The checks and the statements to open, close
+and change the limit are in the file's "Manual steps" block.
+
 - **Easiest:** open **SQL Editor** in the dashboard, paste the entire contents of
   [`supabase/migrations/0001_profiles.sql`](../supabase/migrations/0001_profiles.sql)
   and **Run**, then do the same with
@@ -94,7 +105,9 @@ old behaviour. Both files are verified locally by
   and
   [`supabase/migrations/0024_logbook_import_jobs.sql`](../supabase/migrations/0024_logbook_import_jobs.sql)
   followed by
-  [`supabase/migrations/0025_logbook_import_save.sql`](../supabase/migrations/0025_logbook_import_save.sql).
+  [`supabase/migrations/0025_logbook_import_save.sql`](../supabase/migrations/0025_logbook_import_save.sql)
+  and
+  [`supabase/migrations/0028_logbook_import_open.sql`](../supabase/migrations/0028_logbook_import_open.sql).
 - **Or with the CLI:** `supabase link --project-ref <ref>` then `supabase db push`
   (applies every migration in `supabase/migrations/` in order).
 
