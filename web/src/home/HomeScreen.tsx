@@ -15,6 +15,8 @@
 //
 // Signed out, a skeleton "Last session" takes that place and asks them to sign in.
 //
+// While the logbook first loads, the last two show skeletons (`HomeSkeletons`).
+//
 // Resume session hides when there is nothing to resume, and while a session is active
 // (except while a tap on one of its rows is being checked). With no board added the
 // route redirects to the first-run page at /boards, and Home follows there if the last
@@ -37,6 +39,7 @@ import { useEnsureAscentsLoaded, type Ascent } from '../logbook/ascents'
 import { NoAscents } from '../logbook/EmptyState'
 import { useAngleAscents } from '../logbook/problemAngles'
 import { priorHistoryIds } from '../logbook/problemHistory'
+import { sendsKnown } from '../logbook/sendsKnown'
 import { sessions as daySessions } from '../logbook/sessions'
 import { JoinSessionRow } from '../sessions/JoinSessionRow'
 import { MemberAvatar } from '../sessions/MemberAvatar'
@@ -46,9 +49,9 @@ import { memberInitials, type Session } from '../sessions/sessionsTypes'
 import { useResumableSessions } from '../sessions/useResumableSessions'
 import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { BenchmarksSection } from './BenchmarksSection'
 import { HomeImport } from './HomeImport'
+import { LastSessionSkeleton, SkeletonRows } from './HomeSkeletons'
 import { lastSessionDay } from './lastSessionDay'
 import { resumeRowText } from './resumeRowText'
 import { sectionTitle } from './sectionTitle'
@@ -102,7 +105,7 @@ function LastSessionOrSignIn({
   importAbove: boolean
 }) {
   const { status, isRestoring } = useAuth()
-  const { status: logbookStatus, ascents } = useEnsureAscentsLoaded()
+  const { status: logbookStatus, ascents, failed } = useEnsureAscentsLoaded()
   const { ascents: boardAscents, otherAngle, ready } = useAngleAscents(ascents, board)
   // Every visit to Home reloads the logbook, which puts it back to "loading": once it has
   // loaded, keep the empty state up through reloads rather than blink it away. Signing out
@@ -110,15 +113,19 @@ function LastSessionOrSignIn({
   const [loadedOnce, setLoadedOnce] = useState(logbookStatus === 'loaded')
   if (logbookStatus === 'loaded' && !loadedOnce) setLoadedOnce(true)
   if (logbookStatus === 'idle' && loadedOnce) setLoadedOnce(false)
-  // While the session restores we don't know which to show, so show neither.
-  if (isRestoring) return null
+  // While the session restores we don't know which to show; the skeleton fits both.
+  if (isRestoring) return <LastSessionSkeleton />
   if (status === 'signedOut') return <LogbookSignInPrompt />
   // Some climbs' angles are still being looked up: the newest day isn't known yet.
-  if (!ready) return null
+  if (!ready) return <LastSessionSkeleton />
   if (boardAscents.length > 0) {
     return <LastSession board={board} boardAscents={boardAscents} otherAngle={otherAngle} />
   }
-  // Still loading, or it failed: say nothing rather than claim the logbook is empty. After a
+  // The first load. One that is tried again after a failure shows nothing, as the failure did.
+  if (!loadedOnce && !sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })) {
+    return <LastSessionSkeleton />
+  }
+  // It failed: say nothing rather than claim the logbook is empty. After a
   // failed reload the climbs from the last load are still here, so say if they are at the
   // other angle.
   if (!loadedOnce && !(logbookStatus === 'error' && otherAngle.length > 0)) return null
@@ -355,44 +362,13 @@ function useCatalogEntries(rows: Ascent[]): Map<string, CatalogProblem> {
 
 // ── Signed out: the logbook's place, as a skeleton, with a sign-in ask ─────────
 
-/** Skeleton rows shaped like Last session's: a name (with a send mark on some) over a
- *  tries line, and a grade chip at the right. Widths vary so the rows don't read as a pattern. */
-const SKELETON_ROWS = [
-  { name: 'w-32', meta: 'w-20', sent: true },
-  { name: 'w-24', meta: 'w-12', sent: false },
-  { name: 'w-36', meta: 'w-24', sent: true },
-]
-
-/** One skeleton row, static (nothing is loading here). Each bar sits in a line box the
- *  height of the real text. */
-function SkeletonRow({ name, meta, sent }: (typeof SKELETON_ROWS)[number]) {
-  return (
-    <li className="flex items-center gap-3 px-3 py-2.5">
-      <span className="min-w-0 flex-1">
-        <span className="flex h-5 items-center gap-1.5">
-          <Skeleton className={`h-3 rounded-full ${name} animate-none`} />
-          {sent && <Skeleton className="size-4 animate-none rounded-full" />}
-        </span>
-        <span className="mt-0.5 flex h-4 items-center">
-          <Skeleton className={`h-2.5 rounded-full ${meta} animate-none`} />
-        </span>
-      </span>
-      <Skeleton className="h-7 w-10 shrink-0 animate-none rounded-md" />
-    </li>
-  )
-}
-
 function LogbookSignInPrompt() {
   const [open, setOpen] = useState(false)
   return (
     <section className="space-y-2">
       <h2 className={sectionTitle}>Last session</h2>
       <div className="relative overflow-hidden rounded-xl border">
-        <ul aria-hidden className="divide-y opacity-60">
-          {SKELETON_ROWS.map((r, i) => (
-            <SkeletonRow key={i} {...r} />
-          ))}
-        </ul>
+        <SkeletonRows still className="opacity-60" />
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-background/70 px-6 text-center">
           <p className="text-sm">Your climbs show up here. Sign in to start a logbook.</p>
           <Button size="sm" onClick={() => setOpen(true)}>

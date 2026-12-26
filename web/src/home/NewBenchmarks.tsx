@@ -40,6 +40,7 @@ import {
   refreshRecentBenchmarks,
   useHomeVisitor,
   useRecentBenchmarks,
+  useRecentBenchmarksStatus,
 } from '../catalog/benchmarkNewsStore'
 import { catalogNavTarget, newBenchmarksSearch } from '../catalog/catalogNav'
 import { CatalogRow } from '../catalog/CatalogRow'
@@ -54,7 +55,7 @@ import { cn } from '@/lib/utils'
 import { orderNewBenchmarks, topGradeIndex } from './newBenchmarkOrder'
 
 /** Problems shown before the link to the rest. */
-const NEW_BENCHMARK_ROWS = 3
+export const NEW_BENCHMARK_ROWS = 3
 
 /** The last "marked as seen" message of each slab. */
 const seenMessages = new Map<string, string | number>()
@@ -69,6 +70,8 @@ export interface Listed {
   clearThrough: string | null
   /** Everything the list depends on has answered, so it is final, empty or not. */
   settled: boolean
+  /** The benchmarks or their problems are still on their way. False once either has failed. */
+  pending: boolean
   /** The benchmarks whose problems the server has answered for, now in the catalog cache too. */
   confirmed: BenchmarkEvent[] | null
 }
@@ -256,7 +259,8 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
     }
   }, [layoutId, angle, since, visitor])
   const events = useRecentBenchmarks(layoutId, angle)
-  const { entries: cached, confirmed } = useCachedProblems(events)
+  const fetchStatus = useRecentBenchmarksStatus(layoutId, angle)
+  const { entries: cached, confirmed, asked } = useCachedProblems(events)
   // Read in render: the board store re-renders Home when the wall's hold sets change.
   const activeHoldSetsRaw = getActiveHoldSetsRaw(layoutId)
 
@@ -264,14 +268,16 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
   const { status: logbookStatus, ascents, failed } = useEnsureAscentsLoaded()
   const known = sendsKnown({ status, isRestoring }, { status: logbookStatus, failed })
 
-  const listed = useMemo((): Listed => {
+  const listed = useMemo((): Omit<Listed, 'pending'> => {
     if (!known) return { problems: [], clearThrough: null, settled: false, confirmed }
     const sent = new Set(ascents.filter((a) => a.sent && a.boardLayoutId === layoutId).map((a) => a.sourceCatalogId))
     const { membership, active } = holdSetContext(board.membershipResource, activeHoldSetsRaw)
     const from = Date.parse(since)
     // The list can hold one from before `since`: fetched on an earlier day, or just cleared.
     const current = events.filter((e) => Date.parse(e.createdAt) > from)
-    const settled = confirmed === events || current.every((e) => cached.get(e.sourceCatalogId)?.is_benchmark)
+    const settled =
+      fetchStatus === 'fetched' &&
+      (confirmed === events || current.every((e) => cached.get(e.sourceCatalogId)?.is_benchmark))
     const listed = current.flatMap(({ sourceCatalogId, createdAt }) => {
       const problem = cached.get(sourceCatalogId)
       // One without the seal was cached before it became a benchmark, or has stopped being one.
@@ -286,7 +292,7 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
       settled,
       confirmed,
     }
-  }, [known, ascents, layoutId, events, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
+  }, [known, ascents, layoutId, events, fetchStatus, since, cached, confirmed, board.membershipResource, activeHoldSetsRaw])
 
   // The one place where a visit to Home goes on record, which starts the 30 days: Home is in
   // front of the climber and the section has settled on what this visit fetched. In a hidden
@@ -299,7 +305,8 @@ export function useNewBenchmarks(board: CatalogBoardDef, angle: number, since: s
     setVisit(null)
   }, [visit, settled, layoutId, angle, visitor, events])
 
-  return listed
+  const pending = fetchStatus === 'pending' || (fetchStatus === 'fetched' && !settled && events.length > 0 && asked !== events)
+  return { ...listed, pending }
 }
 
 /** A visit to Home that the server has answered and that is not on record yet: which slab,
@@ -317,11 +324,13 @@ interface Known {
   entries: Map<string, CatalogProblem>
   /** The events whose problems the server has answered for, so `entries` is as good as it gets. */
   confirmed: BenchmarkEvent[] | null
+  /** The events whose problems the server was asked for, whether it answered or not. */
+  asked: BenchmarkEvent[] | null
   /** The problems the server has answered for, for these events or a list before them. One
    *  that is not in `entries` was retired. */
   answered: Set<string>
 }
-const NOTHING_KNOWN: Known = { entries: new Map(), confirmed: null, answered: new Set() }
+const NOTHING_KNOWN: Known = { entries: new Map(), confirmed: null, asked: null, answered: new Set() }
 
 /** What is known already, with what the cache holds. The cache can be behind the server's last
  *  answer (it is not always written to) or, after a sync of the catalog, ahead of it. */
@@ -331,7 +340,7 @@ function withCached({ entries, answered }: Known, cached: Map<string, CatalogPro
     const shown = entries.get(id)
     if (shown ? (row.updated_at ?? '') >= (shown.updated_at ?? '') : !answered.has(id)) merged.set(id, row)
   }
-  return { entries: merged, confirmed: null, answered }
+  return { entries: merged, confirmed: null, asked: null, answered }
 }
 
 /** What was last known for a list of events. The store hands Home the same list until its next
@@ -358,6 +367,7 @@ function useCachedProblems(events: BenchmarkEvent[]): Known {
       shown.current = {
         entries: new Map([...earlier, ...next.entries]),
         confirmed: null,
+        asked: null,
         answered: new Set([...shown.current.answered, ...next.answered]),
       }
       setKnown(next)
@@ -369,15 +379,22 @@ function useCachedProblems(events: BenchmarkEvent[]): Known {
     }
     const ids = events.map((e) => e.sourceCatalogId)
     void (async () => {
+      let held = shown.current
       try {
         const cached = await getCatalogProblemsByIds(ids)
         if (cancelled) return
-        show(withCached(shown.current, cached))
+        held = withCached(shown.current, cached)
+        show(held)
         const current = await pullCatalogProblems(ids)
-        if (current) show({ entries: current, confirmed: events, answered: new Set(ids) })
+        if (current) {
+          show({ entries: current, confirmed: events, asked: events, answered: new Set(ids) })
+          return
+        }
       } catch {
         /* best-effort: the section lists what the cache holds */
       }
+      // Not after leaving: a later visit may have had its answer by now.
+      if (!cancelled) show({ ...held, asked: events })
     })()
     return () => {
       cancelled = true
