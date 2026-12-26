@@ -55,6 +55,7 @@ export function CatalogSlabSheet({
   onOpenChange,
   onExport,
   onRebuild,
+  onResumeRebuild,
   onSave,
   onBack,
 }: {
@@ -67,6 +68,8 @@ export function CatalogSlabSheet({
   onOpenChange: (open: boolean) => void
   onExport: () => void
   onRebuild: () => void
+  /** Go on with a rebuild that failed, without deleting what it did download. */
+  onResumeRebuild: () => void
   onSave: (file: ExportFile) => void
   /** Drop a failed job or an unsaved file, and show the choices again. */
   onBack: () => void
@@ -74,7 +77,15 @@ export function CatalogSlabSheet({
   const [confirming, setConfirming] = useState(false)
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
+    <Drawer
+      open={open}
+      onOpenChange={(next) => {
+        // Or it would be asked again, unprompted, for the next board opened.
+        if (!next) setConfirming(false)
+        onOpenChange(next)
+      }}
+      showSwipeHandle
+    >
       <DrawerContent>
         <div className="flex max-h-[75dvh] flex-col gap-3 overflow-y-auto px-4 pt-3 pb-8">
           <div>
@@ -144,7 +155,7 @@ export function CatalogSlabSheet({
               <Button
                 className="h-11 w-full"
                 disabled={blocked}
-                onClick={job.kind === 'export' ? onExport : onRebuild}
+                onClick={job.kind === 'export' ? onExport : onResumeRebuild}
               >
                 Try again
               </Button>
@@ -158,9 +169,10 @@ export function CatalogSlabSheet({
           )}
         </div>
 
-        {/* Inside the drawer, so closing it leaves the drawer open. */}
+        {/* Inside the drawer, so closing it leaves the drawer open. The drawer then sees its
+            pointer events too: without swipe-ignore, a mouse drag on it swipes the drawer shut. */}
         <Dialog open={confirming} onOpenChange={setConfirming}>
-          <DialogContent className="sm:max-w-sm">
+          <DialogContent className="sm:max-w-sm" data-base-ui-swipe-ignore>
             <DialogHeader>
               <DialogTitle>Rebuild {label}?</DialogTitle>
               <DialogDescription>

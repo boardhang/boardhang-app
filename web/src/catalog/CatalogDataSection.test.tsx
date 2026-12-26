@@ -263,6 +263,36 @@ describe('rebuilding', () => {
     expect(screen.getByText('40° · download failed')).toBeInTheDocument()
   })
 
+  it('tries again from what the failed download got, without deleting it', async () => {
+    rebuild.mockResolvedValue(result(2, { synced: false, error: 'offline' }))
+    sync.mockResolvedValue(result(3))
+    ownBoards('7')
+    render(<CatalogDataSection />)
+    openRow(MINI)
+    await confirmRebuild()
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('40° · 3 problems')).toBeInTheDocument()
+    expect(sync.mock.calls).toEqual([[7, 40]])
+    expect(rebuild).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('Mini MoonBoard 2025 40° rebuilt: 3 problems', expect.anything())
+  })
+
+  it('drops the old count at once, and counts again when the rebuild throws', async () => {
+    const pull = deferred<SyncResult>()
+    rebuild.mockReturnValue(pull.promise)
+    count.mockResolvedValueOnce(3405)
+    ownBoards('7')
+    render(<CatalogDataSection />)
+    await screen.findByText('40° · 3,405 problems')
+    openRow(MINI)
+    await confirmRebuild()
+    expect(screen.queryByText(/3,405 problems/)).toBeNull()
+    count.mockResolvedValueOnce(12)
+    await act(async () => pull.reject(new Error('boom')))
+    fireEvent.click(button('Back'))
+    expect(screen.getByText('40° · 12 problems')).toBeInTheDocument()
+  })
+
   it('says nothing of a failure when another download of the board took over', async () => {
     rebuild.mockResolvedValue(result(3, { synced: false, superseded: true, error: 'started over' }))
     ownBoards('7')

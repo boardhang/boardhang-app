@@ -104,7 +104,9 @@ export function CatalogDataSection() {
     if (shown.current === target.key) setOpen(false)
   }
 
-  async function handleRebuild(target: Slab) {
+  /** `download` is `syncWholeSlab` for another try: the failed one emptied the board already, and
+   *  the problems it did get are kept, so this goes on from there instead of from nothing. */
+  async function handleRebuild(target: Slab, download = rebuildSlab) {
     if (!beginCatalogDownload()) return
     const { key, board, angle } = target
     const fail = (error: string) => {
@@ -115,8 +117,9 @@ export function CatalogDataSection() {
       }
     }
     setJob(key, { kind: 'rebuild', status: 'busy' })
+    setCount(key, undefined) // the old number is wrong as soon as the board is emptied
     try {
-      const { problems, synced, superseded, error } = await rebuildSlab(board.layoutId, angle)
+      const { problems, synced, superseded, error } = await download(board.layoutId, angle)
       setCount(key, problems.length)
       if (superseded) {
         // Another full download of this board took over, and reports for itself.
@@ -127,6 +130,9 @@ export function CatalogDataSection() {
         fail(`The download didn't finish (${error ?? 'unknown error'}). Try again.`)
       }
     } catch (err) {
+      countSlab(board.layoutId, angle)
+        .then((count) => setCount(key, count))
+        .catch(() => {}) // storage is failing: the count stays unknown
       fail(`The download didn't finish (${err instanceof Error ? err.message : String(err)}). Try again.`)
     } finally {
       endCatalogDownload()
@@ -234,6 +240,7 @@ export function CatalogDataSection() {
             onOpenChange={setOpen}
             onExport={() => void handleExport(slab)}
             onRebuild={() => void handleRebuild(slab)}
+            onResumeRebuild={() => void handleRebuild(slab, syncWholeSlab)}
             onSave={(file) => void handleSave(slab, file)}
             onBack={() => setJob(slab.key, null)}
           />

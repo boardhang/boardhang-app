@@ -503,7 +503,8 @@ server-side tombstone predates the cursor. Settings shows each owned board+angle
 one board+angle at a time, so repairing the 2019 40° board doesn't re-download the others (and two
 concurrent slab downloads can't re-create the exhaustion being undone). It is
 destructive-then-refetch: an interrupted rebuild leaves that board emptier than it started, hence
-the confirm dialog.
+the confirm dialog. "Try again" after a failed rebuild doesn't delete again: it goes on from the
+saved cursor with `syncWholeSlab`.
 
 ## Gotchas
 
