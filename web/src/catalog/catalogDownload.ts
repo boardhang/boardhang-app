@@ -1,33 +1,26 @@
-// One bulk catalog download at a time, across the Settings cards that start them (rebuild and
-// export). Two at once can exhaust the device, and a rebuild empties a board that an export is
-// reading. Module state rather than React's: a rebuild goes on after the user leaves Settings.
+// One bulk catalog download at a time (a rebuild or an export). Two at once can exhaust the
+// device, and a rebuild empties a board that an export is reading. Module state rather than
+// React's: a download goes on after the user leaves Settings, and must still hold off another.
 
 import { useSyncExternalStore } from 'react'
 
-interface CatalogDownload {
-  busy: boolean
-  /** Goes up with every download started, so a file made during an earlier one can be told
-   *  apart from the current catalog. */
-  run: number
-}
-
-let state: CatalogDownload = { busy: false, run: 0 }
+let busy = false
 const listeners = new Set<() => void>()
 
-function set(next: CatalogDownload): void {
-  state = next
+function set(next: boolean): void {
+  busy = next
   for (const l of listeners) l()
 }
 
-/** Claim the download. Returns its run number, or null when another one is going. */
-export function beginCatalogDownload(): number | null {
-  if (state.busy) return null
-  set({ busy: true, run: state.run + 1 })
-  return state.run
+/** Claim the download. False when another one is going. */
+export function beginCatalogDownload(): boolean {
+  if (busy) return false
+  set(true)
+  return true
 }
 
 export function endCatalogDownload(): void {
-  set({ ...state, busy: false })
+  set(false)
 }
 
 function subscribe(listener: () => void): () => void {
@@ -35,6 +28,7 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function useCatalogDownload(): CatalogDownload {
-  return useSyncExternalStore(subscribe, () => state)
+/** Whether a bulk catalog download is going. */
+export function useCatalogDownloading(): boolean {
+  return useSyncExternalStore(subscribe, () => busy)
 }

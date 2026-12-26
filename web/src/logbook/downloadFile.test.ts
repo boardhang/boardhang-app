@@ -59,7 +59,7 @@ describe('downloadFile', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() })
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
-    await downloadFile('logbook.csv', 'date,name\n', 'text/csv')
+    expect(await downloadFile('logbook.csv', 'date,name\n', 'text/csv')).toBe(true)
 
     expect(share).toHaveBeenCalledTimes(1)
     const shared = share.mock.calls[0][0]
@@ -80,7 +80,7 @@ describe('downloadFile', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mock-url'), revokeObjectURL: vi.fn() })
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
-    await downloadFile('logbook.csv', 'date,name\n', 'text/csv')
+    expect(await downloadFile('logbook.csv', 'date,name\n', 'text/csv')).toBe(false)
 
     expect(click).not.toHaveBeenCalled()
   })

@@ -13,8 +13,9 @@ import { isIosLike } from '@/lib/pwa'
  *  Share API, which is the supported way to export a file on iOS. Everywhere else we keep the
  *  direct anchor download, which is a better UX (no share sheet) and works reliably.
  *
- *  Async because the share sheet resolves when the user finishes with it; callers should await. */
-export async function downloadFile(filename: string, content: string, mimeType: string): Promise<void> {
+ *  Async because the share sheet resolves when the user finishes with it; callers should await.
+ *  False when the user closed the share sheet without saving. */
+export async function downloadFile(filename: string, content: string, mimeType: string): Promise<boolean> {
   const file = new File([content], filename, { type: mimeType })
 
   // Prefer the share sheet only on iOS, where the direct download is broken. Elsewhere a
@@ -22,11 +23,11 @@ export async function downloadFile(filename: string, content: string, mimeType: 
   if (isIosLike() && typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] })
-      return
+      return true
     } catch (err) {
       // The user cancelling the sheet is a completed, successful "export nothing" — don't
       // fall through to a second attempt they didn't ask for.
-      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (err instanceof DOMException && err.name === 'AbortError') return false
       // Any other share failure falls through to the anchor download as a best effort.
     }
   }
@@ -42,4 +43,5 @@ export async function downloadFile(filename: string, content: string, mimeType: 
   // Revoke after the current task so the engine has the object URL for the whole click —
   // revoking synchronously can cancel an async download before it starts.
   setTimeout(() => URL.revokeObjectURL(url), 0)
+  return true
 }

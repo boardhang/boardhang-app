@@ -494,7 +494,7 @@ Three levels of repair, weakest first:
 | --- | --- | --- |
 | Delta | screen mount, or news of a benchmark the open catalog lacks (`useSlab`) | pull rows newer than the cursor |
 | Re-pull | catalog pull-to-refresh (`resyncSlab`) | reset the cursor, re-`put` every row (additive) |
-| Rebuild | Settings → Catalog cache (`rebuildSlab`) | delete one slab's rows **and** cursor, then download it again |
+| Rebuild | Settings → Catalog data → a board (`rebuildSlab`) | delete one slab's rows **and** cursor, then download it again |
 
 Rebuild is the only one that can fix a cache the browser evicted, a first sync that half-wrote, or
 a full origin quota — pull-to-refresh is additive, so it can't free space or prune rows whose
@@ -644,7 +644,7 @@ the confirm dialog.
   add/open fetches its slab from Supabase (cached after that, incl. offline). A cold offline
   first-run — or a clone with `Supabase.xcconfig` unset — shows an empty catalog until one sync.
 - **A board stuck at a fraction of its problems is a client-cache problem, not missing data.**
-  Check the count in the PWA's Settings → Catalog cache against the slab's real size before
+  Check the count in the PWA's Settings → Catalog data against the slab's real size before
   suspecting the import; the fix is Rebuild there (see above), not a re-import.
 - Hold-id ↔ (col,row) conversion inside the fetch: `holdId = (row-1)*11 + col + 1`; reverse is
   `col = (holdId-1) % 11`, `row = (holdId-1)//11 + 1`.

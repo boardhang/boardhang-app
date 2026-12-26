@@ -28,41 +28,35 @@ function holdsCell(holds: CatalogHold[]): string {
     .join(' ')
 }
 
-/** One board+angle's problems, with the board's display name. */
-export interface CatalogExportSlab {
-  boardName: string
-  problems: CatalogProblem[]
-}
-
-/** Serialize the slabs to one CSV: a header row, then one row per problem. */
-export function catalogToCsv(slabs: CatalogExportSlab[]): string {
+/** Serialize one board+angle to a CSV: a header row, then one row per problem. Board and angle
+ *  are columns too, so files of several boards can be put together. */
+export function catalogToCsv(boardName: string, problems: CatalogProblem[]): string {
   const lines = [CSV_HEADER.join(',')]
-  for (const { boardName, problems } of slabs) {
-    for (const p of problems) {
-      lines.push(
-        [
-          boardName,
-          String(p.angle),
-          p.name,
-          p.grade,
-          p.user_grade ?? '',
-          p.setter,
-          String(p.stars),
-          String(p.repeats),
-          String(p.is_benchmark),
-          p.method ?? '',
-          holdsCell(p.holds),
-          p.source_catalog_id,
-        ]
-          .map(csvField)
-          .join(','),
-      )
-    }
+  for (const p of problems) {
+    lines.push(
+      [
+        boardName,
+        String(p.angle),
+        p.name,
+        p.grade,
+        p.user_grade ?? '',
+        p.setter,
+        String(p.stars),
+        String(p.repeats),
+        String(p.is_benchmark),
+        p.method ?? '',
+        holdsCell(p.holds),
+        p.source_catalog_id,
+      ]
+        .map(csvField)
+        .join(','),
+    )
   }
   return lines.join('\n') + '\n'
 }
 
-/** e.g. `boardhang-catalog-2026-12-26.csv`. Uses the UTC calendar date. */
-export function catalogExportFilename(date: Date): string {
-  return `boardhang-catalog-${date.toISOString().slice(0, 10)}.csv`
+/** e.g. `boardhang-moonboard-2024-25deg-2026-12-26.csv`. Uses the UTC calendar date. */
+export function catalogExportFilename(boardName: string, angle: number, date: Date): string {
+  const slug = boardName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  return `boardhang-${slug}-${angle}deg-${date.toISOString().slice(0, 10)}.csv`
 }
