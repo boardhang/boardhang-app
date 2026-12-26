@@ -179,7 +179,7 @@ bottom:
   angle, in the catalog's rows (`CatalogRow`), at most three.
   - **With grades picked** in the progress half, the ones in other grades are folded away under a
     row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
-    counting every new one, and "All 5" opens them all.
+    counting every new one, "Show all 5" opens them all and "Mark as seen" clears them all.
   - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
     that cannot reach the server does not count). Opened
     often, that is 30 days from the day it became a benchmark in our catalog. After a long
@@ -194,16 +194,19 @@ bottom:
     first, then most repeats.
   - **A row** opens that problem inside the catalog's `?newSince` view of the listed ones.
     The section stays.
-  - **"All 4"** in the "4 new" strip above the rows, only with more than three, opens that view. It also
+  - **"Show all 4"** under the rows, only with more than three, opens that view. It also
     advances the slab's watermark, so the catalog banner does not announce the same
     benchmarks above them. `newUnsent=1` in its URL makes the view leave out the sent ones,
     as the section does, and wait for the logbook like it; the banner's view lists them too. The view starts from the
     benchmarks Home holds, and keeps them when the server cannot be reached. Opening it
     resets the catalog's filters, the status chips of a session on this board included.
-  - **The X** in the strip, away while some are folded, clears the list: everything listed is gone for good, and
-    only a benchmark added later brings it back. The progress above stays. It advances the watermark too. It
-    is not there while a listed event's problem is still being fetched, as it would clear
-    that one unseen.
+  - **"Mark as seen"** in the "4 new" strip above the rows clears the list, folded ones included:
+    only a benchmark added later brings it back. The progress above stays. It advances the
+    watermark too. A message says how many were marked, with an **Undo** for five seconds that
+    puts the list and the watermark back, also offline (unseen events that were never loaded
+    are fetched then), and keeps a benchmark that arrived in the meantime. The button is not there while a listed
+    event's problem is still being fetched, as it would clear that one unseen. Seen is kept per
+    device, not in the account.
   - In a session on this board a row can be swiped to the queue, and shows its in-queue
     marker, as in the catalog.
   - The section is fetched again when the app comes back to the front, when the connection
@@ -407,7 +410,9 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   across an `await`) with the link as `url` and "Name Grade" as `title` only — no `text`, which
   chat apps would post as a second bubble beside the link card; cancel is silent, any other rejection or a
   missing share API copies the link and toasts "Link copied", and with no clipboard either an
-  error toast carries the link. The button dims while a share is in flight. Because
+  error toast carries the link. These, and a failed Light up from the drawer, show at the top of
+  the screen: on a phone the bottom edge is where the drawer's buttons are. The button dims
+  while a share is in flight. Because
   `ProblemDetail` is shared, the button exists on the catalog, logbook and list-detail drawers.
   The recipient lands on the ordinary deep-link path (spinner until the slab syncs, "Add this
   board" banner if needed, angle mirrored into `boardStore`). Chat apps unfurl these URLs with a
@@ -455,8 +460,8 @@ via a `stripSearchParams` middleware so URLs stay clean; `validateSearch` re-fil
   `benchmarkHome_${userId or 'anon'}_${layoutId}_${angle}`: per account, so another account
   starts as a new device, and not wiped on sign-out as the watermarks are.
   `newBenchmarksSince` turns those into the one date the section lists from: the
-  newest visit that is 30 days old, or the clear if that is later. Its "All N" link and its
-  clear button advance the watermark like the banner's "View".
+  newest visit that is 30 days old, or the clear if that is later. Its "Show all N" and
+  "Mark as seen" advance the watermark like the banner's "View".
   `newSince` lives OUTSIDE `FilterState` — `filtersToSearch` and `filterSeed` skip it
   — so a filter tweak inside the deep-link view doesn't rewrite the URL and the seed never
   re-opens a stale `?newSince` on cold launch. When the

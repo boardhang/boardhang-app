@@ -35,8 +35,15 @@ interface UseLightUpResult {
   state: ReturnType<typeof useBle>['state']
 }
 
-/** @param resetKey a value that changes when the target problem changes (e.g. its id). */
-export function useLightUp(board: CatalogBoardDef, resetKey: string): UseLightUpResult {
+/**
+ * @param resetKey a value that changes when the target problem changes (e.g. its id).
+ * @param toastOptions how to show this consumer's error messages (e.g. at the top).
+ */
+export function useLightUp(
+  board: CatalogBoardDef,
+  resetKey: string,
+  toastOptions?: Parameters<typeof toast.error>[1],
+): UseLightUpResult {
   const { state } = useBle()
   const [lit, setLit] = useState(false)
   const [busy, setBusy] = useState<LightUpBusy>(null)
@@ -70,7 +77,7 @@ export function useLightUp(board: CatalogBoardDef, resetKey: string): UseLightUp
         // Lab off: silent, as before. A mocked connectBoard resolving to undefined
         // means there is nothing to show.
         if (failure && getLabSettings().enabled && targetRef.current === target) {
-          toast.error(describeConnectFailure(failure))
+          toast.error(describeConnectFailure(failure), toastOptions)
         }
         return // cancelled or failed
       }
@@ -91,7 +98,7 @@ export function useLightUp(board: CatalogBoardDef, resetKey: string): UseLightUp
         if (target) void reportProblemLit(board.layoutId, target)
       }
     } catch (err) {
-      if (targetRef.current === target) toast.error(describeBleError(err))
+      if (targetRef.current === target) toast.error(describeBleError(err), toastOptions)
     } finally {
       setBusy(null)
     }

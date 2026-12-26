@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { renderWithRouter } from './test/renderWithRouter'
 import {
   activateBoard,
@@ -178,6 +179,20 @@ describe('bottom bar', () => {
       for (const b of nav.getAllByRole('button')) expect(b).not.toHaveAttribute('aria-current')
     },
   )
+})
+
+describe('messages', () => {
+  it('keep clear of the status bar when shown at the top', async () => {
+    localStorage.setItem('addedBoards', '3')
+    renderWithRouter('/')
+    await screen.findByRole('navigation')
+    act(() => void toast('Link copied', { position: 'top-center' }))
+    const toaster = (await screen.findByText('Link copied')).closest<HTMLElement>('[data-sonner-toaster]')!
+    for (const name of ['--offset-top', '--mobile-offset-top']) {
+      expect(toaster.style.getPropertyValue(name)).toContain('env(safe-area-inset-top)')
+    }
+    act(() => void toast.dismiss())
+  })
 })
 
 describe('catalog route guards', () => {

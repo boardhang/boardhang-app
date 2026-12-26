@@ -56,7 +56,7 @@ describe('useLightUp connect failures', () => {
     await act(async () => {
       await result.current.lightUp(holds)
     })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${FALLBACK} [2]`))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${FALLBACK} [2]`, undefined))
   })
 
   it('toasts just the message with the lab on when the raw value is the message', async () => {
@@ -69,7 +69,7 @@ describe('useLightUp connect failures', () => {
     await act(async () => {
       await result.current.lightUp(holds)
     })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Bluetooth adapter is off'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Bluetooth adapter is off', undefined))
   })
 
   it('shows nothing with the lab on when connectBoard resolves to nothing (mocked) and stays disconnected', async () => {
@@ -143,7 +143,7 @@ describe('useLightUp', () => {
     await act(async () => {
       await result.current.lightUp(holds)
     })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('write failed'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('write failed', undefined))
     expect(result.current.lit).toBe(false)
     // A failed send never reports a lit problem (#97 R2/AE4).
     expect(reportProblemLit).not.toHaveBeenCalled()
@@ -158,7 +158,10 @@ describe('useLightUp', () => {
       await result.current.lightUp(holds)
     })
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't reach the board")),
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("Couldn't reach the board"),
+        undefined,
+      ),
     )
     expect(result.current.lit).toBe(false)
   })

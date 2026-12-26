@@ -14,6 +14,31 @@
   grid-template-columns: 1fr;
 }
 
+/* On the catalog a message leaves the shell's right edge free, where the round filter and
+   recents buttons float (3.5rem wide, 1rem in), unless an open drawer covers them. It is sized
+   from the 480px shell, at any screen width; the toaster itself goes by the screen. */
+body:not(:has([data-slot='drawer-viewport'][data-modal='true']))
+  .app-shell[data-floating-buttons]
+  [data-sonner-toaster][data-y-position='bottom'] {
+  left: calc(max(0px, (100% - 480px) / 2) + 1rem);
+  right: auto;
+  width: calc(min(100%, 480px) - 2rem - 4.5rem);
+  transform: none;
+
+  & [data-sonner-toast] {
+    width: 100%;
+  }
+}
+
+/* An open drawer covers the bottom bar and what is docked on it, so there is nothing to stay
+   above: messages go back to the bottom edge. (A problem shows its own at the top: on a phone its
+   row of buttons reaches down to where these sit.) `!important`
+   because the toaster sets its offsets inline. */
+body:has([data-slot='drawer-viewport'][data-modal='true']) [data-sonner-toaster] {
+  --offset-bottom: 24px !important;
+  --mobile-offset-bottom: 16px !important;
+}
+
 /* The sticky top chrome: three stacked slots — an environment-banner slot, the
    navbar (avatar/login), and an optional bottom slot (the collab SessionPill).
    Sticks to the top of the scroll region and breaks out of the scroll padding to
