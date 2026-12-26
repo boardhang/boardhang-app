@@ -23,7 +23,7 @@ describe('downloadFile', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
-    await downloadFile('logbook.csv', 'date,name\n', 'text/csv')
+    expect(await downloadFile('logbook.csv', 'date,name\n', 'text/csv')).toBe(true)
 
     expect(createObjectURL).toHaveBeenCalledTimes(1)
     const blob = createObjectURL.mock.calls[0][0] as Blob
@@ -83,5 +83,22 @@ describe('downloadFile', () => {
     expect(await downloadFile('logbook.csv', 'date,name\n', 'text/csv')).toBe(false)
 
     expect(click).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['refuses the share', { canShare: () => true, share: () => Promise.reject(new DOMException('no', 'NotAllowedError')) }],
+    ['cannot share files', {}],
+  ])('tries the anchor but does not claim a save when iOS %s', async (_case, api) => {
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
+      maxTouchPoints: 5,
+      ...api,
+    })
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mock-url'), revokeObjectURL: vi.fn() })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    expect(await downloadFile('logbook.csv', 'date,name\n', 'text/csv')).toBe(false)
+
+    expect(click).toHaveBeenCalledTimes(1)
   })
 })

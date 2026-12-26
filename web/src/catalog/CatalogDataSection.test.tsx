@@ -191,6 +191,26 @@ describe('exporting on iOS', () => {
     expect(toast).not.toHaveBeenCalled()
   })
 
+  it("keeps a board's unsaved file while another board is exported", async () => {
+    vi.mocked(isIosLike).mockReturnValue(true)
+    ownBoards('5')
+    render(<CatalogDataSection />)
+    for (const angle of [25, 40]) {
+      openRow(new RegExp(`^MoonBoard Masters 2019 ?${angle}°`))
+      fireEvent.click(button(/^Export as CSV/))
+      await screen.findByRole('button', { name: 'Save file' })
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    expect(screen.getByText('25° · file ready to save')).toBeInTheDocument()
+    expect(screen.getByText('40° · file ready to save')).toBeInTheDocument()
+    openRow(/^MoonBoard Masters 2019 ?25°/)
+    fireEvent.click(button('Save file'))
+    expect(download.mock.calls[0][0]).toContain('-25deg-')
+    expect(await screen.findByText('25° · 2 problems')).toBeInTheDocument()
+    expect(screen.getByText('40° · file ready to save')).toBeInTheDocument()
+  })
+
   it('saves once per tap, and says so when saving fails', async () => {
     const save = await prepare()
     const saving = deferred<boolean>()

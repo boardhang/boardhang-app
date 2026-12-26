@@ -14,7 +14,8 @@ import { isIosLike } from '@/lib/pwa'
  *  direct anchor download, which is a better UX (no share sheet) and works reliably.
  *
  *  Async because the share sheet resolves when the user finishes with it; callers should await.
- *  False when the user closed the share sheet without saving. */
+ *  True only when the file can be taken as saved: false when the user closed the share sheet,
+ *  or when iOS fell back to the anchor, so the caller must not claim success or drop the file. */
 export async function downloadFile(filename: string, content: string, mimeType: string): Promise<boolean> {
   const file = new File([content], filename, { type: mimeType })
 
@@ -43,5 +44,5 @@ export async function downloadFile(filename: string, content: string, mimeType: 
   // Revoke after the current task so the engine has the object URL for the whole click —
   // revoking synchronously can cancel an async download before it starts.
   setTimeout(() => URL.revokeObjectURL(url), 0)
-  return true
+  return !isIosLike()
 }

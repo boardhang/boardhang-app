@@ -5,8 +5,8 @@
 // can't recover a cache the browser evicted or a first sync left half-written, and it gives no
 // signal that a slab is short. The count makes that visible, and Rebuild repairs it.
 //
-// The job (a rebuild or an export) lives here rather than in the sheet, so it goes on when the
-// sheet is closed: the row shows where it is, and opening the row again picks it up.
+// The jobs (a rebuild or an export) live here rather than in the sheet, so they go on when the
+// sheet is closed: the row shows where its job is, and opening the row again picks it up.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
@@ -56,7 +56,9 @@ export function CatalogDataSection() {
   const { addedBoards } = useBoardStore()
   const slabs = slabsFor(addedBoards)
   const [counts, setCounts] = useState<Record<string, number | undefined>>({})
-  const [job, setJob] = useState<(SlabJob & { key: string }) | null>(null)
+  // Per slab: only one downloads at a time, but a file waiting to be saved, or a failure, must
+  // outlast a job on another board.
+  const [jobs, setJobs] = useState<Record<string, SlabJob | null>>({})
   const downloading = useCatalogDownloading()
   // The slab stays set while the sheet slides out, so its content doesn't vanish first.
   const [slab, setSlab] = useState<Slab | null>(null)
@@ -79,6 +81,10 @@ export function CatalogDataSection() {
     if (mounted.current) setCounts((prev) => ({ ...prev, [key]: count }))
   }, [])
 
+  const setJob = (key: string, job: SlabJob | null) => {
+    if (mounted.current) setJobs((prev) => ({ ...prev, [key]: job }))
+  }
+
   // Counts are read once per visit: a job here reports its own, and a catalog visit re-enters
   // this screen. `addedBoards` is boardStore's cached snapshot (stable between writes), so this
   // doesn't loop.
@@ -94,8 +100,7 @@ export function CatalogDataSection() {
   function finish(target: Slab, message: string) {
     toast(message, TOP_TOAST)
     if (!mounted.current) return
-    // Unless another board's job has started meanwhile.
-    setJob((prev) => (prev?.key === target.key ? null : prev))
+    setJob(target.key, null)
     if (shown.current === target.key) setOpen(false)
   }
 
@@ -103,19 +108,19 @@ export function CatalogDataSection() {
     if (!beginCatalogDownload()) return
     const { key, board, angle } = target
     const fail = (error: string) => {
-      if (mounted.current) setJob({ key, kind: 'rebuild', status: 'error', error })
+      setJob(key, { kind: 'rebuild', status: 'error', error })
       // The open sheet says it itself.
       if (!mounted.current || shown.current !== key) {
         toast(`${slabLabel(target)} didn't finish downloading. Try again.`, TOP_TOAST)
       }
     }
-    setJob({ key, kind: 'rebuild', status: 'busy' })
+    setJob(key, { kind: 'rebuild', status: 'busy' })
     try {
       const { problems, synced, superseded, error } = await rebuildSlab(board.layoutId, angle)
       setCount(key, problems.length)
       if (superseded) {
         // Another full download of this board took over, and reports for itself.
-        if (mounted.current) setJob(null)
+        setJob(key, null)
       } else if (synced) {
         finish(target, `${slabLabel(target)} rebuilt: ${problems.length.toLocaleString()} problems`)
       } else {
@@ -131,8 +136,8 @@ export function CatalogDataSection() {
   async function handleExport(target: Slab) {
     if (!beginCatalogDownload()) return
     const { key, board, angle } = target
-    const fail = (error: string) => setJob({ key, kind: 'export', status: 'error', error })
-    setJob({ key, kind: 'export', status: 'busy' })
+    const fail = (error: string) => setJob(key, { kind: 'export', status: 'error', error })
+    setJob(key, { kind: 'export', status: 'busy' })
     try {
       // Checked against the server's count: a short slab must not be passed off as the full list.
       const { problems, synced, error } = await syncWholeSlab(board.layoutId, angle)
@@ -152,11 +157,11 @@ export function CatalogDataSection() {
       }
       // iOS opens its share sheet only shortly after a tap, and the sync may have outlasted
       // this one. Ask for a second tap there.
-      if (isIosLike()) setJob({ key, kind: 'export', status: 'ready', file })
+      if (isIosLike()) setJob(key, { kind: 'export', status: 'ready', file })
       else await handleSave(target, file)
     } catch (err) {
       console.error('catalog export failed', err)
-      if (mounted.current) fail("Couldn't export this board. Try again.")
+      fail("Couldn't export this board. Try again.")
     } finally {
       endCatalogDownload()
     }
@@ -165,22 +170,20 @@ export function CatalogDataSection() {
   // Nothing may be awaited before downloadFile: iOS opens the share sheet only from the tap.
   async function handleSave(target: Slab, file: { filename: string; csv: string }) {
     const { key } = target
-    setJob({ key, kind: 'export', status: 'ready', file, saving: true })
+    setJob(key, { kind: 'export', status: 'ready', file, saving: true })
     try {
       // The byte order mark tells Excel it is UTF-8; without it, accented names come out garbled.
       const saved = await downloadFile(file.filename, `\uFEFF${file.csv}`, 'text/csv;charset=utf-8')
       if (saved) finish(target, `${slabLabel(target)} exported`)
-      else if (mounted.current) setJob({ key, kind: 'export', status: 'ready', file })
+      else setJob(key, { kind: 'export', status: 'ready', file })
     } catch (err) {
       console.error('catalog export save failed', err)
-      if (mounted.current) {
-        setJob({ key, kind: 'export', status: 'ready', file, error: "Couldn't save the file. Try again." })
-      }
+      setJob(key, { kind: 'export', status: 'ready', file, error: "Couldn't save the file. Try again." })
     }
   }
 
   if (slabs.length === 0) return null
-  const jobFor = (key: string) => (job?.key === key ? job : null)
+  const jobFor = (key: string) => jobs[key] ?? null
 
   return (
     <Card>
@@ -232,7 +235,7 @@ export function CatalogDataSection() {
             onExport={() => void handleExport(slab)}
             onRebuild={() => void handleRebuild(slab)}
             onSave={(file) => void handleSave(slab, file)}
-            onBack={() => setJob(null)}
+            onBack={() => setJob(slab.key, null)}
           />
         )}
       </CardContent>
