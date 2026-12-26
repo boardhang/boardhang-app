@@ -130,8 +130,8 @@ catalog shows — browser back/forward works and every meaningful view is deep-l
 /boards/$layoutId/edit   → EditBoard     (angle, hold sets, remove)
 /logbook                 → LogbookScreen
 /settings                → SettingsScreen (global; appearance/theme, climb previews,
-                           catalog cache, catalog CSV export (added boards, every
-                           angle), logbook export/import, site links; plus the
+                           catalog data (per added board and angle: count, CSV
+                           export, rebuild), logbook export/import, site links; plus the
                            admin-only BLE lab card)
 /board/$layoutId/catalog → CatalogScreen  (search params below)
 ```
@@ -178,7 +178,9 @@ bottom:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
   - **With grades picked** in the progress half, the ones in other grades are folded away under a
-    row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
+    row that counts them ("3 more in other grades"), which unfolds all of them. When
+    more than three are in the picked grades, the rest of those get a row of their own above it
+    ("4 more in 7A"). The strip keeps
     counting every new one, "Show all 5" opens them all and "Mark as seen" clears them all.
   - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
     that cannot reach the server does not count). Opened

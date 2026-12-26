@@ -9,7 +9,8 @@
 // taps "Mark as seen" in the strip, which clears the list and offers an Undo; opening one
 // does not remove it.
 // With grades picked in the progress half, the ones in other grades are folded away under a
-// row that says how many there are; the strip keeps counting them all, and "Mark as seen"
+// row that says how many there are, and so are the ones past the first three in the picked
+// grades, under a row of their own above it; the strip keeps counting them all, and "Mark as seen"
 // clears them all.
 // A row opens its problem among those benchmarks. With more than three, "Show all N" under
 // the rows opens them all; that also clears the catalog banner, which would otherwise
@@ -20,7 +21,7 @@
 // are no longer benchmarks. While one is missing and the server has not answered, "Mark as
 // seen" stays away: it would also clear the ones still on their way, which nobody has seen.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
@@ -97,11 +98,8 @@ export function NewBenchmarks({
   const count = problems.length
   const inGrades = grades ? problems.filter((p) => isInGrades(p, grades)) : problems
   const others = grades ? problems.filter((p) => !isInGrades(p, grades)) : []
-  // Unfolded for the grades picked at the time: picking others folds the rest away again.
-  const othersId = useId()
-  const [unfoldedFor, setUnfoldedFor] = useState<string | null>(null)
+  // Also in the folds' keys, so that picking other grades folds the rest away again.
   const gradesText = grades ? rangeText(grades) : ''
-  const unfolded = unfoldedFor === gradesText
   const openView = (problem: string) => {
     const target = catalogNavTarget(board)
     // The view opens with every filter reset, and in a session on this board the status chips
@@ -153,27 +151,24 @@ export function NewBenchmarks({
       {inGrades.length > 0 && (
         <div className="*:last:border-b-0">{inGrades.slice(0, NEW_BENCHMARK_ROWS).map(row)}</div>
       )}
+      {/* With none in other grades, "Show all N" already opens exactly these. */}
+      {others.length > 0 && inGrades.length > NEW_BENCHMARK_ROWS && (
+        <Fold
+          key={`in ${gradesText}`}
+          label={`${inGrades.length - NEW_BENCHMARK_ROWS} more in ${gradesText}`}
+          className="border-t border-border/50"
+        >
+          {inGrades.slice(NEW_BENCHMARK_ROWS).map(row)}
+        </Fold>
+      )}
       {others.length > 0 && (
-        <>
-          <button
-            type="button"
-            aria-expanded={unfolded}
-            aria-controls={othersId}
-            onClick={() => setUnfoldedFor(unfolded ? null : gradesText)}
-            className={cn(
-              'flex min-h-11 w-full items-center justify-between gap-3 px-3 text-left text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground',
-              inGrades.length > 0 && 'border-t border-border/50',
-            )}
-          >
-            {othersText(others.length, inGrades.length > 0 ? null : gradesText)}
-            <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform', unfolded && 'rotate-180')} />
-          </button>
-          {unfolded && (
-            <div id={othersId} className="border-t border-border/50 *:last:border-b-0">
-              {others.map(row)}
-            </div>
-          )}
-        </>
+        <Fold
+          key={`outside ${gradesText}`}
+          label={othersText(others.length, inGrades.length > 0 ? null : gradesText)}
+          className={cn(inGrades.length > 0 && 'border-t border-border/50')}
+        >
+          {others.map(row)}
+        </Fold>
       )}
       {count > NEW_BENCHMARK_ROWS && (
         <Button
@@ -189,6 +184,34 @@ export function NewBenchmarks({
         </Button>
       )}
     </section>
+  )
+}
+
+/** A row that says what is folded away under it, and unfolds it. */
+function Fold({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  const [unfolded, setUnfolded] = useState(false)
+  const id = useId()
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={unfolded}
+        aria-controls={id}
+        onClick={() => setUnfolded(!unfolded)}
+        className={cn(
+          'flex min-h-11 w-full items-center justify-between gap-3 px-3 text-left text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground',
+          className,
+        )}
+      >
+        {label}
+        <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform', unfolded && 'rotate-180')} />
+      </button>
+      {unfolded && (
+        <div id={id} className="border-t border-border/50 *:last:border-b-0">
+          {children}
+        </div>
+      )}
+    </>
   )
 }
 
