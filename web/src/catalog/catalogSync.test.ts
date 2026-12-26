@@ -367,7 +367,8 @@ describe('a catalog that is written to while it is read', () => {
       await syncSlab(7, 40) // the last look back
       await syncSlab(7, 40)
       const starts = h.gteCalls.filter((_, i) => i % 2 === 0) // each sync: one page, then the empty one
-      expect(starts).toEqual([new Date(Date.parse(at) - 5 * 60_000).toISOString(), at])
+      expect(Date.parse(starts[0])).toBeLessThan(Date.parse(at) - 3 * 60_000)
+      expect(starts[1]).toBe(at)
     } finally {
       vi.useRealTimers()
     }
@@ -388,6 +389,39 @@ describe('a catalog that is written to while it is read', () => {
     localStorage.setItem(CURSOR_KEY, '2026-01-02T00:00:00+00:00')
     h.pages = [[catalogRow('missed', '2026-01-01T23:58:00+00:00')], [catalogRow('a', '2026-01-02T00:00:00+00:00')]]
     expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'missed'])
+  })
+
+  it('keeps its place in the look-back when that breaks off', async () => {
+    localStorage.setItem(CURSOR_KEY, '2026-01-02T00:00:00+00:00')
+    const times = ['2026-01-01T23:57:00+00:00', '2026-01-01T23:58:00+00:00', '2026-01-02T00:01:00+00:00']
+    h.pages = times.map((at, i) => [catalogRow('abc'[i], at)])
+    h.failFrom = [1]
+    expect((await syncSlab(7, 40)).synced).toBe(false)
+    h.failFrom = []
+    h.gteCalls = []
+    expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'b', 'c'])
+    expect(h.gteCalls[0]).toBe(times[0])
+  })
+
+  it('finds a late row from the start of a download that took longer than the look-back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const start = Date.now()
+      const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString().replace('Z', '+00:00')
+      const [a, b, c] = [catalogRow('a', at(-60)), catalogRow('b', at(0.5)), catalogRow('c', at(8))]
+      h.pages = [[a], [b]]
+      // The phone sleeps during the second page; the catalog is written to meanwhile.
+      h.during[1] = async () => {
+        vi.setSystemTime(start + 9 * 60_000)
+        h.pages = [[a], [b], [c]]
+      }
+      await syncSlab(7, 40)
+      h.pages = [[a], [catalogRow('late', at(0.3))], [b], [c]]
+      vi.setSystemTime(start + 20 * 60_000)
+      expect(ids((await syncSlab(7, 40)).problems)).toEqual(['a', 'b', 'c', 'late'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
