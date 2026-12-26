@@ -2,6 +2,7 @@
 // benchmark's 30 days must not start before Home could show it.
 
 import { act, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, setAngle } from '../board/boardStore'
 import { boardByLayoutId } from '../board/boards'
@@ -220,7 +221,7 @@ describe('a cache that was not brought up to date', () => {
   })
 })
 
-describe('the clear button after signing in', () => {
+describe('"Mark as seen" after signing in', () => {
   it('waits for a list that reaches back as far as this account’s does', async () => {
     h.answer = events('v9')
     cache('v9')
@@ -228,15 +229,78 @@ describe('the clear button after signing in', () => {
     const last = new Date(Date.now() - 60 * 86_400_000).toISOString()
     localStorage.setItem('benchmarkHome_u_3_40', JSON.stringify({ visits: [last], clearedAt: null }))
     render(<BenchmarksSection board={board} />)
-    await screen.findByRole('button', { name: 'Clear new benchmarks' })
+    await screen.findByRole('button', { name: 'Mark as seen' })
     h.answer = { data: null, error: { message: 'offline' } }
     act(() => syncBenchmarkNewsIdentity('u'))
     await settle()
     expect(screen.getByText('v9')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Clear new benchmarks' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark as seen' })).toBeNull()
     h.answer = events('v9')
     act(() => void window.dispatchEvent(new Event('online')))
-    expect(await screen.findByRole('button', { name: 'Clear new benchmarks' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
+  })
+})
+
+describe('Undo without a connection, on a board whose catalog was never downloaded', () => {
+  const problem = (id: string) => ({ source_catalog_id: id, name: id, grade: '6B', repeats: 0, is_benchmark: true, holds: [] })
+  const offline = { data: null, error: { message: 'offline' } }
+  /** Lists `id`, marks it as seen with `answer` as what the server has after it, and loses the
+   *  connection. Returns the message's Undo. */
+  async function markSeenThenOffline(id: string, answer: Answer) {
+    const message = vi.spyOn(toast, 'success').mockReturnValue(1)
+    h.answer = events(id)
+    h.pullProblems.mockResolvedValueOnce(new Map([[id, problem(id)]]))
+    render(<BenchmarksSection board={board} />)
+    const button = await screen.findByRole('button', { name: 'Mark as seen' })
+    h.answer = answer
+    act(() => button.click())
+    await settle()
+    expect(screen.queryByText(id)).toBeNull()
+    h.answer = offline
+    h.pullProblems.mockResolvedValue(false)
+    const { action } = message.mock.calls[0][1] as unknown as { action: { onClick: () => void } }
+    message.mockRestore()
+    return action.onClick
+  }
+
+  it('brings the list back', async () => {
+    const undo = await markSeenThenOffline('u1', events())
+    act(() => undo())
+    await settle()
+    expect(screen.getByText('u1')).toBeInTheDocument()
+  })
+
+  it('brings the list back beside a benchmark that arrived in the meantime', async () => {
+    h.pullProblems.mockResolvedValue(new Map([['u3', problem('u3')]]))
+    const undo = await markSeenThenOffline('u2', added('u3', new Date().toISOString()))
+    expect(screen.getByText('u3')).toBeInTheDocument()
+    act(() => undo())
+    await settle()
+    expect(screen.getByText('u2')).toBeInTheDocument()
+    expect(screen.getByText('u3')).toBeInTheDocument()
+  })
+})
+
+describe('marking as seen twice', () => {
+  it('takes away the first message, whose Undo no longer does anything', async () => {
+    let sent = 0
+    const message = vi.spyOn(toast, 'success').mockImplementation(() => ++sent)
+    const dismiss = vi.spyOn(toast, 'dismiss')
+    h.answer = events('t1')
+    cache('t1')
+    cache('t2')
+    render(<BenchmarksSection board={board} />)
+    const first = await screen.findByRole('button', { name: 'Mark as seen' })
+    h.answer = added('t2', new Date().toISOString())
+    act(() => first.click())
+    await screen.findByText('t2')
+    dismiss.mockClear()
+    const second = await screen.findByRole('button', { name: 'Mark as seen' })
+    act(() => second.click())
+    expect(message).toHaveBeenCalledTimes(2)
+    expect(dismiss.mock.calls).toEqual([[1]])
+    message.mockRestore()
+    dismiss.mockRestore()
   })
 })
 

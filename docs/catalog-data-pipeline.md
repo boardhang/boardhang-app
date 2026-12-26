@@ -330,6 +330,15 @@ its own system account (¿ on 2024, SAINT PATOCH on Masters 2019). Flag, grade, 
 pinned on all seventy-nine (counts from the official app). With this the benchmark lists of all
 ten slabs match the official app.
 
+Entered this way on 2026-12-25, at 40°, each checked against the official app's whole benchmark
+list. MoonBoard Masters 2017 (382, which the snapshot now matches): #0014, baby koala, Black Flag,
+DELTA DAWN, five finger fillet, Gastown, Icebox, KC Blues, Negrita, Pairs or pears, proj1.5.,
+purity, Puzzle This, Softservenyc, SunBurn, Traum in Gelb 4.0 and Victory Road (existing rows,
+unflagged; SunBurn 7B+ → 7B); Hardest problem (hand id). MoonBoard 2024 (510, which the snapshot now
+matches): 6 white horses and SHRIMPLY PIZZLES (existing rows, unflagged; SHRIMPLY PIZZLES 7A+ → 7A);
+Turkey Naps (hand id). Flag, grade, repeats and stars pinned on all twenty-one (counts from the
+official app). The other eight slabs had the same benchmark totals as the app's own screen that day.
+
 ### Problems added from the official app in bulk
 
 A problem the official app has at a slab's angle that passes the curation rule and that the
@@ -359,6 +368,11 @@ out of 2024 at 25° on the same grounds as Kruse: each has a retired row there. 
 app sets under one of the Masters boards' two screw-on foot rules carry no `method`, like the
 slabs' older rows with those rules; the snapshot has no label for them. Where the app shows its
 own system account as the setter, the new row carries that (MoonBoardSystem, 63 rows).
+
+Added this way on 2026-12-25, at 40°, none a benchmark: 23 on MoonBoard 2024 and 6 on Masters 2017,
+the problems that had reached ten repeats since 2026-12-21. Kruse is still left out. The same day at
+25°: 12 on MoonBoard 2024 and 5 on Masters 2017, none a benchmark; Ply Pinches and "Everthing is 5+"
+are still left out.
 
 ## Runbook: refreshing a slab
 
@@ -468,6 +482,11 @@ high-water mark to that page's newest `updated_at`. Consequences worth keeping:
   never be fetched.
 - `syncSlab` still never throws — it returns `{ synced: false, error }`. `error` is the message, so
   a repeatable failure is diagnosable rather than showing up as a mysteriously short catalog.
+
+`synced: true` means the pull from the cursor on worked, not that the slab is whole: rows evicted
+below the cursor stay missing. A caller that must have every row (the CSV export in Settings) uses
+`syncWholeSlab`, which compares the slab with the server's count and re-pulls it once when short.
+Rebuild and export also exclude each other (`catalogDownload.ts`).
 
 Three levels of repair, weakest first:
 

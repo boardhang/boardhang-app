@@ -71,6 +71,10 @@ interface ProblemDetailProps {
   onPageOverQueue?: (id: string, stack: CatalogProblem[]) => void
 }
 
+/** Messages about the open problem show at the top: on a phone the bottom edge is where Light up
+ *  and the log buttons are, which is what the user reaches for next. */
+const TOP_TOAST = { position: 'top-center' } as const
+
 export function ProblemDetail({
   problem: current,
   displayed,
@@ -137,7 +141,7 @@ export function ProblemDetail({
   // Auth-gated save-to-list (owns its sheet + sign-in-resume — KTD3), shared with the bar.
   const addToList = useAddToList({ problem: current, board })
   // BLE "light up" for the shown problem (connect-then-send), shared with the bar.
-  const light = useLightUp(board, currentId)
+  const light = useLightUp(board, currentId, TOP_TOAST)
 
   // Record the view (move-to-front recents) whenever the shown problem changes; the
   // same seam seeds the last-opened bar (KTD2) so paging in the drawer keeps it current.
@@ -353,9 +357,9 @@ export function ProblemDetail({
     setSharing(true)
     void shareProblem(current)
       .then((outcome) => {
-        if (outcome === 'copied') toast('Link copied')
+        if (outcome === 'copied') toast('Link copied', TOP_TOAST)
         else if (outcome === 'failed') {
-          toast.error('Couldn’t share the link', { description: problemShareUrl(current) })
+          toast.error('Couldn’t share the link', { ...TOP_TOAST, description: problemShareUrl(current) })
         }
       })
       .finally(() => setSharing(false))

@@ -42,6 +42,14 @@ import { cn } from '@/lib/utils'
 
 const Q_DEBOUNCE_MS = 250
 
+/** Messages sit above the bottom bar, whose tabs are about 60 px high, and above whatever a
+ *  screen has docked on top of it (`slotHeight`). Those shown at the top stay `topGap` clear of
+ *  the status bar, which older Home Screen installs draw the page under (see .app-header). */
+const toastOffset = (slotHeight: number, topGap: string) => ({
+  top: `calc(${topGap} + env(safe-area-inset-top))`,
+  bottom: `calc(4.5rem + ${slotHeight}px + env(safe-area-inset-bottom))`,
+})
+
 export function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const matchRoute = useMatchRoute()
@@ -109,6 +117,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // The shell-owned mount point above the nav (see bottomSlot). A ref-callback into
   // state so consumers re-render once the element commits and can portal into it.
   const [bottomSlot, setBottomSlot] = useState<HTMLDivElement | null>(null)
+  const [bottomSlotHeight, setBottomSlotHeight] = useState(0)
+  useEffect(() => {
+    if (!bottomSlot || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setBottomSlotHeight(bottomSlot.offsetHeight))
+    observer.observe(bottomSlot)
+    return () => observer.disconnect()
+  }, [bottomSlot])
   const [headerFilterSlot, setHeaderFilterSlot] = useState<HTMLDivElement | null>(null)
   const [headerSessionSlot, setHeaderSessionSlot] = useState<HTMLDivElement | null>(null)
 
@@ -204,7 +219,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     <BottomSlotContext.Provider value={bottomSlot}>
       <HeaderFilterSlotContext.Provider value={headerFilterSlot}>
       <HeaderSessionSlotContext.Provider value={headerSessionSlot}>
-      <div className="app-shell">
+      <div className="app-shell" data-floating-buttons={onCatalog || undefined}>
         <main ref={scrollRef} className="app-scroll overflow-x-hidden" onScroll={onScroll}>
           <header
             className={cn(
@@ -267,7 +282,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
           onClear={onClear}
           onNavigate={go}
         />
-        <Toaster position="bottom-center" />
+        <Toaster
+          position="bottom-center"
+          offset={toastOffset(bottomSlotHeight, '1.5rem')}
+          mobileOffset={toastOffset(bottomSlotHeight, '1rem')}
+        />
       </div>
       </HeaderSessionSlotContext.Provider>
       </HeaderFilterSlotContext.Provider>
