@@ -18,7 +18,7 @@ export default function Privacy() {
     <>
       <h1 className="text-3xl font-semibold">Privacy</h1>
       <p className="mt-2 text-sm text-[var(--muted)]">
-        <time dateTime="2026-12-19">Last updated: December 19, 2026</time>
+        <time dateTime="2026-12-26">Last updated: December 26, 2026</time>
       </p>
 
       <p className="mt-4 text-lg text-[var(--muted)]">
@@ -69,8 +69,8 @@ export default function Privacy() {
 
       <h2 className="mt-10 text-xl font-semibold">If you sign in</h2>
       <p className="mt-3 text-[var(--muted)]">
-        Signing in is optional and only needed for collaboration sessions and syncing your
-        data between devices. You can sign in with an emailed code or with Google. In either
+        Signing in is optional and only needed for collaboration sessions, syncing your data
+        between devices and importing your MoonBoard logbook. You can sign in with an emailed code or with Google. In either
         case we store:
       </p>
       <ul className="mt-3 list-disc space-y-2 pl-6 text-[var(--muted)]">
@@ -89,6 +89,41 @@ export default function Privacy() {
       <p className="mt-3 text-[var(--muted)]">
         We use these only to run the app: to sign you in, to show your handle to the other
         climbers in a session, and to sync your own data between your devices.
+      </p>
+
+      <h2 className="mt-10 text-xl font-semibold">If you import your MoonBoard logbook</h2>
+      <p className="mt-3 text-[var(--muted)]">
+        The import is optional, and it needs your MoonBoard username and password. We use them
+        for one thing: an import service signs in to your MoonBoard account once, reads your
+        logbook and signs out. Only import from an account that is your own.
+      </p>
+      <ul className="mt-3 list-disc space-y-2 pl-6 text-[var(--muted)]">
+        <li>
+          Your login is encrypted in your browser before it is sent. Only the import service
+          can open it; our database never holds a readable copy.
+        </li>
+        <li>
+          It is deleted from our database when the import starts, when you cancel, or after 24
+          hours if the import has not started. The import service deletes its own copy, and its
+          working files, when the import ends. A database backup can hold the encrypted copy
+          for a while longer.
+        </li>
+        <li>
+          What we keep is the climbs, with their dates, tries, grades and comments, and a record
+          of each import: when you asked, how it ended and how many climbs it brought. Your
+          MoonBoard comments come along as notes only you can see.
+        </li>
+        <li>
+          You can remove your imported climbs again with one button, in the app’s settings.
+          They leave your logbook and their comments are deleted. The entries, marked as
+          deleted, and the record of the import stay in our database until you delete your
+          account.
+        </li>
+      </ul>
+      <p className="mt-3 text-[var(--muted)]">
+        Boardhang is not made or endorsed by Moon Climbing. If you would rather not share your
+        login, you can ask Moon Climbing for a copy of your data instead; the app’s import
+        screen helps you write that request.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">What other people can see</h2>
@@ -115,7 +150,7 @@ export default function Privacy() {
         You can export your logbook from the app at any time — it is your climbing history and
         it should never be locked in. You can also delete your account from the account menu
         in the app. Deleting your account removes your profile, your ascents, your lists, your
-        session membership and your uploaded avatar. It cannot be undone, so export anything
+        session membership, your uploaded avatar and everything from a MoonBoard import. It cannot be undone, so export anything
         you want to keep first.
       </p>
       <p className="mt-3 text-[var(--muted)]">
