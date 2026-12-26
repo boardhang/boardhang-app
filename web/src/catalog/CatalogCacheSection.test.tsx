@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { CatalogCacheSection } from './CatalogCacheSection'
+import { beginCatalogDownload, endCatalogDownload } from './catalogDownload'
 import type { SyncResult } from './catalogSync'
 
 // The sync layer is exercised in catalogSync.test.ts (against fake-indexeddb); here we only
@@ -112,5 +113,15 @@ describe('CatalogCacheSection', () => {
     expect(await screen.findByText(/40° · 3 problems/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('cannot rebuild while an export is downloading', () => {
+    ownBoards('7')
+    render(<CatalogCacheSection />)
+    const button = screen.getByRole('button', { name: /^Rebuild Mini/ })
+    act(() => void beginCatalogDownload())
+    expect(button).toBeDisabled()
+    act(() => endCatalogDownload())
+    expect(button).toBeEnabled()
   })
 })

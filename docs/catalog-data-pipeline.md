@@ -483,6 +483,11 @@ high-water mark to that page's newest `updated_at`. Consequences worth keeping:
 - `syncSlab` still never throws — it returns `{ synced: false, error }`. `error` is the message, so
   a repeatable failure is diagnosable rather than showing up as a mysteriously short catalog.
 
+`synced: true` means the pull from the cursor on worked, not that the slab is whole: rows evicted
+below the cursor stay missing. A caller that must have every row (the CSV export in Settings) uses
+`syncWholeSlab`, which compares the slab with the server's count and re-pulls it once when short.
+Rebuild and export also exclude each other (`catalogDownload.ts`).
+
 Three levels of repair, weakest first:
 
 | Level | Entry point | What it does |
