@@ -2,11 +2,13 @@
 -- Needs 0024 and 0025. Safe to run on top of itself. Applying it changes nothing for anyone:
 -- the import stays with the invited accounts until the owner turns `open_to_all` on.
 --
--- ⚠️ 0024 makes six of the functions below in their older form. Whoever runs 0024 again has to
--- run this file again straight after it, or the import is for invited accounts only.
+-- ⚠️ 0024 makes eight of the functions below in their older form. While the import is open,
+-- 0024 run again by itself takes it back to invited accounts, and the first call by anybody then
+-- cancels every other person's waiting request. So run 0024 and this file together, as one
+-- transaction, or close the import first.
 --
 -- WHAT IS NEW
---   logbook_import_config gets three columns:
+--   logbook_import_config gets five columns:
 --     open_to_all    the switch of this file. Created OFF. On: every real signed-in account may
 --                    use the import (logbook_import_may_use). Off again: only invited accounts
 --                    may, and the next tidy cancels the waiting requests of everybody else and
@@ -16,6 +18,10 @@
 --                    requests do not count. An invited account is never refused for it, but its
 --                    requests count.
 --     full_ping_at   when the owner was last told that the limit was reached.
+--     row_code, row_user   the "two in a row" rule below: the last such failure, and whose it was.
+--   logbook_import_day_gone, a new table: when a request was made whose row is gone, because its
+--     account was deleted. A moment and nothing about the person. It keeps the limit counting: a
+--     person who deletes their account and signs up again does not get the place back.
 --
 --   logbook_import_overview() has a tenth key:
 --     full           boolean   the import is available to the caller, and the limit for all people
@@ -24,8 +30,8 @@
 --     {"result": "full"}       that limit is reached. Nothing is written.
 --     "not_invited" now means: the import is not open to this account.
 --   logbook_import_is_open() returns boolean, for signed-out people too: the import is on, swept
---     in the last 15 minutes and open to all. It is what a teaser asks. It says nothing else,
---     and it only reads.
+--     in the last 15 minutes, open to all, and the limit is not 0. It is what a teaser asks. It
+--     says nothing else, and it only reads.
 --
 --   logbook_import_fail() takes two more codes. Each is about one person's request, so the line
 --   goes on, and neither counts as a failed sign-in for the pause:
@@ -33,8 +39,12 @@
 --     login_not_entered   the login could not be entered, and no sign-in was tried
 --   Two different people IN A ROW with the same one of these stop the line with it as the
 --   reason, and the owner is told: then the fault is more likely ours. A success, or a failure
---   of another kind, in between ends the row. A rejected login does not, because it says
---   nothing about either.
+--   of another kind, in between ends the row, and so does opening
+--   the line again. A rejected login does not, because it says nothing about either.
+--
+--   logbook_import_claim() passes over a person who is in the middle of a call of their own and
+--   takes the next in the line. Before, it handed over nothing, so one person calling without a
+--   pause could hold up everybody.
 --
 -- WHAT KEEPS IT SAFE, beside what 0024 lists
 --   1. Who may use the import is decided in ONE function, called by the tidy, the overview, the
@@ -60,7 +70,9 @@ alter table public.logbook_import_config
     add column if not exists open_to_all  boolean not null default false,
     add column if not exists daily_limit  int default 30
         constraint logbook_import_config_daily_limit check (daily_limit >= 0),
-    add column if not exists full_ping_at timestamptz;
+    add column if not exists full_ping_at timestamptz,
+    add column if not exists row_code     text,
+    add column if not exists row_user     uuid;
 comment on column public.logbook_import_config.open_to_all is
     'Logbook import: on = every signed-in account may use it, off = invited accounts only.';
 comment on column public.logbook_import_config.daily_limit is
@@ -69,6 +81,67 @@ comment on column public.logbook_import_config.daily_limit is
 -- The day's requests are counted by when they were made.
 create index if not exists logbook_import_jobs_created_idx
     on public.logbook_import_jobs (created_at);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- The requests whose rows are gone, for the limit (see the header).
+create table if not exists public.logbook_import_day_gone (
+    created_at timestamptz not null
+);
+comment on table public.logbook_import_day_gone is
+    'Logbook import: when a request was made whose account has been deleted since. Counts for daily_limit. No client access.';
+alter table public.logbook_import_day_gone enable row level security;
+revoke all on table public.logbook_import_day_gone from public, anon, authenticated;
+
+-- SECURITY DEFINER, unlike the import's other trigger functions: a request row goes when its
+-- account does, and an account can be deleted by a role that has no rights on this table.
+create or replace function public.logbook_import_jobs_gone()
+    returns trigger
+    language plpgsql
+    security definer
+    set search_path = ''
+as $$
+begin
+    if old.status <> 'canceled' and old.created_at > now() - interval '24 hours' then
+        insert into public.logbook_import_day_gone (created_at) values (old.created_at);
+    end if;
+    delete from public.logbook_import_day_gone g where g.created_at <= now() - interval '24 hours';
+    return null;
+end;
+$$;
+
+drop trigger if exists logbook_import_jobs_gone on public.logbook_import_jobs;
+create trigger logbook_import_jobs_gone
+    after delete on public.logbook_import_jobs
+    for each row execute function public.logbook_import_jobs_gone();
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- What ends a row of failures that are one person's own matter: a success, or a failure of
+-- ours. The row is kept in the config row and not read from the requests, which go with their
+-- accounts. The config row is touched only when there is a row to end.
+create or replace function public.logbook_import_jobs_row_ends()
+    returns trigger
+    language plpgsql
+    set search_path = ''
+as $$
+begin
+    update public.logbook_import_config c set row_code = null, row_user = null
+    where c.id and c.row_code is not null;
+    return null;
+end;
+$$;
+
+drop trigger if exists logbook_import_jobs_row_ends on public.logbook_import_jobs;
+create trigger logbook_import_jobs_row_ends
+    after update of status on public.logbook_import_jobs
+    for each row
+    when (new.status is distinct from old.status
+          and (new.status = 'succeeded'
+               or (new.status = 'failed' and new.code in ('login_unclear', 'service_error'))))
+    execute function public.logbook_import_jobs_row_ends();
+
+revoke all on function public.logbook_import_jobs_gone(),
+                       public.logbook_import_jobs_row_ends()
+    from public, anon, authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- logbook_import_is_invited: is there a row on the invite list? Private.
@@ -112,7 +185,9 @@ create or replace function public.logbook_import_day_is_full()
 as $$
     select coalesce((
         select (select count(*) from public.logbook_import_jobs j
-                where j.created_at > now() - interval '24 hours' and j.status <> 'canceled') >= c.daily_limit
+                where j.created_at > now() - interval '24 hours' and j.status <> 'canceled')
+             + (select count(*) from public.logbook_import_day_gone g
+                where g.created_at > now() - interval '24 hours') >= c.daily_limit
         from public.logbook_import_config c where c.id
     ), false);
 $$;
@@ -132,7 +207,8 @@ create or replace function public.logbook_import_is_open()
     set search_path = ''
 as $$
     select coalesce((
-        select c.enabled and c.open_to_all and c.last_sweep_at >= now() - interval '15 minutes'
+        select c.enabled and c.open_to_all and c.daily_limit is distinct from 0
+               and c.last_sweep_at >= now() - interval '15 minutes'
         from public.logbook_import_config c where c.id
     ), false);
 $$;
@@ -141,7 +217,7 @@ revoke all on function public.logbook_import_is_open() from public, anon, authen
 grant execute on function public.logbook_import_is_open() to anon, authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- The six functions of 0024 that change. Each is 0024's, whole, with the changed lines only;
+-- The eight functions of 0024 that change. Each is 0024's, whole, with the changed lines only;
 -- what it does and why is written there. `create or replace` keeps the privileges 0024 gave.
 
 -- The owner ping: three more events (daily_full, logbook_empty, login_not_entered).
@@ -405,7 +481,7 @@ begin
 end;
 $$;
 
--- The request: step 2 asks logbook_import_may_use(), and step 8 is new.
+-- The request: step 2 asks logbook_import_may_use(), step 8 is new, and so is the lock before the tidy.
 create or replace function public.request_logbook_import(
     p_job_id uuid,
     p_key_id text,
@@ -434,6 +510,10 @@ begin
     -- for one another on it. A request waits only while an emergency stop is under way, and
     -- then finds the import switched off in step 3.
     perform pg_advisory_xact_lock_shared(hashtextextended('logbook_import:intake', 0));
+    -- One request at a time from here to the end of the transaction, so that of two people after
+    -- the last place of the day one waits here and then finds it taken. Before the tidy, always:
+    -- a tidy can keep rows of other people locked, and a caller holding those must not wait here.
+    perform pg_advisory_xact_lock(hashtextextended('logbook_import:day', 0));
     perform public.logbook_import_tidy();
 
     -- 1. Sent before? A request of the caller's own with this id is there already: that is the
@@ -489,14 +569,9 @@ begin
         return jsonb_build_object('result', 'too_many', 'until', v_too_many_until);
     end if;
 
-    -- 8. Room for one more today? Not asked of an invited account. The lock is held to the end of
-    --    the transaction, so of two people after the last place one waits here and then finds it
-    --    taken. It is taken after the person's and the intake lock, always in that order.
-    if not public.logbook_import_is_invited(v_uid) then
-        perform pg_advisory_xact_lock(hashtextextended('logbook_import:day', 0));
-        if public.logbook_import_day_is_full() then
-            return jsonb_build_object('result', 'full');
-        end if;
+    -- 8. Room for one more today? Not asked of an invited account.
+    if not public.logbook_import_is_invited(v_uid) and public.logbook_import_day_is_full() then
+        return jsonb_build_object('result', 'full');
     end if;
 
     -- 9. Accepted. The request and its sealed login stand or fall together: the block is a
@@ -535,14 +610,13 @@ begin
     set seen = true
     where j.user_id = v_uid and j.id <> p_job_id and not j.seen;
 
-    -- The last place was just taken: the owner hears of it, at most once in 24 hours. The row is
-    -- not waited for: when someone else holds it, the next request that fills the day tells them.
+    -- The last place was just taken: the owner hears of it, at most once in 24 hours, and only
+    -- where the limit means something (the import is open, and not to invited accounts alone).
     if public.logbook_import_day_is_full() then
-        perform 1 from public.logbook_import_config c
-        where c.id and (c.full_ping_at is null or c.full_ping_at <= now() - interval '24 hours')
-        for update skip locked;
+        update public.logbook_import_config c set full_ping_at = now()
+        where c.id and c.open_to_all and c.daily_limit > 0
+          and (c.full_ping_at is null or c.full_ping_at <= now() - interval '24 hours');
         if found then
-            update public.logbook_import_config c set full_ping_at = now() where c.id;
             perform public.logbook_import_ping_owner('daily_full');
         end if;
     end if;
@@ -577,9 +651,8 @@ create or replace function public.logbook_import_fail(p_job uuid, p_code text)
     set search_path = ''
 as $$
 declare
-    v_user      uuid;
-    v_last_user uuid;
-    v_last_code text;
+    v_user    uuid;
+    v_stopped boolean;
 begin
     perform public.logbook_import_assert_service();
     if p_code is null or p_code not in ('login_rejected', 'login_unclear', 'service_error',
@@ -596,15 +669,12 @@ begin
     end if;
 
     if p_code in ('logbook_empty', 'login_not_entered') then
-        -- One person's own matter, unless the request before it was another person's and ended
-        -- the same way.
-        select j.user_id, j.code into v_last_user, v_last_code
-        from public.logbook_import_jobs j
-        where j.id <> p_job
-          and (j.status = 'succeeded' or (j.status = 'failed' and j.code is distinct from 'login_rejected'))
-        order by j.finished_at desc nulls last, j.created_at desc, j.id desc
-        limit 1;
-        if v_last_code = p_code and v_last_user <> v_user then
+        -- One person's own matter, unless the one before it was another person's, with this code.
+        select c.row_code = p_code and c.row_user <> v_user into v_stopped
+        from public.logbook_import_config c where c.id
+        for update;
+        update public.logbook_import_config c set row_code = p_code, row_user = v_user where c.id;
+        if v_stopped then
             update public.logbook_import_config c
             set line_stopped = true, stop_reason = p_code
             where c.id;
@@ -616,6 +686,95 @@ begin
         where c.id;
     end if;
     return jsonb_build_object('result', 'ok');
+end;
+$$;
+
+-- Opening the line again also ends the row of failures.
+create or replace function public.logbook_import_resume_line()
+    returns void
+    language plpgsql
+    security definer
+    set search_path = ''
+as $$
+begin
+    perform public.logbook_import_assert_service();
+
+    update public.logbook_import_config c
+    set line_stopped = false, stop_reason = null, row_code = null, row_user = null
+    where c.id
+      and (c.line_stopped or c.stop_reason is not null);
+end;
+$$;
+
+-- The pickup: steps 4 and 5 pass over a person who is busy.
+create or replace function public.logbook_import_claim()
+    returns table (job_id uuid, user_id uuid, key_id text, sealed text)
+    language plpgsql
+    security definer
+    set search_path = ''
+as $$
+declare
+    v_enabled boolean;
+    v_stopped boolean;
+    v_job     uuid;
+    v_user    uuid;
+    v_key_id  text;
+    v_sealed  text;
+begin
+    perform public.logbook_import_assert_service();
+
+    -- 1 and 2. The lock comes before the tidy: a caller that held rows from a tidy while it
+    --    waited for this row could be waited on by whoever holds this row.
+    perform 1 from public.logbook_import_config c where c.id for update;
+    perform public.logbook_import_tidy();
+
+    -- 3. Read after the tidy, which may just have stopped the line.
+    select c.enabled, c.line_stopped into v_enabled, v_stopped
+    from public.logbook_import_config c
+    where c.id;
+    if v_enabled is not true or v_stopped is not false then
+        return;
+    end if;
+    if exists (select 1 from public.logbook_import_jobs j where j.status = 'running') then
+        return;
+    end if;
+
+    -- 4 and 5. The oldest request whose person's lock can be had now: the lock of
+    --    logbook_import_lock_person(), tried and not waited for. A person in the middle of a
+    --    call of their own is passed over, so nobody holds up the people behind them.
+    for v_job, v_user in
+        select l.job_id, l.user_id from public.logbook_import_line() l order by l.created_at, l.job_id
+    loop
+        exit when public.logbook_import_try_lock_person(v_user);
+        v_job := null;
+    end loop;
+    if v_job is null then
+        return;
+    end if;
+
+    -- 6. Under the person's lock the request is looked at again: a cancel may have ended it
+    --    since step 4.
+    perform 1
+    from public.logbook_import_jobs j
+    where j.id = v_job and j.status = 'queued'
+    for update skip locked;
+    if not found then
+        return;
+    end if;
+    select s.key_id, s.sealed into v_key_id, v_sealed
+    from public.logbook_import_secrets s
+    where s.job_id = v_job
+    for update skip locked;
+    if not found then
+        return;
+    end if;
+
+    delete from public.logbook_import_secrets s where s.job_id = v_job;
+    update public.logbook_import_jobs j
+    set status = 'running', stage = 'signing_in', claimed_at = now(), heartbeat_at = now()
+    where j.id = v_job;
+
+    return query select v_job, v_user, v_key_id, v_sealed;
 end;
 $$;
 

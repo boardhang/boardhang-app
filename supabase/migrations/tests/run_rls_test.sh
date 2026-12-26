@@ -1168,4 +1168,37 @@ run_case "$HERE/0028_logbook_import_open_rls.sql" \
   "$HERE/../0028_logbook_import_open.sql" \
   "$HERE/../0028_logbook_import_open.sql"
 
+# 0024's and 0025's whole suites again, on what 0028 leaves with its switch off: 0028 replaces
+# eight of 0024's functions, and everything they did for invited accounts must hold as before.
+# The chains are those of the two cases above, with 0028 at the end.
+run_case --label "0024_logbook_import_jobs_rls_after_0028" "$HERE/0024_logbook_import_jobs_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/0024_logbook_import_jobs_between_runs.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0028_logbook_import_open.sql"
+run_case --label "0025_logbook_import_save_rls_after_0028" "$HERE/0025_logbook_import_save_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/0025_logbook_import_save_between_runs.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0028_logbook_import_open.sql"
+
 echo "✅ ALL RLS CASES PASSED"

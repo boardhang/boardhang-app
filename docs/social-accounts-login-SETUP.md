@@ -89,8 +89,11 @@ invited accounts), a limit on the requests of all people together (`daily_limit`
 hours; invited accounts are never refused for it), two failures that are one person's own
 matter and stop the line only when two different people in a row have the same one, and
 `logbook_import_is_open()`, which a signed-out visitor may call and which says only whether the
-import is open. Refuses to run unless 0024 and 0025 have been applied. **Running 0024 again
-puts the older functions back: run 0028 again straight after it.** Release the app that knows
+import is open. Refuses to run unless 0024 and 0025 have been applied. The pickup also passes over a
+person who is busy, so that nobody can hold up the line. **Running 0024 again puts the older
+functions back, and while the import is open the first call then cancels the waiting requests of
+everybody who is not invited: run 0024 and 0028 together as one transaction, or turn
+`open_to_all` off first.** Release the app that knows
 the new answers before turning `open_to_all` on. The checks and the statements to open, close
 and change the limit are in the file's "Manual steps" block.
 

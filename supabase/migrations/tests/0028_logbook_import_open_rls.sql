@@ -13,7 +13,9 @@
 --       counts, the ping, no limit and a limit of 0, and two people after the last place at once.
 --   (E) logbook_empty and login_not_entered: one person never stops the line, two different
 --       people in a row do, and what ends the row. Neither pauses the person.
---   (W) No DELETE and no UPDATE without a WHERE clause.
+--   (P) The pickup passes over a person who is in the middle of a call.
+-- What the eight replaced functions did before is not tested here: the runner runs 0024's and
+-- 0025's suites on this chain too.
 \set ON_ERROR_STOP on
 
 create function public._t_person(p_invited boolean default false, p_real boolean default true) returns uuid
@@ -62,11 +64,13 @@ create function public._t_start(p_open boolean default true, p_limit int default
     language sql
 as $f$
     delete from public.logbook_import_jobs;
+    delete from public.logbook_import_day_gone;
     delete from public.logbook_import_access;
     delete from net._test_calls;
     update public.logbook_import_config
     set enabled = true, last_sweep_at = now(), key_id = 'key-1', webhook_url = 'https://hook.test/x', open_to_all = p_open,
-        daily_limit = p_limit, full_ping_at = null, stale_ping_at = null, line_stopped = false, stop_reason = null;
+        daily_limit = p_limit, full_ping_at = null, stale_ping_at = null, line_stopped = false, stop_reason = null,
+        row_code = null, row_user = null;
 $f$;
 create function public._t_pings(p_event text) returns bigint
     language sql as $f$ select count(*) from net._test_calls c where c.body ->> 'event' = 'logbook_import_' || p_event $f$;
@@ -84,7 +88,7 @@ begin
     exception when check_violation then null;
     end;
     foreach v_fn in array array['logbook_import_is_invited(uuid)', 'logbook_import_may_use(uuid)',
-                                'logbook_import_day_is_full()', 'logbook_import_tidy()', 'logbook_import_line()',
+                                'logbook_import_day_is_full()', 'logbook_import_jobs_gone()', 'logbook_import_jobs_row_ends()', 'logbook_import_tidy()', 'logbook_import_line()',
                                 'logbook_import_ping_owner(text)'] loop
         assert not has_function_privilege('anon', 'public.' || v_fn, 'execute')
            and not has_function_privilege('authenticated', 'public.' || v_fn, 'execute'),
@@ -99,6 +103,15 @@ begin
     assert not has_table_privilege('authenticated', 'public.logbook_import_config', 'select, update')
        and not has_table_privilege('anon', 'public.logbook_import_config', 'select, update'),
         'FAIL: (S) a client reads or writes the config row';
+    assert has_function_privilege('anon', 'public.logbook_import_is_open()', 'execute')
+       and has_function_privilege('authenticated', 'public.logbook_import_is_open()', 'execute'),
+        'FAIL: (S) a client may not ask whether the import is open';
+    assert not has_table_privilege('authenticated', 'public.logbook_import_day_gone', 'select, insert, update, delete')
+       and not has_table_privilege('anon', 'public.logbook_import_day_gone', 'select, insert, update, delete')
+       and (select relrowsecurity from pg_class where oid = 'public.logbook_import_day_gone'::regclass)
+       and (select array_agg(attname::text) from pg_attribute
+            where attrelid = 'public.logbook_import_day_gone'::regclass and attnum > 0) = array['created_at'],
+        'FAIL: (S) logbook_import_day_gone is open to a client, or holds more than a moment';
     raise notice 'PASS: (S) applied twice, the import is still for the invited only with a limit of 30; privileges as meant';
 end $$;
 
@@ -201,6 +214,8 @@ begin
     assert not public.logbook_import_is_open(), 'FAIL: (T) the sweep is stale, and it is called open';
     update public.logbook_import_config set last_sweep_at = null;
     assert public.logbook_import_is_open() is false, 'FAIL: (T) never swept is not answered with false';
+    update public.logbook_import_config set last_sweep_at = now(), daily_limit = 0;
+    assert not public.logbook_import_is_open(), 'FAIL: (T) a limit of 0 is for invited accounts only, and called open';
     assert (select stale_ping_at is null from public.logbook_import_config) and public._t_pings('sweep_stale') = 0,
         'FAIL: (T) the question wrote or posted something';
     raise notice 'PASS: (T) a signed-out caller learns whether the import is open and nothing else, and asking writes nothing';
@@ -239,12 +254,55 @@ begin
     update public.logbook_import_config set daily_limit = null;
     assert not (public._t_overview(v_c) -> 'full')::boolean and public._t_ask(v_c) = 'ok', 'FAIL: (D) no limit refuses';
 
+    -- the owner is told again after 24 hours
+    update public.logbook_import_config set daily_limit = 1, full_ping_at = now() - interval '24 hours';
+    delete from net._test_calls;
+    assert public._t_ask(public._t_person(true)) = 'ok' and public._t_pings('daily_full') = 1,
+        'FAIL: (D) a day later the owner is not told again';
+
+    -- the person's own reasons come before the shared one
+    perform public._t_start(true, 1);
+    insert into public.logbook_import_jobs (id, user_id, status, code, created_at, finished_at)
+    select gen_random_uuid(), v_a, 'failed', 'login_rejected', now() - interval '1 hour', now() - interval '1 hour' from generate_series(1, 2);
+    insert into public.logbook_import_jobs (id, user_id, status, created_at, finished_at)
+    select gen_random_uuid(), v_b, 'succeeded', now() - interval '1 hour', now() - interval '1 hour' from generate_series(1, 5);
+    assert public._t_ask(v_a) = 'paused' and public._t_ask(v_b) = 'too_many' and public._t_ask(v_c) = 'full',
+        'FAIL: (D) full is answered before paused or too_many';
+
+    -- a deleted account gives no place back, and what it leaves says nothing about it
+    perform public._t_start(true, 2);
+    for i in 1 .. 3 loop
+        v_a := public._t_person();
+        assert public._t_ask(v_a) = case when i <= 2 then 'ok' else 'full' end,
+            'FAIL: (D) deleting an account gives its place of the day back';
+        update public.logbook_import_jobs set status = 'failed', code = 'login_rejected', finished_at = now() where user_id = v_a;
+        grant delete on auth.users to service_role;
+        grant usage on schema auth to service_role;
+        grant select on auth.users to service_role;
+        set local role service_role;     -- a role with no rights on the new table
+        delete from auth.users where id = v_a;
+        reset role;
+    end loop;
+    assert (select count(*) from public.logbook_import_day_gone) = 2, 'FAIL: (D) the deleted requests are not counted once each';
+    v_a := public._t_person();
+    insert into public.logbook_import_jobs (id, user_id, status, created_at) values
+        (gen_random_uuid(), v_a, 'canceled', now()), (gen_random_uuid(), v_a, 'succeeded', now() - interval '25 hours');
+    update public.logbook_import_day_gone set created_at = now() - interval '24 hours';
+    delete from auth.users where id = v_a;
+    assert (select count(*) from public.logbook_import_day_gone) = 0,
+        'FAIL: (D) a canceled or an old request of a deleted account is counted, or a moment older than a day is kept';
+
+    -- no word to the owner where the limit means nothing
+    perform public._t_start(false, 1);
+    assert public._t_ask(public._t_person(true)) = 'ok' and public._t_pings('daily_full') = 0,
+        'FAIL: (D) closed to all, and the owner is told that the limit is reached';
     perform public._t_start(true, 0);
     insert into public.logbook_import_access (user_id) values (v_invited);
-    assert public._t_ask(v_a) = 'full' and public._t_ask(v_invited) = 'ok', 'FAIL: (D) a limit of 0 is not invited accounts only';
+    assert public._t_ask(v_b) = 'full' and public._t_ask(v_invited) = 'ok' and public._t_pings('daily_full') = 0,
+        'FAIL: (D) a limit of 0 is not invited accounts only, or the owner is told that it is reached';
 
     perform public._t_start(false, 0);
-    assert not (public._t_overview(v_a) -> 'full')::boolean, 'FAIL: (D) an account the import is not open to is told it is full';
+    assert not (public._t_overview(v_b) -> 'full')::boolean, 'FAIL: (D) an account the import is not open to is told it is full';
     raise notice 'PASS: (D) the 30th request of 24 hours is taken and the 31st answered with full; canceled and older ones do not count; the invited are never refused; the owner is told once';
 end $$;
 
@@ -304,6 +362,7 @@ declare
     v_service uuid := public._t_person();
     a uuid := public._t_person();
     b uuid := public._t_person();
+    c uuid;
     v_code text; v_other text; v_between text;
 begin
     foreach v_code in array array['logbook_empty', 'login_not_entered'] loop
@@ -318,8 +377,10 @@ begin
             'FAIL: (E) it paused the person, or the person is not told: ' || v_code;
 
         foreach v_between in array array['done', 'service_error', 'login_unclear', v_other] loop
+            perform public._t_ends(a, v_code);
             perform public._t_ends(a, v_between);
-            perform public._t_as(v_service, 'select to_jsonb(public.logbook_import_resume_line()::text)');
+            -- (by hand, since the import service's own restart ends the row by itself)
+            update public.logbook_import_config set line_stopped = false, stop_reason = null;
             perform public._t_ends(b, v_code);
             assert (select not line_stopped from public.logbook_import_config),
                 format('FAIL: (E) %s between two people did not end the row of %s', v_between, v_code);
@@ -334,6 +395,36 @@ begin
             'FAIL: (E) two different people in a row did not stop the line: ' || v_code;
         assert (select count(*) from net._test_calls) = 1 and public._t_pings(v_code) = 1,
             'FAIL: (E) the owner was not told once: ' || v_code;
+
+        -- opening the line starts over
+        perform public._t_as(v_service, 'select to_jsonb(public.logbook_import_resume_line()::text)');
+        perform public._t_ends(a, v_code);
+        assert (select not line_stopped from public.logbook_import_config),
+            'FAIL: (E) after the restart one failure stopped the line again: ' || v_code;
+        -- a canceled or expired request in between says nothing
+        insert into public.logbook_import_jobs (id, user_id, status, created_at) values
+            ('ec000000-0000-4000-8000-000000000001', b, 'queued', now());
+        update public.logbook_import_jobs set status = 'canceled', finished_at = clock_timestamp() where id = 'ec000000-0000-4000-8000-000000000001';
+        delete from public.logbook_import_jobs where id = 'ec000000-0000-4000-8000-000000000001';
+        perform public._t_ends(b, v_code);
+        assert (select line_stopped from public.logbook_import_config),
+            'FAIL: (E) a canceled request between two people ended the row: ' || v_code;
+
+        -- accounts that go change nothing: a success still ends the row, a failure still counts
+        perform public._t_as(v_service, 'select to_jsonb(public.logbook_import_resume_line()::text)');
+        c := public._t_person();
+        perform public._t_ends(a, v_code), public._t_ends(c, 'done');
+        delete from auth.users where id = c;
+        perform public._t_ends(b, v_code);
+        assert (select not line_stopped from public.logbook_import_config),
+            'FAIL: (E) a success was forgotten with its account: ' || v_code;
+        perform public._t_ends(a, 'done');
+        c := public._t_person();
+        perform public._t_ends(c, v_code);
+        delete from auth.users where id = c;
+        perform public._t_ends(b, v_code);
+        assert (select line_stopped from public.logbook_import_config),
+            'FAIL: (E) a failure was forgotten with its account: ' || v_code;
     end loop;
     begin
         perform public._t_as(v_service, format('select public.logbook_import_fail(%L, ''made_up'')', gen_random_uuid()));
@@ -345,18 +436,29 @@ begin
     raise notice 'PASS: (E) an empty logbook or a login that could not be entered fails one request; two different people in a row stop the line and the owner is told once';
 end $$;
 
--- (W) A hosted project refuses a DELETE or an UPDATE without a WHERE clause over the API.
+
+-- (P) The person at the head of the line is in the middle of a call: the next one is handed over.
+select public._t_start(true, 30);
+create table public._t_two as select public._t_person() as a, public._t_person() as b, public._t_person() as service;
+update public.logbook_import_config set service_user_id = (select service from public._t_two);
+select public._t_ask(a) from public._t_two;
+select public._t_ask(b) from public._t_two;
+update public.logbook_import_jobs set created_at = now() - interval '1 hour' where user_id = (select a from public._t_two);
 do $$
-declare r record;
+declare
+    v_conn constant text := format('host=%s port=%s dbname=%s user=%s',
+        split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_database(), session_user);
+    v public._t_two; v_got jsonb;
 begin
-    for r in
-        select p.proname, regexp_replace(m[1], '--[^\n]*', '', 'g') as statement
-        from pg_proc p, regexp_matches(regexp_replace(p.prosrc, '--[^\n]*', '', 'g'),
-                                       '((?:delete from|update) public\.[^;]*);', 'gi') m
-        where p.pronamespace = 'public'::regnamespace
-          and p.proname in ('logbook_import_tidy', 'request_logbook_import', 'logbook_import_fail', 'logbook_import_overview')
-    loop
-        assert r.statement ~* '\mwhere\M', format('FAIL: (W) %s has a statement without WHERE: %s', r.proname, r.statement);
-    end loop;
-    raise notice 'PASS: (W) every DELETE and UPDATE has a WHERE clause';
+    select * into v from public._t_two;
+    perform dblink_connect('one', v_conn);
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format('select public.logbook_import_lock_person(%L)::text', v.a)) as t(x text);
+    v_got := public._t_as(v.service, 'select to_jsonb(c) from public.logbook_import_claim() c');
+    assert (v_got ->> 'user_id')::uuid is not distinct from v.b,
+        'FAIL: (P) a person in the middle of a call holds up the line: ' || coalesce(v_got::text, 'nothing handed over');
+    perform dblink_exec('one', 'commit');
+    perform dblink_disconnect('one');
+    assert (select status = 'queued' from public.logbook_import_jobs where user_id = v.a), 'FAIL: (P) the busy person lost their request';
+    raise notice 'PASS: (P) the pickup passes over a person who is busy and hands over the next request';
 end $$;

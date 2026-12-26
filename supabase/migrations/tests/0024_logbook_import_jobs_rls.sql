@@ -6,6 +6,10 @@
 -- with Supabase's default grants (the stub), and the migration's own REVOKEs and GRANTs are
 -- what these assertions exercise.
 --
+-- The runner also runs this file on a chain that ends in 0025 and 0028, which replaces eight of
+-- 0024's functions: with 0028's switch off everything here must hold there too. Where 0025 and
+-- 0028 add a column, a function or a key, the assertion says so and leaves it to their suites.
+--
 -- Behaviours under test:
 --   (0)  The harness: Supabase's default privileges are in force, and the pg_cron and pg_net
 --        stubs do what the assertions below rely on.
@@ -70,6 +74,11 @@
 -- so any raise fails the whole run. A block that needs both a caller's role and the owner's
 -- view switches with `set local role` and `reset role` inside the block.
 \set ON_ERROR_STOP on
+
+-- Is this the chain that ends in 0028?
+create function public._t_has_0028() returns boolean
+    language sql stable
+as $f$ select to_regprocedure('public.logbook_import_is_open()') is not null $f$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- (0) The harness
@@ -212,7 +221,8 @@ do $$
 declare v_triggers text[]; v_events text[]; v_topics text[];
 begin
     select array_agg(pg_get_triggerdef(tg.oid) order by tg.tgname) into v_triggers
-    from pg_trigger tg where tg.tgrelid = 'public.logbook_import_jobs'::regclass and not tg.tgisinternal;
+    from pg_trigger tg where tg.tgrelid = 'public.logbook_import_jobs'::regclass and not tg.tgisinternal
+      and not (public._t_has_0028() and tg.tgname in ('logbook_import_jobs_gone', 'logbook_import_jobs_row_ends'));
     assert v_triggers = array[
         'CREATE TRIGGER logbook_import_jobs_nudge AFTER INSERT OR UPDATE OF status, stage ON public.logbook_import_jobs FOR EACH ROW EXECUTE FUNCTION logbook_import_jobs_nudge()',
         'CREATE TRIGGER logbook_import_jobs_ping AFTER INSERT OR UPDATE OF status ON public.logbook_import_jobs FOR EACH ROW EXECUTE FUNCTION logbook_import_jobs_ping()'],
@@ -318,7 +328,11 @@ end $f$;
 
 create function public._t_overview(p_uid uuid) returns jsonb
     language sql
-as $f$ select public._t_as(p_uid, 'select public.logbook_import_overview()') $f$;
+as $f$
+    -- 0028 adds one key, which is false for everyone here.
+    select case when public._t_has_0028() and v -> 'full' = 'false'::jsonb then v - 'full' else v end
+    from public._t_as(p_uid, 'select public.logbook_import_overview()') as v
+$f$;
 
 create function public._t_request(p_uid uuid, p_job uuid, p_key text default 'key-1',
                                   p_sealed text default public._t_sealed()) returns jsonb
@@ -633,6 +647,9 @@ begin
         where c.relnamespace = 'public'::regnamespace
           and c.relname like 'logbook\_import\_%' and c.relkind = 'r'
           and a.attnum > 0 and not a.attisdropped
+          and not (public._t_has_0028()
+                   and (c.relname = 'logbook_import_day_gone'
+                        or a.attname in ('id_secret', 'open_to_all', 'daily_limit', 'full_ping_at', 'row_code', 'row_user')))
     ),
     diff as (
         (select 'missing or different: ' as what, e.* from (select * from expected except select * from actual) e)
@@ -677,6 +694,7 @@ begin
         join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
         join pg_class c on c.oid = d.adrelid
         where c.relnamespace = 'public'::regnamespace and c.relname like 'logbook\_import\_%' and c.relkind = 'r'
+          and not (public._t_has_0028() and a.attname in ('id_secret', 'open_to_all', 'daily_limit'))
     ),
     diff as (
         (select 'missing or different: ' as what, e.* from (select * from expected except select * from actual) e)
@@ -1057,7 +1075,12 @@ begin
     -- here, with its privileges stated above.
     select array_agg(proname::text order by proname) into v_names from pg_proc
     where pronamespace = 'public'::regnamespace
-      and proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)';
+      and proname ~ '^(logbook_import_|request_logbook_import|cancel_logbook_import)'
+      and not (public._t_has_0028() and proname in (
+          'logbook_import_bring_in', 'logbook_import_new_list', 'logbook_import_quiet_nudges',
+          'logbook_import_release_waiting', 'logbook_import_save',
+          'logbook_import_day_is_full', 'logbook_import_is_invited', 'logbook_import_is_open',
+          'logbook_import_jobs_gone', 'logbook_import_jobs_row_ends', 'logbook_import_may_use'));
     assert v_names
            = array['cancel_logbook_import', 'logbook_import_assert_service', 'logbook_import_claim',
                    'logbook_import_emergency_stop', 'logbook_import_fail', 'logbook_import_is_on',
@@ -1482,7 +1505,8 @@ begin
             v_bare := v_bare || (select array_agg(f.name || ': ' || s) from unnest(r.without_where) s);
         end if;
     end loop;
-    assert v_functions = 24, 'FAIL: (P7) the source of ' || v_functions || ' functions was read, not of the 24 of the file';
+    assert v_functions = 24 + case when public._t_has_0028() then 11 else 0 end,
+        'FAIL: (P7) the source of ' || v_functions || ' functions was read, not of the 24 of the file (35 with 0025 and 0028)';
     -- There are about twenty. Far fewer means the reader is not reading them. (The number is
     -- not pinned: what each statement must do is for the assertions about that function.)
     assert v_statements >= 15,
@@ -4715,7 +4739,7 @@ begin
       and position('logbook_import:person:' in p.prosrc) > 0;
     assert v_names = array['logbook_import_lock_person', 'logbook_import_try_lock_person'],
         'FAIL: (I2c) the key of the person''s lock is not written in exactly the two lock helpers: ' || coalesce(v_names::text, 'nowhere');
-    assert (select p.prosrc ~ 'if not public\.logbook_import_try_lock_person\(v_user\) then\s+return;'
+    assert (select p.prosrc ~ '(if not|exit when) public\.logbook_import_try_lock_person\(v_user\)'
             from pg_proc p where p.oid = 'public.logbook_import_claim()'::regprocedure),
         'FAIL: (I2c) the pickup does not try the person''s lock through the helper';
     raise notice 'PASS: (I2c) the key of the person''s lock is written in the two lock helpers and nowhere else, and the pickup tries the lock through the helper';
@@ -5457,6 +5481,8 @@ update public.logbook_import_config set enabled = true;
 
 -- (L22) People asking do not wait for each other: the lock a request shares with the emergency
 -- stop is shared among requests. B asks while A's request is still on its way in.
+-- With 0028 they do wait, for as long as one request takes: it counts the day's requests of all
+-- people together, and two at once must not both take the last place. Both are still accepted.
 delete from public.logbook_import_jobs;
 do $$
 declare
@@ -5464,15 +5490,21 @@ declare
     b constant uuid := '1a000000-0000-4000-8000-000000000002';
     r record;
 begin
-    select * into r from public._t_alongside(
-        a, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000022', 'key-1', %L)$q$, public._t_sealed()),
-        b, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000023', 'key-1', %L)$q$, public._t_sealed()));
+    if public._t_has_0028() then
+        select * into r from public._t_race(
+            a, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000022', 'key-1', %L)$q$, public._t_sealed()),
+            b, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000023', 'key-1', %L)$q$, public._t_sealed()));
+    else
+        select * into r from public._t_alongside(
+            a, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000022', 'key-1', %L)$q$, public._t_sealed()),
+            b, format($q$select public.request_logbook_import('1b000000-0000-4000-8000-000000000023', 'key-1', %L)$q$, public._t_sealed()));
+    end if;
     assert r.first_answer = '{"result": "ok"}'::jsonb and r.second_answer = '{"result": "ok"}'::jsonb,
         'FAIL: (L22) two people asking at once: ' || r.first_answer::text || ' / ' || r.second_answer::text;
     assert (select count(*) from public.logbook_import_jobs where status = 'queued') = 2
        and (select count(*) from public.logbook_import_secrets) = 2,
         'FAIL: (L22) two people asking at once did not leave two waiting requests with their logins';
-    raise notice 'PASS: (L22) two people asking at once do not wait for each other';
+    raise notice 'PASS: (L22) two people asking at once are both accepted, and do not wait for each other (with 0028: one after the other)';
 end $$;
 
 -- (L23) WHAT THE EMERGENCY STOP HOLDS WHILE IT WAITS. It takes its locks in one order: the lock
@@ -5792,6 +5824,10 @@ begin
     select t.v into answer from dblink_get_result('two') as t(v jsonb);
     perform * from dblink_get_result('two') as t(v jsonb);
     select t.v into next_answer from dblink('two', 'select public.logbook_import_overview()') as t(v jsonb);
+    if public._t_has_0028() and answer -> 'full' = 'false'::jsonb and next_answer -> 'full' = 'false'::jsonb then
+        answer := answer - 'full';
+        next_answer := next_answer - 'full';
+    end if;
 end $f$;
 
 -- The sign-in is refused, for the second time in a day.
