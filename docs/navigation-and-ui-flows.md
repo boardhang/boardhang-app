@@ -178,7 +178,9 @@ bottom:
 - **New benchmarks** (`home/NewBenchmarks.tsx`): the active board's new benchmarks at its
   angle, in the catalog's rows (`CatalogRow`), at most three.
   - **With grades picked** in the progress half, the ones in other grades are folded away under a
-    row that counts them ("3 more in other grades"), which unfolds all of them. The strip keeps
+    row that counts them ("3 more in other grades"), which unfolds all of them. When
+    more than three are in the picked grades, the rest of those get a row of their own above it
+    ("4 more in 7A"). The strip keeps
     counting every new one, "Show all 5" opens them all and "Mark as seen" clears them all.
   - **How long one stays:** 30 days from the first visit to Home that could show it (a visit
     that cannot reach the server does not count). Opened
