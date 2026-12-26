@@ -308,7 +308,8 @@ declare
     v_which  text;
 begin
     select jsonb_build_object(
-               'config',  to_jsonb(c),
+               -- (0028's columns, on the chain that ends in it, came after the picture)
+               'config',  to_jsonb(c) - array['open_to_all', 'daily_limit', 'full_ping_at', 'row_code', 'row_user'],
                'ascents', (select jsonb_agg(to_jsonb(a) || jsonb_build_object('ctid', a.ctid::text) order by a.id)
                            from public.ascents a),
                'waiting', (select jsonb_agg(to_jsonb(w) || jsonb_build_object('ctid', w.ctid::text) order by w.id)

@@ -26,7 +26,8 @@ create function public._t_state() returns jsonb
     language sql
 as $f$
     select jsonb_build_object(
-        'config',   (select coalesce(jsonb_agg(to_jsonb(c)), '[]'::jsonb)
+        'config',   -- (without what 0025 and 0028 add: their own suites look at it)
+                    (select coalesce(jsonb_agg(to_jsonb(c) - 'id_secret' - array['open_to_all', 'daily_limit', 'full_ping_at', 'row_code', 'row_user']), '[]'::jsonb)
                      from public.logbook_import_config c),
         'access',   (select coalesce(jsonb_agg(to_jsonb(a) order by a.user_id), '[]'::jsonb)
                      from public.logbook_import_access a),
