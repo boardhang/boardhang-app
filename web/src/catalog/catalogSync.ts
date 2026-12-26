@@ -318,7 +318,7 @@ export async function syncWholeSlab(layoutId: number, angle: number): Promise<Sy
 
 /**
  * Hard reset of one slab: drop every cached row AND its cursor, then re-download the slab
- * from scratch. The nuclear option behind Settings → "Rebuild catalog", for the case
+ * from scratch. The nuclear option behind Settings → Catalog data → Rebuild, for the case
  * pull-to-refresh can't fix — a cache that a browser storage eviction, an aborted first
  * sync, or a full origin quota left permanently short (the only previous cure was deleting
  * the browser/PWA and reinstalling).
