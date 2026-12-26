@@ -314,6 +314,23 @@ describe('HomeScreen — the Benchmarks section', () => {
       expect(within(news).getByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
     })
 
+    it('folds away the ones past the first three in them, apart from the other grades', async () => {
+      withPicked(['6C', '6C'], { n1: '6C', n2: '6C', n3: '6C', n4: '6C', n5: '6C', n6: '7A' })
+      const news = await newSection()
+      expect(listedNames(news)).toHaveLength(3)
+      expect(await fold(/^1 more in another grade$/)).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(await fold(/^2 more in 6C$/))
+      expect(listedNames(news).sort()).toEqual(['Problem n1', 'Problem n2', 'Problem n3', 'Problem n4', 'Problem n5'])
+      expect(await fold(/^1 more in another grade$/)).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('leaves the ones past the first three to "Show all" when none is in another grade', async () => {
+      withPicked(['6C', '6C'], { n1: '6C', n2: '6C', n3: '6C', n4: '6C' })
+      const news = await newSection()
+      expect(within(news).getByRole('button', { name: 'Show all 4 new benchmarks' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /more in/ })).toBeNull()
+    })
+
     it('says so when none is in them', async () => {
       withPicked(['6B+', '6B+'], { n1: '7A' })
       const news = await newSection()
