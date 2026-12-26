@@ -7,7 +7,7 @@
 # fixed user UUIDs they seed).
 #
 # One exception to "grant after the migrations": a case whose migration REVOKEs privileges
-# (0019, 0020, 0021, 0022, 0023, and the logbook import's 0024 and 0025) gets Supabase's defaults
+# (0019, 0020, 0021, 0022, 0023, and the logbook import's 0024, 0025 and 0028) gets Supabase's defaults
 # BEFORE the migration instead, from stub_default_privileges.sql at the head of its chain, and
 # its tables are left out of the grant block. See that file.
 #
@@ -1149,5 +1149,56 @@ SQL
   trap - RETURN EXIT
 }
 run_0025_guard_case
+
+# 0028: the logbook import open to every signed-in account — the switch (created off), who is let
+# in, the limit for all people together, the two failures that are one person's own matter, and
+# the one question a signed-out caller may ask. 0025's chain, then 0028 twice: it says it is safe
+# to run on top of itself.
+run_case "$HERE/0028_logbook_import_open_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0028_logbook_import_open.sql" \
+  "$HERE/../0028_logbook_import_open.sql"
+
+# 0024's and 0025's whole suites again, on what 0028 leaves with its switch off: 0028 replaces
+# eight of 0024's functions, and everything they did for invited accounts must hold as before.
+# The chains are those of the two cases above, with 0028 at the end.
+run_case --label "0024_logbook_import_jobs_rls_after_0028" "$HERE/0024_logbook_import_jobs_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/0024_logbook_import_jobs_between_runs.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0028_logbook_import_open.sql"
+run_case --label "0025_logbook_import_save_rls_after_0028" "$HERE/0025_logbook_import_save_rls.sql" \
+  "$HERE/stub_default_privileges.sql" \
+  "$HERE/../0002_logbook_sync.sql" \
+  "$HERE/../0006_catalog_problems.sql" \
+  "$HERE/../0007_collaboration_sessions.sql" \
+  "$HERE/stub_realtime.sql" \
+  "$HERE/../0012_session_realtime.sql" \
+  "$HERE/stub_extensions.sql" \
+  "$HERE/stub_cron.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/0025_logbook_import_save_between_runs.sql" \
+  "$HERE/../0024_logbook_import_jobs.sql" \
+  "$HERE/../0025_logbook_import_save.sql" \
+  "$HERE/../0028_logbook_import_open.sql"
 
 echo "✅ ALL RLS CASES PASSED"
