@@ -1,10 +1,15 @@
 // The first-run page, shown at /boards while no board is added: any session to resume
 // from another device, one card with one "Add a board" button, and the "Join a session"
-// row for joining a friend's session. The header shows no board name here, because there is no
+// row for joining a friend's session. Under it the import by login: a row that asks to sign in
+// first, and signed in what Home shows of it (`HomeImport`). The header shows no board name here, because there is no
 // board yet, so the boards drawer (the other place resume rows live) cannot be opened.
 
 import { useNavigate } from '@tanstack/react-router'
 import { SquarePlus } from 'lucide-react'
+import { useAuth } from '../auth/AuthProvider'
+import { HomeImport } from '../home/HomeImport'
+import { useHomeImport } from '../home/useHomeImport'
+import { ImportTeaserRow } from '../logbook/loginImport/importTeaser'
 import { useSessions } from '../sessions/sessionsStore'
 import { JoinSessionRow } from '../sessions/JoinSessionRow'
 import { ResumeSessionsSection } from '../sessions/ResumeSessionsSection'
@@ -15,6 +20,8 @@ export function FirstBoard() {
   // Joining a session is a no-session action, so the join row hides once one is active.
   // Signed-out users still see it: the join route owns sign-in.
   const { activeSession } = useSessions()
+  const { status, isRestoring } = useAuth()
+  const homeImport = useHomeImport()
 
   return (
     <div className="flex flex-1 flex-col gap-3">
@@ -33,6 +40,8 @@ export function FirstBoard() {
         </Button>
       </div>
       {!activeSession && <JoinSessionRow />}
+      {status === 'signedOut' && !isRestoring && <ImportTeaserRow />}
+      <HomeImport view={homeImport} />
     </div>
   )
 }

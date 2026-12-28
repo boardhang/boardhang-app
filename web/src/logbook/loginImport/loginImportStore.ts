@@ -47,7 +47,14 @@ export interface ImportJob {
   /** Set while running. */
   stage: 'signing_in' | 'reading' | 'saving' | null
   /** Set when failed, or when the service canceled the request. */
-  code: 'login_rejected' | 'login_unclear' | 'service_error' | 'canceled_by_service' | null
+  code:
+    | 'login_rejected'
+    | 'login_unclear'
+    | 'service_error'
+    | 'logbook_empty'
+    | 'login_not_entered'
+    | 'canceled_by_service'
+    | null
   /** Set when succeeded. */
   counts: ImportCounts | null
   created_at: string
@@ -58,7 +65,7 @@ export interface ImportJob {
 
 /** What logbook_import_overview() returns, as it comes. */
 export interface ImportOverview {
-  /** Invited, and the import is switched on. Whether this BUILD can lock a login is a
+  /** Open to this account, and the import is switched on. Whether this BUILD can lock a login is a
    *  separate question: see `configured` in the state. */
   available: boolean
   open_job: ImportJob | null
@@ -71,6 +78,9 @@ export interface ImportOverview {
   past_imports: ImportJob[]
   /** The latest ended request the person has not seen the outcome of. */
   unseen: ImportJob | null
+  /** The limit for all people together is reached, so a request would be refused now. Missing
+   *  from a database older than migration 0028, which has no such limit. */
+  full?: boolean
 }
 
 /** Why the database refused a request. */
@@ -80,6 +90,7 @@ const REFUSAL_CODES = [
   'open_request',
   'paused',
   'too_many',
+  'full',
   'update_app',
 ] as const
 type RefusalCode = (typeof REFUSAL_CODES)[number]
@@ -166,6 +177,19 @@ export function hearsAboutImports(overview: ImportOverview | null): boolean {
 /** Whether there is anything to remove: climbs in the logbook, or climbs that wait. */
 export function hasImportedClimbs(overview: ImportOverview): boolean {
   return overview.imported_count > 0 || overview.waiting_count > 0
+}
+
+/** Whether a login sent now would be taken, as far as the overview knows. */
+export function canSendLogin({ configured, overview }: LoginImportState): boolean {
+  return (
+    configured &&
+    overview !== null &&
+    overview.available &&
+    !overview.open_job &&
+    !overview.paused_until &&
+    !overview.too_many_until &&
+    !overview.full
+  )
 }
 
 /** Whether an import ever succeeded, removed since or not. */

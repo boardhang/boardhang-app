@@ -13,6 +13,8 @@ interface SignInDialogProps {
   title?: string
   /** Hide SignInPanel's intro blurb — useful when the dialog title already states the intent. */
   hideIntro?: boolean
+  /** Replaces SignInPanel's intro blurb. */
+  intro?: string
 }
 
 export function SignInDialog({
@@ -20,6 +22,7 @@ export function SignInDialog({
   onOpenChange,
   title = 'Sign in',
   hideIntro = false,
+  intro,
 }: SignInDialogProps) {
   const { status } = useAuth()
 
@@ -34,7 +37,7 @@ export function SignInDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <SignInPanel hideIntro={hideIntro} />
+        <SignInPanel hideIntro={hideIntro} intro={intro} />
       </DialogContent>
     </Dialog>
   )

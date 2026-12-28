@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatUntil, removeQuestion } from './copy'
+import { endingNote, formatUntil, noticeFor, removeQuestion } from './copy'
+import { job } from './testDatabase'
 import type { ImportOverview } from './loginImportStore'
 
 describe('formatUntil', () => {
@@ -25,5 +26,16 @@ describe('removeQuestion', () => {
     expect(ask(1104, 17)).toMatch(/^This removes 1,104 imported climbs and the 17 still waiting\./)
     expect(ask(1, 0)).toMatch(/^This removes 1 imported climb\./)
     expect(ask(0, 17)).toMatch(/^This removes the 17 still waiting\./)
+  })
+})
+
+describe('an ending that is the person’s own matter', () => {
+  it.each([
+    ['logbook_empty', 'We found no climbs in that logbook', 'Your MoonBoard import found no climbs'],
+    ['login_not_entered', 'We couldn’t enter your login', 'Your MoonBoard import didn’t run'],
+  ] as const)('%s is not told as our fault', (code, title, notice) => {
+    const ended = job({ status: 'failed', code })
+    expect(endingNote(ended)?.title).toBe(title)
+    expect(noticeFor(ended).title).toBe(notice)
   })
 })

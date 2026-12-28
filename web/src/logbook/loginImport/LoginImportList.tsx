@@ -8,12 +8,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { FORM_TITLE, HEADLINE, PRIVACY_URL, RESULT_TITLE, notesFor, stageLine } from './copy'
+import { FORM_TITLE, FULL_NOTE, HEADLINE, PRIVACY_URL, RESULT_TITLE, notesFor, stageLine } from './copy'
 import { ImportedClimbsSection } from './ImportedClimbsSection'
 import { ImportResultSheet } from './ImportResultSheet'
 import { ImportRow, ImportRows } from './ImportRow'
 import { ImportStatusRow } from './ImportStatusRow'
 import {
+  canSendLogin,
   hasImportedClimbs,
   markLoginImportSeen,
   openLoginImportSheet,
@@ -54,11 +55,7 @@ export function LoginImportList({
   const statusRef = useRef<HTMLParagraphElement>(null)
   const returnFocus = () => statusRef.current ?? rowRef.current
 
-  const canSend =
-    overview.available &&
-    state.configured &&
-    !overview.paused_until &&
-    !overview.too_many_until
+  const canSend = canSendLogin(state)
   const again = hasImportedClimbs(overview)
   const notes = notesFor(state, ended)
   const succeeded = ended?.status === 'succeeded'
@@ -91,7 +88,9 @@ export function LoginImportList({
             title={again ? 'Import again with your MoonBoard login' : FORM_TITLE}
             sub={
               !canSend
-                ? 'Not available right now'
+                ? overview.available && overview.full
+                  ? FULL_NOTE
+                  : 'Not available right now'
                 : again
                   ? 'Brings in only what you’ve logged since'
                   : 'Signs in once. Usually takes a few minutes'
