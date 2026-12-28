@@ -347,6 +347,11 @@ Impossible Soul and White guys can dunk (hand ids). Flag, grade, repeats and sta
 eleven (counts from the official app). Mini MoonBoard 2020 at 40° was checked the same day and
 already matched (457).
 
+Entered this way on 2026-12-28, MoonBoard 2024 at 40°, checked against the official app's whole
+benchmark list (511, which the snapshot now matches): Hubbish (existing row, unflagged). Flag, grade,
+repeats and stars pinned (counts from the official app). MoonBoard 2024 at 25° was checked the same
+day and already matched (44).
+
 ### Problems added from the official app in bulk
 
 A problem the official app has at a slab's angle that passes the curation rule and that the
