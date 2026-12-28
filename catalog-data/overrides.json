@@ -10689,6 +10689,42 @@
       "field": "stars",
       "value": 5,
       "note": "Ship of fools: held with the repeat count (official MoonBoard app, 2026-12-26)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "219aecec-84cc-48ec-9009-489a8c731991",
+      "field": "isBenchmark",
+      "value": true,
+      "note": "Hubbish: a benchmark in the official app; holds the flag against the feed (official MoonBoard app, 2026-12-28)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "219aecec-84cc-48ec-9009-489a8c731991",
+      "field": "grade",
+      "value": "6B+",
+      "note": "Hubbish: the app's grade (official MoonBoard app, 2026-12-28)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "219aecec-84cc-48ec-9009-489a8c731991",
+      "field": "repeats",
+      "value": 246,
+      "note": "Hubbish: official app's repeat count (official MoonBoard app, 2026-12-28)"
+    },
+    {
+      "action": "pin",
+      "layout_id": 3,
+      "angle": 40,
+      "id": "219aecec-84cc-48ec-9009-489a8c731991",
+      "field": "stars",
+      "value": 4,
+      "note": "Hubbish: held with the repeat count (official MoonBoard app, 2026-12-28)"
     }
   ]
 }
